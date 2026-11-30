@@ -5,6 +5,7 @@ android/.gradle/
 android/.kotlin/
 android/local.properties
 .claude/
+pubspec.lock
 build/
 .vscode/
 .DS_Store
