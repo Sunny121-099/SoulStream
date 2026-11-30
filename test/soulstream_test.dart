@@ -7,6 +7,7 @@ import 'package:soulstream/services/artwork_palette.dart';
 import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/music_service.dart';
 import 'package:soulstream/services/usage_tracker.dart';
+import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/soulstream_logo.dart';
 
 void main() {
@@ -142,5 +143,24 @@ void main() {
       ),
     );
     expect(find.byType(SoulStreamLogo), findsOneWidget);
+  });
+
+  group('YouTubeApiService', () {
+    test('extracts 11-char video IDs from YouTube & YT Music URLs', () {
+      expect(YouTubeApiService.extractVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+      expect(
+        YouTubeApiService.extractVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+        'dQw4w9WgXcQ',
+      );
+      expect(
+        YouTubeApiService.extractVideoId('https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1'),
+        'dQw4w9WgXcQ',
+      );
+      expect(
+        YouTubeApiService.extractVideoId('https://youtu.be/dQw4w9WgXcQ'),
+        'dQw4w9WgXcQ',
+      );
+      expect(YouTubeApiService.extractVideoId('lofi chill beats'), isNull);
+    });
   });
 }

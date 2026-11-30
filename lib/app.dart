@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/radio_screen.dart';
+import 'screens/youtube_screen.dart';
 import 'services/player_manager.dart';
 import 'widgets/mini_player.dart';
 
@@ -41,6 +42,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final List<Widget> _screens = const [
     HomeScreen(),
     RadioScreen(),
+    YouTubeScreen(),
     LibraryScreen(),
   ];
 
@@ -114,6 +116,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           icon: const Icon(Icons.radio_outlined),
                           selectedIcon: Icon(Icons.radio, color: accent),
                           label: 'Radio',
+                        ),
+                        const NavigationDestination(
+                          icon: Icon(Icons.smart_display_outlined),
+                          selectedIcon: Icon(Icons.smart_display, color: Colors.redAccent),
+                          label: 'YouTube',
                         ),
                         const NavigationDestination(
                           icon: Icon(Icons.library_music_outlined),
