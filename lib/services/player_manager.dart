@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
 import 'artwork_palette.dart';
 import 'lyrics_service.dart';
+import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 
 enum LoopModeOption { off, all, one }
@@ -18,6 +20,7 @@ class PlayerManager extends ChangeNotifier {
 
   final AudioPlayer _audioPlayer = AudioPlayer();
   final LyricsService _lyricsService = LyricsService();
+  final ScrobbleService _scrobbleService = ScrobbleService();
   final Random _random = Random();
 
   AudioPlayer get audioPlayer => _audioPlayer;
@@ -433,13 +436,28 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
 
     unawaited(_refreshArtworkAndLyrics(song));
+    unawaited(_scrobbleService.submitListen(song));
 
     try {
+      final mediaItem = MediaItem(
+        id: song.id.isNotEmpty ? song.id : song.audioUrl,
+        title: song.title,
+        artist: song.artist,
+        album: song.album.isNotEmpty ? song.album : song.displaySource,
+        duration: song.duration > Duration.zero ? song.duration : null,
+        artUri: song.imageUrl.startsWith('http') ? Uri.tryParse(song.imageUrl) : null,
+      );
+
+      final AudioSource source;
       if (song.isAsset) {
-        await _audioPlayer.setAsset(song.audioUrl);
+        source = AudioSource.asset(song.audioUrl, tag: mediaItem);
+      } else if (song.audioUrl.startsWith('/')) {
+        source = AudioSource.file(song.audioUrl, tag: mediaItem);
       } else {
-        await _audioPlayer.setUrl(song.audioUrl);
+        source = AudioSource.uri(Uri.parse(song.audioUrl), tag: mediaItem);
       }
+
+      await _audioPlayer.setAudioSource(source);
       if (!song.isLiveRadio) {
         await _audioPlayer.setSpeed(_playbackSpeed);
       }

@@ -31,6 +31,14 @@ class MiniPlayer extends StatelessWidget {
         }
 
         return GestureDetector(
+          onHorizontalDragEnd: (details) {
+            final vx = details.primaryVelocity ?? 0;
+            if (vx < -250) {
+              playerManager.playNext();
+            } else if (vx > 250) {
+              playerManager.playPrevious();
+            }
+          },
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(

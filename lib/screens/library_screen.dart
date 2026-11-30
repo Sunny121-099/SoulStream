@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import '../models/playlist.dart';
+import '../models/song.dart';
+import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
+import '../services/scrobble_service.dart';
 import '../widgets/song_tile.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -11,7 +14,91 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  int _tab = 0; // 0: Favorites, 1: Playlists, 2: History
+  final LocalAudioService _localAudioService = LocalAudioService();
+  final ScrobbleService _scrobbleService = ScrobbleService();
+
+  int _tab = 0; // 0: Favorites, 1: Playlists, 2: Local, 3: History
+  bool _isScanningLocal = false;
+  bool _localPermissionDenied = false;
+  List<Song> _localSongs = [];
+
+  Future<void> _scanLocalMusic() async {
+    setState(() {
+      _isScanningLocal = true;
+      _localPermissionDenied = false;
+    });
+    final res = await _localAudioService.scanDeviceMusic();
+    if (!mounted) return;
+    setState(() {
+      _localSongs = res.songs;
+      _localPermissionDenied = res.permissionDenied;
+      _isScanningLocal = false;
+    });
+  }
+
+  Future<void> _openScrobbleDialog() async {
+    final existing = await _scrobbleService.loadToken();
+    if (!mounted) return;
+    final controller = TextEditingController(text: existing);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF14141E),
+        title: const Text(
+          'ListenBrainz Scrobbling',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Optional: paste your ListenBrainz User Token to scrobble tracks played in SoulStream.',
+              style: TextStyle(color: Colors.grey[400], fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'ListenBrainz token...',
+                hintStyle: TextStyle(color: Colors.grey[600]),
+                filled: true,
+                fillColor: Colors.grey[900],
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (existing.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await _scrobbleService.clearToken();
+                if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+              },
+              child: const Text('Clear', style: TextStyle(color: Colors.redAccent)),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await _scrobbleService.saveToken(controller.text);
+              if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+  }
 
   void _promptNewPlaylist(BuildContext context, PlayerManager playerManager) {
     final controller = TextEditingController();
@@ -76,24 +163,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           if (_tab == 2)
             IconButton(
+              icon: const Icon(Icons.refresh, color: Colors.white),
+              tooltip: 'Rescan Local Music',
+              onPressed: _scanLocalMusic,
+            ),
+          if (_tab == 3)
+            IconButton(
               icon: const Icon(Icons.delete_sweep_outlined, color: Colors.white70),
               tooltip: 'Clear History',
               onPressed: playerManager.clearHistory,
             ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined, color: Colors.white70),
+            tooltip: 'ListenBrainz Scrobbling',
+            onPressed: _openScrobbleDialog,
+          ),
         ],
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: SegmentedButton<int>(
+              showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: 0, label: Text('Favorites'), icon: Icon(Icons.favorite)),
-                ButtonSegment(value: 1, label: Text('Playlists'), icon: Icon(Icons.queue_music)),
-                ButtonSegment(value: 2, label: Text('History'), icon: Icon(Icons.history)),
+                ButtonSegment(value: 0, label: Text('Likes'), icon: Icon(Icons.favorite, size: 16)),
+                ButtonSegment(value: 1, label: Text('Lists'), icon: Icon(Icons.queue_music, size: 16)),
+                ButtonSegment(value: 2, label: Text('Local'), icon: Icon(Icons.folder, size: 16)),
+                ButtonSegment(value: 3, label: Text('History'), icon: Icon(Icons.history, size: 16)),
               ],
               selected: {_tab},
-              onSelectionChanged: (sel) => setState(() => _tab = sel.first),
+              onSelectionChanged: (sel) {
+                final next = sel.first;
+                setState(() => _tab = next);
+                if (next == 2 && _localSongs.isEmpty && !_isScanningLocal) {
+                  _scanLocalMusic();
+                }
+              },
             ),
           ),
           Expanded(
@@ -112,6 +218,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 if (_tab == 1) {
                   return _buildPlaylistsTab(context, playerManager);
                 }
+                if (_tab == 2) {
+                  return _buildLocalTab(playerManager);
+                }
                 return _buildSongList(
                   songs: playerManager.history,
                   emptyIcon: Icons.history,
@@ -127,8 +236,61 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Widget _buildLocalTab(PlayerManager playerManager) {
+    if (_isScanningLocal) {
+      return const Center(
+        child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
+      );
+    }
+
+    if (_localSongs.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.library_music_outlined, size: 64, color: Colors.grey[700]),
+              const SizedBox(height: 16),
+              Text(
+                _localPermissionDenied
+                    ? 'Audio permission denied'
+                    : 'No device audio scanned yet',
+                style: const TextStyle(color: Colors.grey, fontSize: 16),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Scan MP3, M4A, FLAC, and WAV songs stored on your Android device.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey[600], fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: _scanLocalMusic,
+                icon: const Icon(Icons.folder_open),
+                label: const Text('Scan Device Music'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      itemCount: _localSongs.length,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
+      itemBuilder: (context, index) {
+        return SongTile(
+          song: _localSongs[index],
+          queue: _localSongs,
+          playerManager: playerManager,
+        );
+      },
+    );
+  }
+
   Widget _buildSongList({
-    required List songs,
+    required List<Song> songs,
     required IconData emptyIcon,
     required String emptyTitle,
     required String emptySubtitle,
@@ -155,7 +317,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       itemBuilder: (context, index) {
         return SongTile(
           song: songs[index],
-          queue: List.from(songs),
+          queue: List<Song>.from(songs),
           playerManager: playerManager,
           showPlayingIndicator: false,
         );

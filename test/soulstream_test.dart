@@ -6,6 +6,7 @@ import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/services/artwork_palette.dart';
 import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/music_service.dart';
+import 'package:soulstream/services/scrobble_service.dart';
 import 'package:soulstream/services/usage_tracker.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/soulstream_logo.dart';
@@ -181,6 +182,28 @@ void main() {
       final roundTrippedItem = YouTubeVideoItem.fromSong(restoredSong);
       expect(roundTrippedItem.videoId, 'dQw4w9WgXcQ');
       expect(roundTrippedItem.title, 'Test Track');
+    });
+  });
+
+  group('Local device audio & ListenBrainz', () {
+    test('detects MediaStore content URI and builds ListenBrainz payload', () {
+      const localSong = Song(
+        id: 'local_42',
+        title: 'Midnight Drive',
+        artist: 'Local Artist',
+        album: 'Downloads',
+        imageUrl: 'content://media/external/audio/albumart/9',
+        audioUrl: 'content://media/external/audio/media/42',
+        duration: Duration(minutes: 3),
+      );
+      expect(localSong.isLocalDevice, isTrue);
+      expect(localSong.displaySource, 'Device Music');
+
+      final payload = ScrobbleService.buildListenPayload(localSong, listenedAtSec: 1700000000);
+      expect(payload['listen_type'], 'single');
+      final entries = payload['payload'] as List;
+      expect(entries.first['listened_at'], 1700000000);
+      expect(entries.first['track_metadata']['track_name'], 'Midnight Drive');
     });
   });
 }

@@ -29,12 +29,16 @@ class Song {
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
   bool get isAsset => audioUrl.startsWith('assets/');
 
+  /// Returns true when [audioUrl] points to an Android MediaStore content URI.
+  bool get isLocalDevice => audioUrl.startsWith('content://') || audioUrl.startsWith('/');
+
   /// Returns true when this track plays via the Official YouTube IFrame Player.
   bool get isYouTube => youtubeVideoId.isNotEmpty;
 
   String get displaySource {
     if (sourceName.isNotEmpty) return sourceName;
     if (isYouTube) return 'YouTube Official';
+    if (isLocalDevice) return 'Device Music';
     if (isLiveRadio) return 'Live Radio';
     if (isAsset) return 'Offline Vibe Pack';
     if (audioUrl.contains('audius')) return 'Audius Full Stream';

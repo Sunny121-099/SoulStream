@@ -44,7 +44,7 @@ class ArtworkThumb extends StatelessWidget {
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      child: song.imageUrl.isNotEmpty
+      child: song.imageUrl.startsWith('http')
           ? Image.network(
               song.imageUrl,
               width: size,
