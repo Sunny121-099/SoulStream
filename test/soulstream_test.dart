@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:soulstream/models/playlist.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/services/artwork_palette.dart';
@@ -33,6 +34,32 @@ void main() {
       expect(decoded.moodTag, 'Rainy Day Acoustic');
       expect(decoded.sourceName, 'Offline Vibe Pack');
       expect(decoded.isAsset, isTrue);
+      expect(decoded.isLiveRadio, isFalse);
+    });
+
+    test('serializes UserPlaylist with songs and live radio flag', () {
+      const radio = Song(
+        id: 'radio_1',
+        title: 'Lo-Fi 24/7',
+        artist: 'Global • 128kbps',
+        album: 'Live Radio',
+        imageUrl: '',
+        audioUrl: 'https://example.com/stream.mp3',
+        duration: Duration.zero,
+        isLiveRadio: true,
+      );
+      expect(radio.displaySource, 'Live Radio');
+
+      final playlist = UserPlaylist(
+        id: 'pl_1',
+        name: 'Late Night Focus',
+        songs: const [radio],
+        createdAt: DateTime(2026, 11, 30),
+      );
+      final restored = UserPlaylist.fromJson(playlist.toJson());
+      expect(restored.name, 'Late Night Focus');
+      expect(restored.songs.length, 1);
+      expect(restored.songs.first.isLiveRadio, isTrue);
     });
   });
 

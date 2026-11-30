@@ -1,7 +1,8 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'screens/favorites_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/library_screen.dart';
+import 'screens/radio_screen.dart';
 import 'services/player_manager.dart';
 import 'widgets/mini_player.dart';
 
@@ -39,7 +40,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   final List<Widget> _screens = const [
     HomeScreen(),
-    FavoritesScreen(),
+    RadioScreen(),
+    LibraryScreen(),
   ];
 
   @override
@@ -108,10 +110,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           selectedIcon: Icon(Icons.cloud, color: accent),
                           label: 'Discover',
                         ),
+                        NavigationDestination(
+                          icon: const Icon(Icons.radio_outlined),
+                          selectedIcon: Icon(Icons.radio, color: accent),
+                          label: 'Radio',
+                        ),
                         const NavigationDestination(
-                          icon: Icon(Icons.favorite_border),
-                          selectedIcon: Icon(Icons.favorite, color: Colors.redAccent),
-                          label: 'Favorites',
+                          icon: Icon(Icons.library_music_outlined),
+                          selectedIcon: Icon(Icons.library_music, color: Colors.redAccent),
+                          label: 'Library',
                         ),
                       ],
                     ),

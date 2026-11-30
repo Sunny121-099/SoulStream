@@ -4,10 +4,13 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/playlist.dart';
 import '../models/song.dart';
 import 'artwork_palette.dart';
 import 'lyrics_service.dart';
 import 'usage_tracker.dart';
+
+enum LoopModeOption { off, all, one }
 
 class PlayerManager extends ChangeNotifier {
   static final PlayerManager _instance = PlayerManager._internal();
@@ -25,15 +28,20 @@ class PlayerManager extends ChangeNotifier {
   List<Song> _queue = [];
   List<Song> get queue => List.unmodifiable(_queue);
   int _currentIndex = -1;
+  int get currentIndex => _currentIndex;
 
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
 
-  bool _isLooping = false;
-  bool get isLooping => _isLooping;
+  LoopModeOption _loopMode = LoopModeOption.off;
+  LoopModeOption get loopMode => _loopMode;
+  bool get isLooping => _loopMode == LoopModeOption.one;
 
   bool _isShuffling = false;
   bool get isShuffling => _isShuffling;
+
+  bool _skipSilence = false;
+  bool get skipSilence => _skipSilence;
 
   double _playbackSpeed = 1.0;
   double get playbackSpeed => _playbackSpeed;
@@ -65,11 +73,20 @@ class PlayerManager extends ChangeNotifier {
   List<Song> _favorites = [];
   List<Song> get favorites => List.unmodifiable(_favorites);
 
+  List<Song> _history = [];
+  List<Song> get history => List.unmodifiable(_history);
+
+  List<UserPlaylist> _playlists = [];
+  List<UserPlaylist> get playlists => List.unmodifiable(_playlists);
+
   static const String _favKey = 'favorite_songs';
+  static const String _historyKey = 'listening_history';
+  static const String _playlistsKey = 'user_playlists';
+  static const int _maxHistoryItems = 40;
 
   PlayerManager._internal() {
     _initAudioPlayer();
-    _loadFavorites();
+    _loadLibraryData();
   }
 
   void _initAudioPlayer() {
@@ -101,44 +118,63 @@ class PlayerManager extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (_isLooping) {
+    if (_loopMode == LoopModeOption.one) {
       await _audioPlayer.seek(Duration.zero);
       await _audioPlayer.play();
       return;
     }
     if (_queue.length > 1 && _isShuffling) {
-      final nextIdx = _random.nextInt(_queue.length);
-      _currentIndex = nextIdx;
+      _currentIndex = _random.nextInt(_queue.length);
       await playSong(_queue[_currentIndex], queue: _queue);
       return;
     }
     if (_queue.isNotEmpty && _currentIndex + 1 < _queue.length) {
       await playNext();
+    } else if (_loopMode == LoopModeOption.all && _queue.isNotEmpty) {
+      _currentIndex = 0;
+      await playSong(_queue[0], queue: _queue);
     } else {
       await _audioPlayer.pause();
       await _audioPlayer.seek(Duration.zero);
     }
   }
 
-  Future<void> _loadFavorites() async {
+  Future<void> _loadLibraryData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? jsonStr = prefs.getString(_favKey);
-      if (jsonStr != null) {
-        final List list = jsonDecode(jsonStr);
+
+      final favStr = prefs.getString(_favKey);
+      if (favStr != null) {
+        final List list = jsonDecode(favStr);
         _favorites = list
             .map((item) => Song.fromJson(Map<String, dynamic>.from(item as Map)))
             .toList();
-        notifyListeners();
       }
+
+      final histStr = prefs.getString(_historyKey);
+      if (histStr != null) {
+        final List list = jsonDecode(histStr);
+        _history = list
+            .map((item) => Song.fromJson(Map<String, dynamic>.from(item as Map)))
+            .toList();
+      }
+
+      final plStr = prefs.getString(_playlistsKey);
+      if (plStr != null) {
+        final List list = jsonDecode(plStr);
+        _playlists = list
+            .map((item) => UserPlaylist.fromJson(Map<String, dynamic>.from(item as Map)))
+            .toList();
+      }
+
+      notifyListeners();
     } catch (_) {}
   }
 
-  Future<void> _saveFavorites() async {
+  Future<void> _saveList(String key, List<Map<String, dynamic>> data) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final list = _favorites.map((song) => song.toJson()).toList();
-      await prefs.setString(_favKey, jsonEncode(list));
+      await prefs.setString(key, jsonEncode(data));
     } catch (_) {}
   }
 
@@ -164,23 +200,148 @@ class PlayerManager extends ChangeNotifier {
     } else {
       _favorites.add(song);
     }
-    _saveFavorites();
+    _saveList(_favKey, _favorites.map((s) => s.toJson()).toList());
     notifyListeners();
   }
 
-  void toggleLooping() {
-    _isLooping = !_isLooping;
+  void _recordHistory(Song song) {
+    _history.removeWhere((item) => _matchesSong(item, song));
+    _history.insert(0, song);
+    if (_history.length > _maxHistoryItems) {
+      _history = _history.sublist(0, _maxHistoryItems);
+    }
+    _saveList(_historyKey, _history.map((s) => s.toJson()).toList());
+  }
+
+  void clearHistory() {
+    _history.clear();
+    _saveList(_historyKey, const []);
     notifyListeners();
   }
+
+  UserPlaylist createPlaylist(String name) {
+    final trimmed = name.trim().isEmpty ? 'My Playlist' : name.trim();
+    final playlist = UserPlaylist(
+      id: 'pl_${DateTime.now().millisecondsSinceEpoch}',
+      name: trimmed,
+      createdAt: DateTime.now(),
+    );
+    _playlists.insert(0, playlist);
+    _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
+    notifyListeners();
+    return playlist;
+  }
+
+  void deletePlaylist(String playlistId) {
+    _playlists.removeWhere((p) => p.id == playlistId);
+    _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
+    notifyListeners();
+  }
+
+  void addSongToPlaylist(String playlistId, Song song) {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final pl = _playlists[idx];
+    if (pl.songs.any((s) => _matchesSong(s, song))) return;
+    _playlists[idx] = pl.copyWith(songs: [...pl.songs, song]);
+    _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
+    notifyListeners();
+  }
+
+  void removeSongFromPlaylist(String playlistId, Song song) {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final pl = _playlists[idx];
+    _playlists[idx] = pl.copyWith(
+      songs: pl.songs.where((s) => !_matchesSong(s, song)).toList(),
+    );
+    _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
+    notifyListeners();
+  }
+
+  void playNextInQueue(Song song) {
+    if (_queue.isEmpty) {
+      playSong(song);
+      return;
+    }
+    final insertIdx = (_currentIndex + 1).clamp(0, _queue.length);
+    _queue.insert(insertIdx, song);
+    notifyListeners();
+  }
+
+  void addToQueue(Song song) {
+    if (_queue.isEmpty) {
+      playSong(song);
+      return;
+    }
+    _queue.add(song);
+    notifyListeners();
+  }
+
+  void reorderQueue(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _queue.length) return;
+    if (newIndex > oldIndex) newIndex--;
+    if (newIndex < 0 || newIndex >= _queue.length) return;
+
+    final moved = _queue.removeAt(oldIndex);
+    _queue.insert(newIndex, moved);
+    if (_currentSong != null) {
+      _currentIndex = _queue.indexWhere((s) => _matchesSong(s, _currentSong!));
+    }
+    notifyListeners();
+  }
+
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= _queue.length) return;
+    final removedCurrent = index == _currentIndex;
+    _queue.removeAt(index);
+    if (index < _currentIndex) {
+      _currentIndex--;
+    } else if (removedCurrent) {
+      if (_queue.isEmpty) {
+        _currentIndex = -1;
+      } else {
+        _currentIndex = _currentIndex.clamp(0, _queue.length - 1);
+      }
+    }
+    notifyListeners();
+  }
+
+  void cycleLoopMode() {
+    switch (_loopMode) {
+      case LoopModeOption.off:
+        _loopMode = LoopModeOption.all;
+        break;
+      case LoopModeOption.all:
+        _loopMode = LoopModeOption.one;
+        break;
+      case LoopModeOption.one:
+        _loopMode = LoopModeOption.off;
+        break;
+    }
+    notifyListeners();
+  }
+
+  void toggleLooping() => cycleLoopMode();
 
   void toggleShuffle() {
     _isShuffling = !_isShuffling;
     notifyListeners();
   }
 
+  Future<void> toggleSkipSilence() async {
+    _skipSilence = !_skipSilence;
+    try {
+      await _audioPlayer.setSkipSilenceEnabled(_skipSilence);
+    } catch (_) {}
+    notifyListeners();
+  }
+
   Future<void> setPlaybackSpeed(double speed) async {
     _playbackSpeed = speed.clamp(0.5, 2.0);
-    await _audioPlayer.setSpeed(_playbackSpeed);
+    try {
+      await _audioPlayer.setSpeed(_playbackSpeed);
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -241,7 +402,8 @@ class PlayerManager extends ChangeNotifier {
     _currentSong = song;
     _playbackError = null;
     _lyrics = const LyricsResult();
-    _isLoadingLyrics = !song.isAsset;
+    _isLoadingLyrics = !song.isAsset && !song.isLiveRadio;
+    _recordHistory(song);
     notifyListeners();
 
     unawaited(_refreshArtworkAndLyrics(song));
@@ -252,7 +414,9 @@ class PlayerManager extends ChangeNotifier {
       } else {
         await _audioPlayer.setUrl(song.audioUrl);
       }
-      await _audioPlayer.setSpeed(_playbackSpeed);
+      if (!song.isLiveRadio) {
+        await _audioPlayer.setSpeed(_playbackSpeed);
+      }
       await _audioPlayer.play();
     } catch (e) {
       _playbackError = 'Unable to play "${song.title}".';
@@ -263,7 +427,7 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _refreshArtworkAndLyrics(Song song) async {
     final paletteFuture = ArtworkPaletteService.extractFromUrl(song.imageUrl);
-    final lyricsFuture = song.isAsset
+    final lyricsFuture = (song.isAsset || song.isLiveRadio)
         ? Future.value(const LyricsResult())
         : _lyricsService.fetchLyrics(title: song.title, artist: song.artist);
 
@@ -303,6 +467,9 @@ class PlayerManager extends ChangeNotifier {
     if (_currentIndex + 1 < _queue.length) {
       _currentIndex++;
       await playSong(_queue[_currentIndex], queue: _queue);
+    } else if (_loopMode == LoopModeOption.all) {
+      _currentIndex = 0;
+      await playSong(_queue[0], queue: _queue);
     }
   }
 

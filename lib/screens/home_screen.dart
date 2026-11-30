@@ -30,6 +30,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const List<Map<String, String>> _moodFilters = [
     {'label': 'Weather Pick', 'query': ''},
+    {'label': 'Trending', 'query': '__trending__'},
+    {'label': 'Free Archive', 'query': '__archive__'},
     {'label': 'Offline Pack', 'query': '__offline__'},
     {'label': 'Sunny & Upbeat', 'query': 'upbeat feel good hits'},
     {'label': 'Rainy Day Acoustic', 'query': 'rainy day romantic acoustic'},
@@ -97,7 +99,25 @@ class _HomeScreenState extends State<HomeScreen> {
       _isLoadingMusic = true;
     });
 
-    final result = await _musicService.searchWithFallback(query);
+    late final MusicSearchResult result;
+    if (query == '__trending__') {
+      result = await _musicService.getTrendingSongs(
+        queryFallback: _weatherData?.recommendedMood ?? '',
+      );
+    } else if (query == '__archive__') {
+      final archive = await _musicService.searchArchiveAudio(
+        _weatherData?.searchQuery ?? 'lofi',
+      );
+      result = archive.isNotEmpty
+          ? MusicSearchResult(songs: archive, isOfflineFallback: false)
+          : MusicSearchResult(
+              songs: _musicService.getOfflineSongs(_weatherData?.recommendedMood ?? ''),
+              isOfflineFallback: true,
+            );
+    } else {
+      result = await _musicService.searchWithFallback(query);
+    }
+
     if (!mounted) return;
 
     setState(() {

@@ -39,7 +39,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Playback Speed',
+                  'Playback Speed & Audio',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -67,6 +67,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       },
                     );
                   }).toList(),
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Skip Silence', style: TextStyle(color: Colors.white)),
+                  subtitle: Text(
+                    'Trims quiet gaps between phrases',
+                    style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                  ),
+                  value: playerManager.skipSilence,
+                  onChanged: (_) => playerManager.toggleSkipSilence(),
                 ),
               ],
             ),
@@ -147,6 +158,121 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  void _showQueueSheet(BuildContext context, PlayerManager playerManager) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF12121A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.6,
+          minChildSize: 0.4,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (_, scrollController) {
+            return ListenableBuilder(
+              listenable: playerManager,
+              builder: (context, _) {
+                final queue = playerManager.queue;
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Up Next (${queue.length})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.white70),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(color: Colors.white12, height: 1),
+                    Expanded(
+                      child: queue.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Queue is empty',
+                                style: TextStyle(color: Colors.grey),
+                              ),
+                            )
+                          : ReorderableListView.builder(
+                              scrollController: scrollController,
+                              itemCount: queue.length,
+                              onReorder: playerManager.reorderQueue,
+                              itemBuilder: (context, index) {
+                                final item = queue[index];
+                                final isCurrent = index == playerManager.currentIndex;
+                                return ListTile(
+                                  key: ValueKey('${item.id}_$index'),
+                                  leading: ArtworkThumb(song: item, size: 42),
+                                  title: Text(
+                                    item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isCurrent
+                                          ? playerManager.artworkColors.primary
+                                          : Colors.white,
+                                      fontWeight: isCurrent
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    item.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.grey[400],
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.close,
+                                          color: Colors.white54,
+                                          size: 18,
+                                        ),
+                                        onPressed: () =>
+                                            playerManager.removeFromQueue(index),
+                                      ),
+                                      const Icon(
+                                        Icons.drag_handle,
+                                        color: Colors.white38,
+                                      ),
+                                    ],
+                                  ),
+                                  onTap: () => playerManager.playSong(item, queue: queue),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _showStatsSheet(BuildContext context, PlayerManager playerManager, Song song) {
     showModalBottomSheet<void>(
       context: context,
@@ -173,15 +299,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 const SizedBox(height: 14),
                 _StatRow('Source', song.displaySource),
                 _StatRow('Track ID', song.id.isEmpty ? 'N/A' : song.id),
-                _StatRow('Duration', _formatDuration(playerManager.duration)),
+                _StatRow(
+                  'Duration',
+                  song.isLiveRadio ? 'Live Stream' : _formatDuration(playerManager.duration),
+                ),
                 _StatRow('Playback Speed', '${playerManager.playbackSpeed}x'),
+                _StatRow('Skip Silence', playerManager.skipSilence ? 'On' : 'Off'),
                 _StatRow(
                   'Lyrics',
                   playerManager.lyrics.isSynced
                       ? 'LRCLIB Synced'
                       : (playerManager.lyrics.isEmpty ? 'Unavailable' : 'Plain'),
                 ),
-                _StatRow('Transport', song.isAsset ? 'Local Asset WAV' : 'HTTPS Stream'),
+                _StatRow(
+                  'Transport',
+                  song.isAsset
+                      ? 'Local Asset WAV'
+                      : (song.isLiveRadio ? 'Live Radio Stream' : 'HTTPS Audio Stream'),
+                ),
               ],
             ),
           ),
@@ -249,11 +384,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final double currentSliderValue =
         position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue);
 
+    final loopMode = playerManager.loopMode;
+    final IconData loopIcon = loopMode == LoopModeOption.one
+        ? Icons.repeat_one_rounded
+        : Icons.repeat_rounded;
+    final Color loopColor = loopMode == LoopModeOption.off
+        ? Colors.white.withValues(alpha: 0.6)
+        : accent;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 10.0),
       child: Column(
         children: [
-          // Top frosted header
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -287,7 +429,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
           const SizedBox(height: 12),
 
-          // Centerpiece: Animated Album Art OR Apple-Music-style Synced Lyrics
           Expanded(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
@@ -320,7 +461,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
           const SizedBox(height: 16),
 
-          // Song Title & Artist & Favorite
           Row(
             children: [
               Expanded(
@@ -361,43 +501,76 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ],
           ),
 
-          // Seek Slider
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+          if (song.isLiveRadio)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Colors.redAccent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'LIVE RADIO STREAM',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.1,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              ),
+              child: Slider(
+                value: currentSliderValue,
+                min: 0.0,
+                max: maxSliderValue,
+                activeColor: Colors.white,
+                inactiveColor: Colors.white.withValues(alpha: 0.24),
+                onChanged: (value) {
+                  playerManager.seek(Duration(milliseconds: value.toInt()));
+                },
+              ),
             ),
-            child: Slider(
-              value: currentSliderValue,
-              min: 0.0,
-              max: maxSliderValue,
-              activeColor: Colors.white,
-              inactiveColor: Colors.white.withValues(alpha: 0.24),
-              onChanged: (value) {
-                playerManager.seek(Duration(milliseconds: value.toInt()));
-              },
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    _formatDuration(position),
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.65),
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    _formatDuration(duration),
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.65),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12.0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  _formatDuration(position),
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
-                ),
-                Text(
-                  _formatDuration(duration),
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
-                ),
-              ],
-            ),
-          ),
+          ],
 
           const SizedBox(height: 6),
 
-          // Transport Controls
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -434,27 +607,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onPressed: playerManager.playNext,
               ),
               IconButton(
-                icon: Icon(
-                  Icons.repeat_one_rounded,
-                  color: playerManager.isLooping
-                      ? accent
-                      : Colors.white.withValues(alpha: 0.6),
-                  size: 26,
-                ),
-                onPressed: playerManager.toggleLooping,
+                icon: Icon(loopIcon, color: loopColor, size: 26),
+                tooltip: 'Loop: ${loopMode.name}',
+                onPressed: playerManager.cycleLoopMode,
               ),
             ],
           ),
 
           const SizedBox(height: 14),
 
-          // Frosted Glass Bottom Utility Bar (Lyrics, Speed, Sleep Timer)
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(18),
@@ -473,7 +640,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     _UtilityButton(
                       icon: Icons.speed,
                       label: '${playerManager.playbackSpeed}x',
-                      active: (playerManager.playbackSpeed - 1.0).abs() > 0.01,
+                      active: (playerManager.playbackSpeed - 1.0).abs() > 0.01 ||
+                          playerManager.skipSilence,
                       accent: accent,
                       onTap: () => _showSpeedSheet(context, playerManager),
                     ),
@@ -486,6 +654,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           playerManager.stopAfterTrack,
                       accent: accent,
                       onTap: () => _showSleepTimerSheet(context, playerManager),
+                    ),
+                    _UtilityButton(
+                      icon: Icons.queue_music,
+                      label: 'Queue',
+                      active: false,
+                      accent: accent,
+                      onTap: () => _showQueueSheet(context, playerManager),
                     ),
                   ],
                 ),
@@ -600,7 +775,7 @@ class _UtilityButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
