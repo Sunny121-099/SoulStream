@@ -6,6 +6,7 @@ import '../services/player_manager.dart';
 import '../services/usage_tracker.dart';
 import '../services/weather_service.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/soulstream_logo.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -146,13 +147,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      _weatherData?.timeGreeting ?? 'SoulStream',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    Row(
+                      children: [
+                        const SoulStreamLogo(size: 32),
+                        const SizedBox(width: 10),
+                        Text(
+                          _weatherData?.timeGreeting ?? 'SoulStream',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                     ListenableBuilder(
                       listenable: _usageTracker,

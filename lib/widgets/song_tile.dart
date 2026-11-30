@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/player_manager.dart';
+import 'soulstream_logo.dart';
 
 /// Shared album art thumbnail with clean fallback for offline or missing artwork.
 class ArtworkThumb extends StatelessWidget {
@@ -19,24 +20,24 @@ class ArtworkThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fallback = Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: song.isAsset
-              ? [Colors.deepPurple.shade700, Colors.indigo.shade900]
-              : [Colors.grey.shade800, Colors.grey.shade900],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Icon(
-        song.isAsset ? Icons.graphic_eq : Icons.music_note,
-        color: Colors.white,
-        size: iconSize,
-      ),
-    );
+    final fallback = song.isAsset
+        ? SoulStreamLogo(size: size)
+        : Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.grey.shade800, Colors.grey.shade900],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Icon(
+              Icons.music_note,
+              color: Colors.white,
+              size: iconSize,
+            ),
+          );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),

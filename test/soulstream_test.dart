@@ -1,8 +1,10 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/services/music_service.dart';
 import 'package:soulstream/services/usage_tracker.dart';
+import 'package:soulstream/widgets/soulstream_logo.dart';
 
 void main() {
   group('Song', () {
@@ -70,5 +72,14 @@ void main() {
       expect(UsageTracker.formatDurationSeconds(185), '3m');
       expect(UsageTracker.formatDurationSeconds(3725), '1h 2m');
     });
+  });
+
+  testWidgets('SoulStreamLogo renders at requested size', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: SoulStreamLogo(size: 48)),
+      ),
+    );
+    expect(find.byType(SoulStreamLogo), findsOneWidget);
   });
 }

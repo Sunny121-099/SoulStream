@@ -86,6 +86,13 @@ body {
   font-size: 1.15rem;
 }
 
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: block;
+}
+
 .nav-links {
   display: flex;
   align-items: center;
