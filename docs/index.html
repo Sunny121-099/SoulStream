@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoulStream — Weather-Adaptive Music Companion</title>
+  <meta name="description" content="SoulStream plays music tailored to your live weather, time of day, and mood — with an offline ambient pack built in." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-weather="thunderstorm">
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="navbar">
+    <a class="brand" href="#top">
+      <span class="brand-icon" aria-hidden="true">🎧</span>
+      <span class="brand-name">SoulStream</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#engine">Mood Engine</a>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a class="nav-cta" href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="badge">Weather + Time-of-Day Music App</span>
+        <h1>Soundtracks that breathe with the <span class="accent-text">sky outside</span>.</h1>
+        <p class="subtitle">
+          SoulStream detects your local weather and time of day to curate music that matches the moment—from sunlit morning pop to late-night rainy lo-fi, complete with a built-in Offline Vibe Pack.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/Sunny121-099/SoulStream/releases/latest" target="_blank" rel="noopener">
+            Download Android APK
+          </a>
+          <button class="btn btn-secondary" id="liveWeatherBtn" type="button">
+            Detect My Live Weather
+          </button>
+        </div>
+        <p class="status-note" id="weatherStatusNote">Select any weather card or try live detection to preview the mood player.</p>
+      </div>
+
+      <div class="phone-preview" aria-label="Interactive SoulStream app preview">
+        <div class="phone-header">
+          <span id="previewGreeting">Late Night Vibes</span>
+          <span class="usage-pill">Today 14m</span>
+        </div>
+
+        <div class="weather-card" id="previewWeatherCard">
+          <div class="weather-card-top">
+            <div>
+              <div class="city-row">📍 <span id="previewCity">Silchar</span></div>
+              <div class="temp-row" id="previewTemp">22.0°C • Thunderstorm</div>
+            </div>
+            <span class="weather-emoji" id="previewEmoji">⛈️</span>
+          </div>
+          <span class="mood-pill" id="previewMoodPill">Mood: Late Night • Electric Energy</span>
+        </div>
+
+        <div class="chip-row" id="moodChips">
+          <button class="chip active" data-weather="thunderstorm" type="button">⛈️ Storm</button>
+          <button class="chip" data-weather="sunny" type="button">☀️ Sunny</button>
+          <button class="chip" data-weather="rainy" type="button">🌧️ Rainy</button>
+          <button class="chip" data-weather="cloudy" type="button">☁️ Cloudy</button>
+          <button class="chip" data-weather="fog" type="button">🌫️ Lo-Fi</button>
+          <button class="chip" data-weather="snow" type="button">❄️ Cozy</button>
+        </div>
+
+        <div class="track-list" id="previewTrackList"></div>
+
+        <div class="mini-player" id="miniPlayer">
+          <div class="mini-player-main">
+            <div class="mini-art" id="miniArt">🎵</div>
+            <div class="mini-meta">
+              <strong id="miniTitle">Electric Storm</strong>
+              <span id="miniArtist">SoulStream Wave • Web Preview</span>
+            </div>
+            <button class="play-btn" id="playPauseBtn" type="button" aria-label="Play or pause preview">▶</button>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="engine">
+      <div class="section-head">
+        <h2>Weather-to-Mood Engine</h2>
+        <p>Click any atmosphere below to shift the site theme and audition its ambient soundtrack.</p>
+      </div>
+      <div class="mood-grid" id="moodGrid"></div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="section-head">
+        <h2>Built for Real-World Listening</h2>
+        <p>Designed in Flutter with zero paid API keys required.</p>
+      </div>
+      <div class="features-grid">
+        <article class="feature-card">
+          <h3>🌦️ Open-Meteo + Time Context</h3>
+          <p>Combines WMO weather codes with morning, afternoon, evening, and late-night periods to refine mood queries automatically.</p>
+        </article>
+        <article class="feature-card">
+          <h3>⚡ Built-In Offline Vibe Pack</h3>
+          <p>Includes 6 bundled ambient mood tracks so SoulStream plays immediately out of the box even with no internet or external API keys.</p>
+        </article>
+        <article class="feature-card">
+          <h3>❤️ Persistent Favorites &amp; Queue</h3>
+          <p>Bookmark songs across sessions via SharedPreferences, control queue navigation, and loop your favorite tracks.</p>
+        </article>
+        <article class="feature-card">
+          <h3>⏱️ Daily Listening Timer</h3>
+          <p>Tracks your active daily listening minutes right on the Discover header without needing an account or cloud backend.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section download-banner" id="download">
+      <div>
+        <h2>Ready to try SoulStream on Android?</h2>
+        <p>Automated GitHub Actions builds publish the latest APK directly to GitHub Releases on every push to <code>main</code>.</p>
+      </div>
+      <div class="download-actions">
+        <a class="btn btn-primary" href="https://github.com/Sunny121-099/SoulStream/releases/latest" target="_blank" rel="noopener">Get Latest APK</a>
+        <a class="btn btn-secondary" href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">View Source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>SoulStream • MIT License</span>
+    <a href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">github.com/Sunny121-099/SoulStream</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -5,9 +5,9 @@ plugins {
 }
 
 android {
-    namespace = "com.example.soulstream"
-    compileSdk = 35
-    ndkVersion = "27.0.12077973"
+    namespace = "com.soulstream.app"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -19,9 +19,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.soulstream"
-        minSdk = 23
-        targetSdk = 35
+        applicationId = "com.soulstream.app"
+        minSdkVersion = flutter.minSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled true

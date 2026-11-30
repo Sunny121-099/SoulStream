@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'services/usage_tracker.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await UsageTracker().init();
   runApp(const SoulStreamApp());
 }

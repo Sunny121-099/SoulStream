@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import '../models/song.dart';
-import '../services/player_manager.dart';
 import '../screens/player_screen.dart';
+import '../services/player_manager.dart';
+import 'song_tile.dart';
 
 class MiniPlayer extends StatelessWidget {
   const MiniPlayer({super.key});
@@ -39,11 +39,11 @@ class MiniPlayer extends StatelessWidget {
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: Colors.grey[900]?.withOpacity(0.95),
+              color: Colors.grey.shade900.withValues(alpha: 0.95),
               borderRadius: BorderRadius.circular(12),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.4),
+                  color: Colors.black.withValues(alpha: 0.4),
                   blurRadius: 8,
                   offset: const Offset(0, 4),
                 ),
@@ -56,29 +56,7 @@ class MiniPlayer extends StatelessWidget {
                   padding: const EdgeInsets.all(8.0),
                   child: Row(
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: currentSong.imageUrl.isNotEmpty
-                            ? Image.network(
-                                currentSong.imageUrl,
-                                width: 48,
-                                height: 48,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) =>
-                                    Container(
-                                  width: 48,
-                                  height: 48,
-                                  color: Colors.grey[800],
-                                  child: const Icon(Icons.music_note, color: Colors.white),
-                                ),
-                              )
-                            : Container(
-                                width: 48,
-                                height: 48,
-                                color: Colors.grey[800],
-                                child: const Icon(Icons.music_note, color: Colors.white),
-                              ),
-                      ),
+                      ArtworkThumb(song: currentSong),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(

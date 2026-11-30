@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'screens/home_screen.dart';
 import 'screens/favorites_screen.dart';
+import 'screens/home_screen.dart';
+import 'services/player_manager.dart';
 import 'widgets/mini_player.dart';
 
 class SoulStreamApp extends StatelessWidget {
@@ -33,11 +34,34 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  final PlayerManager _playerManager = PlayerManager();
 
   final List<Widget> _screens = const [
     HomeScreen(),
     FavoritesScreen(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _playerManager.addListener(_onPlayerUpdate);
+  }
+
+  void _onPlayerUpdate() {
+    final error = _playerManager.playbackError;
+    if (error != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error)));
+      _playerManager.clearError();
+    }
+  }
+
+  @override
+  void dispose() {
+    _playerManager.removeListener(_onPlayerUpdate);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +82,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               });
             },
             backgroundColor: Colors.black,
-            indicatorColor: Colors.deepPurpleAccent.withOpacity(0.3),
+            indicatorColor: Colors.deepPurpleAccent.withValues(alpha: 0.3),
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.cloud_queue),

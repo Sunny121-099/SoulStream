@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/player_manager.dart';
+import '../widgets/song_tile.dart';
 
 class PlayerScreen extends StatelessWidget {
   const PlayerScreen({super.key});
@@ -45,6 +46,7 @@ class PlayerScreen extends StatelessWidget {
 
           final isPlaying = playerManager.isPlaying;
           final isFav = playerManager.isFavorite(song);
+          final isLooping = playerManager.isLooping;
           final position = playerManager.position;
           final duration = playerManager.duration;
 
@@ -61,47 +63,27 @@ class PlayerScreen extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  // Album Art
                   Center(
                     child: Container(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(20),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.deepPurple.withOpacity(0.4),
+                            color: Colors.deepPurple.withValues(alpha: 0.4),
                             blurRadius: 30,
                             spreadRadius: 5,
                           ),
                         ],
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
-                        child: song.imageUrl.isNotEmpty
-                            ? Image.network(
-                                song.imageUrl,
-                                width: 300,
-                                height: 300,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) => Container(
-                                  width: 300,
-                                  height: 300,
-                                  color: Colors.grey[800],
-                                  child: const Icon(Icons.music_note,
-                                      size: 100, color: Colors.white),
-                                ),
-                              )
-                            : Container(
-                                width: 300,
-                                height: 300,
-                                color: Colors.grey[800],
-                                child: const Icon(Icons.music_note,
-                                    size: 100, color: Colors.white),
-                              ),
+                      child: ArtworkThumb(
+                        song: song,
+                        size: 280,
+                        borderRadius: 20,
+                        iconSize: 96,
                       ),
                     ),
                   ),
 
-                  // Song Title & Artist & Favorite
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -157,7 +139,6 @@ class PlayerScreen extends StatelessWidget {
                     ],
                   ),
 
-                  // Seek Slider
                   Column(
                     children: [
                       Slider(
@@ -189,15 +170,21 @@ class PlayerScreen extends StatelessWidget {
                     ],
                   ),
 
-                  // Playback Controls
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       IconButton(
+                        icon: Icon(
+                          Icons.repeat_one,
+                          color: isLooping ? Colors.deepPurpleAccent : Colors.grey[500],
+                          size: 28,
+                        ),
+                        tooltip: 'Repeat track',
+                        onPressed: playerManager.toggleLooping,
+                      ),
+                      IconButton(
                         icon: const Icon(Icons.skip_previous, color: Colors.white, size: 40),
-                        onPressed: () {
-                          playerManager.playPrevious();
-                        },
+                        onPressed: playerManager.playPrevious,
                       ),
                       IconButton(
                         icon: Icon(
@@ -205,16 +192,13 @@ class PlayerScreen extends StatelessWidget {
                           color: Colors.deepPurpleAccent,
                           size: 72,
                         ),
-                        onPressed: () {
-                          playerManager.togglePlayPause();
-                        },
+                        onPressed: playerManager.togglePlayPause,
                       ),
                       IconButton(
                         icon: const Icon(Icons.skip_next, color: Colors.white, size: 40),
-                        onPressed: () {
-                          playerManager.playNext();
-                        },
+                        onPressed: playerManager.playNext,
                       ),
+                      const SizedBox(width: 28),
                     ],
                   ),
                 ],

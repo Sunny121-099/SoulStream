@@ -2,7 +2,9 @@
 .flutter-plugins-dependencies
 .idea/
 android/.gradle/
+android/.kotlin/
 android/local.properties
+.claude/
 build/
 .vscode/
 .DS_Store

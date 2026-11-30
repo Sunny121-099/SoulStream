@@ -85,6 +85,7 @@ class WeatherService {
       temperature: 25.0,
       code: 1,
       cityName: cityName,
+      isFallback: true,
     );
   }
 }

@@ -1,3 +1,4 @@
+/// Represents an audio track from either a streaming source or bundled asset.
 class Song {
   final String id;
   final String title;
@@ -6,8 +7,9 @@ class Song {
   final String imageUrl;
   final String audioUrl;
   final Duration duration;
+  final String moodTag;
 
-  Song({
+  const Song({
     required this.id,
     required this.title,
     required this.artist,
@@ -15,7 +17,11 @@ class Song {
     required this.imageUrl,
     required this.audioUrl,
     required this.duration,
+    this.moodTag = '',
   });
+
+  /// Returns true when [audioUrl] points to a bundled Flutter asset.
+  bool get isAsset => audioUrl.startsWith('assets/');
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -25,15 +31,17 @@ class Song {
         'imageUrl': imageUrl,
         'audioUrl': audioUrl,
         'duration': duration.inMilliseconds,
+        'moodTag': moodTag,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
-        id: json['id'],
-        title: json['title'],
-        artist: json['artist'],
-        album: json['album'],
-        imageUrl: json['imageUrl'],
-        audioUrl: json['audioUrl'],
-        duration: Duration(milliseconds: json['duration']),
+        id: (json['id'] ?? '').toString(),
+        title: (json['title'] ?? 'Unknown Title').toString(),
+        artist: (json['artist'] ?? 'Unknown Artist').toString(),
+        album: (json['album'] ?? '').toString(),
+        imageUrl: (json['imageUrl'] ?? '').toString(),
+        audioUrl: (json['audioUrl'] ?? '').toString(),
+        duration: Duration(milliseconds: (json['duration'] as num?)?.toInt() ?? 0),
+        moodTag: (json['moodTag'] ?? '').toString(),
       );
 }
