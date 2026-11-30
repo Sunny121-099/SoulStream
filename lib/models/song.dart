@@ -1,4 +1,4 @@
-/// Represents an audio track, live radio stream, or bundled asset.
+/// Represents an audio track, live radio stream, YouTube video, or bundled asset.
 class Song {
   final String id;
   final String title;
@@ -10,6 +10,7 @@ class Song {
   final String moodTag;
   final String sourceName;
   final bool isLiveRadio;
+  final String youtubeVideoId;
 
   const Song({
     required this.id,
@@ -22,13 +23,18 @@ class Song {
     this.moodTag = '',
     this.sourceName = '',
     this.isLiveRadio = false,
+    this.youtubeVideoId = '',
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
   bool get isAsset => audioUrl.startsWith('assets/');
 
+  /// Returns true when this track plays via the Official YouTube IFrame Player.
+  bool get isYouTube => youtubeVideoId.isNotEmpty;
+
   String get displaySource {
     if (sourceName.isNotEmpty) return sourceName;
+    if (isYouTube) return 'YouTube Official';
     if (isLiveRadio) return 'Live Radio';
     if (isAsset) return 'Offline Vibe Pack';
     if (audioUrl.contains('audius')) return 'Audius Full Stream';
@@ -48,6 +54,7 @@ class Song {
         'moodTag': moodTag,
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
+        'youtubeVideoId': youtubeVideoId,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -61,5 +68,6 @@ class Song {
         moodTag: (json['moodTag'] ?? '').toString(),
         sourceName: (json['sourceName'] ?? '').toString(),
         isLiveRadio: json['isLiveRadio'] == true,
+        youtubeVideoId: (json['youtubeVideoId'] ?? '').toString(),
       );
 }

@@ -211,6 +211,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           : ReorderableListView.builder(
                               scrollController: scrollController,
                               itemCount: queue.length,
+                              // ignore: deprecated_member_use
                               onReorder: playerManager.reorderQueue,
                               itemBuilder: (context, index) {
                                 final item = queue[index];

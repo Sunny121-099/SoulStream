@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/player_manager.dart';
+import 'playlist_picker.dart';
 import 'soulstream_logo.dart';
 
 /// Shared album art thumbnail with clean fallback for offline or missing artwork.
@@ -102,34 +103,36 @@ class SongTile extends StatelessWidget {
                 ),
               ),
               const Divider(color: Colors.white12, height: 1),
-              ListTile(
-                leading: const Icon(Icons.playlist_play, color: Colors.white),
-                title: const Text('Play Next', style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  playerManager.playNextInQueue(song);
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Playing "${song.title}" next')),
-                  );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.queue_music, color: Colors.white),
-                title: const Text('Add to Queue', style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  playerManager.addToQueue(song);
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Added "${song.title}" to queue')),
-                  );
-                },
-              ),
+              if (!song.isYouTube) ...[
+                ListTile(
+                  leading: const Icon(Icons.playlist_play, color: Colors.white),
+                  title: const Text('Play Next', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    playerManager.playNextInQueue(song);
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Playing "${song.title}" next')),
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.queue_music, color: Colors.white),
+                  title: const Text('Add to Queue', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    playerManager.addToQueue(song);
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Added "${song.title}" to queue')),
+                    );
+                  },
+                ),
+              ],
               ListTile(
                 leading: const Icon(Icons.playlist_add, color: Colors.white),
                 title: const Text('Add to Playlist', style: TextStyle(color: Colors.white)),
                 onTap: () {
                   Navigator.pop(context);
-                  _showPlaylistPicker(context);
+                  showPlaylistPicker(context, playerManager, song);
                 },
               ),
               ListTile(
@@ -163,93 +166,6 @@ class SongTile extends StatelessWidget {
         );
       },
     );
-  }
-
-  void _showPlaylistPicker(BuildContext context) {
-    final controller = TextEditingController();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF12121A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetCtx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Add to Playlist',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: controller,
-                        style: const TextStyle(color: Colors.white),
-                        decoration: InputDecoration(
-                          hintText: 'New playlist name...',
-                          hintStyle: TextStyle(color: Colors.grey[500]),
-                          filled: true,
-                          fillColor: Colors.grey[900],
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () {
-                        final pl = playerManager.createPlaylist(controller.text);
-                        playerManager.addSongToPlaylist(pl.id, song);
-                        Navigator.pop(sheetCtx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Added to "${pl.name}"')),
-                        );
-                      },
-                      child: const Text('Create'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...playerManager.playlists.map(
-                  (pl) => ListTile(
-                    leading: const Icon(Icons.queue_music, color: Colors.white70),
-                    title: Text(pl.name, style: const TextStyle(color: Colors.white)),
-                    subtitle: Text(
-                      '${pl.songs.length} tracks',
-                      style: TextStyle(color: Colors.grey[400], fontSize: 12),
-                    ),
-                    onTap: () {
-                      playerManager.addSongToPlaylist(pl.id, song);
-                      Navigator.pop(sheetCtx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Added to "${pl.name}"')),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ).whenComplete(controller.dispose);
   }
 
   @override
@@ -298,6 +214,23 @@ class SongTile extends StatelessWidget {
                 ),
                 child: const Text(
                   'LIVE',
+                  style: TextStyle(
+                    color: Colors.redAccent,
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ] else if (song.isYouTube) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'YT',
                   style: TextStyle(
                     color: Colors.redAccent,
                     fontSize: 9,

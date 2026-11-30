@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/song.dart';
 
 class YouTubeVideoItem {
   final String videoId;
@@ -17,6 +18,25 @@ class YouTubeVideoItem {
 
   String get defaultThumbnail =>
       thumbnailUrl.isNotEmpty ? thumbnailUrl : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+
+  Song toSong() => Song(
+        id: 'yt_$videoId',
+        title: title,
+        artist: channelTitle,
+        album: 'YouTube Official',
+        imageUrl: defaultThumbnail,
+        audioUrl: 'https://www.youtube.com/watch?v=$videoId',
+        duration: Duration.zero,
+        sourceName: 'YouTube Official',
+        youtubeVideoId: videoId,
+      );
+
+  factory YouTubeVideoItem.fromSong(Song song) => YouTubeVideoItem(
+        videoId: song.youtubeVideoId,
+        title: song.title,
+        channelTitle: song.artist,
+        thumbnailUrl: song.imageUrl,
+      );
 }
 
 class YouTubeSearchResult {
@@ -29,9 +49,10 @@ class YouTubeSearchResult {
   });
 }
 
-/// Official YouTube Data API v3 search + YouTube oEmbed metadata client.
+/// Official YouTube Data API v3, FastAPI companion backend, and oEmbed client.
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
+  static const String _backendUrlPref = 'youtube_backend_url';
 
   Future<String> loadApiKey() async {
     try {
@@ -54,6 +75,35 @@ class YouTubeApiService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_apiKeyPref);
     } catch (_) {}
+  }
+
+  Future<String> loadBackendUrl() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _normalizeBaseUrl(prefs.getString(_backendUrlPref) ?? '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveBackendUrl(String url) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_backendUrlPref, _normalizeBaseUrl(url));
+    } catch (_) {}
+  }
+
+  Future<void> clearBackendUrl() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_backendUrlPref);
+    } catch (_) {}
+  }
+
+  static String _normalizeBaseUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
   }
 
   /// Extracts an 11-character YouTube video ID from URLs or direct IDs.
@@ -119,15 +169,25 @@ class YouTubeApiService {
     );
   }
 
-  /// Searches YouTube Music category videos using the user's YouTube Data API v3 key.
+  /// Searches via the optional official FastAPI backend if configured, or YouTube Data API v3.
   Future<YouTubeSearchResult> searchMusicVideos({
     required String query,
     required String apiKey,
+    String backendUrl = '',
   }) async {
+    final normalizedBackend = _normalizeBaseUrl(backendUrl);
+    if (normalizedBackend.isNotEmpty) {
+      final backendResult = await _searchViaBackend(query, normalizedBackend);
+      if (backendResult.items.isNotEmpty || apiKey.trim().isEmpty) {
+        return backendResult;
+      }
+    }
+
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
       return const YouTubeSearchResult(
-        error: 'Add your YouTube Data API v3 key in settings, or paste any YouTube URL above.',
+        error:
+            'Configure a YouTube Data API v3 key or Backend URL in settings, or paste any YouTube URL above.',
       );
     }
 
@@ -184,6 +244,88 @@ class YouTubeApiService {
       return const YouTubeSearchResult(
         error: 'Could not reach YouTube Data API. Check your connection or API key.',
       );
+    }
+  }
+
+  Future<YouTubeSearchResult> _searchViaBackend(String query, String baseUrl) async {
+    try {
+      final uri = Uri.parse('$baseUrl/search/${Uri.encodeComponent(query.trim())}');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      final body = jsonDecode(resp.body);
+
+      if (resp.statusCode != 200) {
+        final detail = body is Map ? body['detail']?.toString() : null;
+        return YouTubeSearchResult(
+          error: detail ?? 'Backend error (${resp.statusCode}).',
+        );
+      }
+
+      final rawItems = body is Map ? body['items'] : null;
+      if (rawItems is! List) return const YouTubeSearchResult(items: []);
+
+      final items = rawItems
+          .whereType<Map>()
+          .map((item) => YouTubeVideoItem(
+                videoId: (item['video_id'] ?? '').toString(),
+                title: _decodeEntities((item['title'] ?? 'Untitled').toString()),
+                channelTitle:
+                    _decodeEntities((item['channel_title'] ?? 'YouTube').toString()),
+                thumbnailUrl: (item['thumbnail_url'] ?? '').toString(),
+              ))
+          .where((item) => item.videoId.isNotEmpty)
+          .toList();
+
+      return YouTubeSearchResult(items: items);
+    } catch (_) {
+      return const YouTubeSearchResult(
+        error: 'Could not reach SoulStream FastAPI backend.',
+      );
+    }
+  }
+
+  /// Creates a real YouTube playlist via the companion FastAPI OAuth backend.
+  Future<String?> createBackendPlaylist({
+    required String backendUrl,
+    required String title,
+    String description = 'Created with SoulStream',
+  }) async {
+    final base = _normalizeBaseUrl(backendUrl);
+    if (base.isEmpty) return null;
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('$base/playlist/create'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'title': title, 'description': description}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final body = jsonDecode(resp.body);
+        return body['id']?.toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Adds a video to a real YouTube playlist via the companion FastAPI OAuth backend.
+  Future<bool> addToBackendPlaylist({
+    required String backendUrl,
+    required String playlistId,
+    required String videoId,
+  }) async {
+    final base = _normalizeBaseUrl(backendUrl);
+    if (base.isEmpty) return false;
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('$base/playlist/add'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'playlist_id': playlistId, 'video_id': videoId}),
+          )
+          .timeout(const Duration(seconds: 8));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
     }
   }
 

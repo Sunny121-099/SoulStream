@@ -6,6 +6,10 @@ android/.kotlin/
 android/local.properties
 .claude/
 pubspec.lock
+backend/client_secrets.json
+backend/token.json
+**/__pycache__/
+.venv/
 build/
 .vscode/
 .DS_Store

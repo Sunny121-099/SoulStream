@@ -53,6 +53,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   void _onPlayerUpdate() {
+    final ytSong = _playerManager.requestedYouTubeSong;
+    if (ytSong != null && mounted && _currentIndex != 2) {
+      setState(() {
+        _currentIndex = 2;
+      });
+    }
+
     final error = _playerManager.playbackError;
     if (error != null && mounted) {
       ScaffoldMessenger.of(context)

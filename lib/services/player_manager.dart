@@ -70,6 +70,9 @@ class PlayerManager extends ChangeNotifier {
   String? _playbackError;
   String? get playbackError => _playbackError;
 
+  Song? _requestedYouTubeSong;
+  Song? get requestedYouTubeSong => _requestedYouTubeSong;
+
   List<Song> _favorites = [];
   List<Song> get favorites => List.unmodifiable(_favorites);
 
@@ -386,7 +389,30 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
+  void clearYouTubeRequest() {
+    if (_requestedYouTubeSong != null) {
+      _requestedYouTubeSong = null;
+      notifyListeners();
+    }
+  }
+
+  /// Records a YouTube track in listening history without touching the audio player.
+  void recordYouTubePlay(Song song) {
+    _recordHistory(song);
+    notifyListeners();
+  }
+
   Future<void> playSong(Song song, {List<Song>? queue}) async {
+    if (song.isYouTube) {
+      if (_audioPlayer.playing) {
+        await _audioPlayer.pause();
+      }
+      _recordHistory(song);
+      _requestedYouTubeSong = song;
+      notifyListeners();
+      return;
+    }
+
     if (queue != null && queue.isNotEmpty) {
       _queue = List<Song>.from(queue);
       _currentIndex = _queue.indexWhere((s) => _matchesSong(s, song));

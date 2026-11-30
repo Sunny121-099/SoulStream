@@ -162,5 +162,25 @@ void main() {
       );
       expect(YouTubeApiService.extractVideoId('lofi chill beats'), isNull);
     });
+
+    test('converts YouTubeVideoItem to and from Song with isYouTube flag', () {
+      const item = YouTubeVideoItem(
+        videoId: 'dQw4w9WgXcQ',
+        title: 'Test Track',
+        channelTitle: 'Test Channel',
+        thumbnailUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      );
+      final song = item.toSong();
+      expect(song.isYouTube, isTrue);
+      expect(song.displaySource, 'YouTube Official');
+
+      final restoredSong = Song.fromJson(song.toJson());
+      expect(restoredSong.isYouTube, isTrue);
+      expect(restoredSong.youtubeVideoId, 'dQw4w9WgXcQ');
+
+      final roundTrippedItem = YouTubeVideoItem.fromSong(restoredSong);
+      expect(roundTrippedItem.videoId, 'dQw4w9WgXcQ');
+      expect(roundTrippedItem.title, 'Test Track');
+    });
   });
 }
