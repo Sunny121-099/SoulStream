@@ -2,15 +2,19 @@ package com.soulstream.app
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
@@ -23,9 +27,37 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "scanLocalAudio" -> handleScanLocalAudio(result)
+                    "getDownloadsDir" -> {
+                        val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+                        val dir = File(base, "SoulStreamDownloads")
+                        if (!dir.exists()) dir.mkdirs()
+                        result.success(dir.absolutePath)
+                    }
+                    "openEqualizer" -> {
+                        val sessionId = call.argument<Int>("audioSessionId") ?: 0
+                        result.success(launchEqualizer(sessionId))
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun launchEqualizer(audioSessionId: Int): Boolean {
+        return try {
+            val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
+                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            }
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivityForResult(intent, 0)
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun requiredAudioPermission(): String {

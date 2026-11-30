@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
+import '../services/download_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
@@ -13,7 +14,15 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  final ScrollController _lyricsScrollController = ScrollController();
   bool _showLyrics = false;
+  int _lastScrolledLine = -1;
+
+  @override
+  void dispose() {
+    _lyricsScrollController.dispose();
+    super.dispose();
+  }
 
   String _formatDuration(Duration duration) {
     String twoDigits(int n) => n.toString().padLeft(2, '0');
@@ -22,66 +31,154 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return '$minutes:$seconds';
   }
 
-  void _showSpeedSheet(BuildContext context, PlayerManager playerManager) {
+  void _syncLyricsScroll(int activeIndex) {
+    if (activeIndex < 0 || activeIndex == _lastScrolledLine) return;
+    _lastScrolledLine = activeIndex;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_lyricsScrollController.hasClients) return;
+      final target = (activeIndex * 46.0 - 90.0).clamp(
+        0.0,
+        _lyricsScrollController.position.maxScrollExtent,
+      );
+      _lyricsScrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  void _showAudioTweaksSheet(BuildContext context, PlayerManager playerManager) {
     const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    const crossfades = [0, 2, 4, 6, 8];
+
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF12121A),
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Playback Speed & Audio',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: speeds.map((speed) {
-                    final selected = (playerManager.playbackSpeed - speed).abs() < 0.01;
-                    return ChoiceChip(
-                      label: Text('${speed}x'),
-                      selected: selected,
-                      selectedColor: playerManager.artworkColors.primary,
-                      backgroundColor: Colors.grey[900],
-                      labelStyle: TextStyle(
-                        color: selected ? Colors.black : Colors.white,
+        return ListenableBuilder(
+          listenable: playerManager,
+          builder: (sheetCtx, _) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Audio Controls & Tweaks',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
                         fontWeight: FontWeight.bold,
                       ),
-                      onSelected: (_) {
-                        playerManager.setPlaybackSpeed(speed);
-                        Navigator.pop(context);
-                      },
-                    );
-                  }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Playback Speed',
+                      style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: speeds.map((speed) {
+                        final selected =
+                            (playerManager.playbackSpeed - speed).abs() < 0.01;
+                        return ChoiceChip(
+                          label: Text('${speed}x'),
+                          selected: selected,
+                          selectedColor: playerManager.artworkColors.primary,
+                          backgroundColor: Colors.grey[900],
+                          labelStyle: TextStyle(
+                            color: selected ? Colors.black : Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          onSelected: (_) => playerManager.setPlaybackSpeed(speed),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Crossfade Transition',
+                      style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: crossfades.map((sec) {
+                        final selected = playerManager.crossfadeSeconds == sec;
+                        return ChoiceChip(
+                          label: Text(sec == 0 ? 'Off' : '${sec}s'),
+                          selected: selected,
+                          selectedColor: playerManager.artworkColors.primary,
+                          backgroundColor: Colors.grey[900],
+                          labelStyle: TextStyle(
+                            color: selected ? Colors.black : Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          onSelected: (_) => playerManager.setCrossfadeSeconds(sec),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Skip Silence',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      subtitle: Text(
+                        'Trims quiet gaps between phrases',
+                        style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                      ),
+                      value: playerManager.skipSilence,
+                      onChanged: (_) => playerManager.toggleSkipSilence(),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Data Saver Mode',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      subtitle: Text(
+                        'Prefer cached & offline-first playback on metered data',
+                        style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                      ),
+                      value: playerManager.dataSaverMode,
+                      onChanged: (_) => playerManager.toggleDataSaverMode(),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final ok = await playerManager.openSystemEqualizer();
+                          if (context.mounted && !ok) {
+                            Navigator.pop(sheetCtx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'No system equalizer app found on this device.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.equalizer),
+                        label: const Text('Open System Equalizer'),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Skip Silence', style: TextStyle(color: Colors.white)),
-                  subtitle: Text(
-                    'Trims quiet gaps between phrases',
-                    style: TextStyle(color: Colors.grey[400], fontSize: 12),
-                  ),
-                  value: playerManager.skipSilence,
-                  onChanged: (_) => playerManager.toggleSkipSilence(),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -275,6 +372,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showStatsSheet(BuildContext context, PlayerManager playerManager, Song song) {
+    final isOffline = DownloadService().isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF12121A),
@@ -298,13 +396,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                _StatRow('Source', song.displaySource),
+                _StatRow('Source', isOffline ? 'Downloaded Offline' : song.displaySource),
                 _StatRow('Track ID', song.id.isEmpty ? 'N/A' : song.id),
                 _StatRow(
                   'Duration',
                   song.isLiveRadio ? 'Live Stream' : _formatDuration(playerManager.duration),
                 ),
                 _StatRow('Playback Speed', '${playerManager.playbackSpeed}x'),
+                _StatRow(
+                  'Crossfade',
+                  playerManager.crossfadeSeconds == 0
+                      ? 'Off'
+                      : '${playerManager.crossfadeSeconds}s',
+                ),
                 _StatRow('Skip Silence', playerManager.skipSilence ? 'On' : 'Off'),
                 _StatRow(
                   'Lyrics',
@@ -316,7 +420,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   'Transport',
                   song.isAsset
                       ? 'Local Asset WAV'
-                      : (song.isLiveRadio ? 'Live Radio Stream' : 'HTTPS Audio Stream'),
+                      : (isOffline
+                          ? 'Offline Cached MP3'
+                          : (song.isLiveRadio
+                              ? 'Live Radio Stream'
+                              : (song.isLocalDevice ? 'MediaStore Local' : 'HTTPS Stream'))),
                 ),
               ],
             ),
@@ -331,7 +439,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final playerManager = PlayerManager();
 
     return ListenableBuilder(
-      listenable: playerManager,
+      listenable: Listenable.merge([playerManager, DownloadService()]),
       builder: (context, _) {
         final song = playerManager.currentSong;
         final colors = playerManager.artworkColors;
@@ -379,6 +487,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final isFav = playerManager.isFavorite(song);
     final position = playerManager.position;
     final duration = playerManager.duration;
+    final downloadService = DownloadService();
+    final canDownload =
+        !song.isAsset && !song.isLiveRadio && !song.isYouTube && !song.isLocalDevice;
+    final isDownloaded = downloadService.isDownloaded(song);
+    final isDownloading = downloadService.isDownloading(song);
 
     final double maxSliderValue =
         duration.inMilliseconds > 0 ? duration.inMilliseconds.toDouble() : 1.0;
@@ -412,7 +525,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
                 ),
                 child: Text(
-                  song.displaySource,
+                  isDownloaded ? 'Offline Cached' : song.displaySource,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 11,
@@ -420,10 +533,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.info_outline, color: Colors.white70),
-                tooltip: 'Stats for Nerds',
-                onPressed: () => _showStatsSheet(context, playerManager, song),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canDownload)
+                    IconButton(
+                      icon: isDownloading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              isDownloaded
+                                  ? Icons.download_done_rounded
+                                  : Icons.download_rounded,
+                              color: isDownloaded ? Colors.greenAccent : Colors.white70,
+                            ),
+                      tooltip: isDownloaded ? 'Downloaded Offline' : 'Download Offline',
+                      onPressed: isDownloading
+                          ? null
+                          : () async {
+                              if (isDownloaded) {
+                                await downloadService.removeDownload(song);
+                              } else {
+                                await downloadService.downloadSong(song);
+                              }
+                            },
+                    ),
+                  IconButton(
+                    icon: const Icon(Icons.info_outline, color: Colors.white70),
+                    tooltip: 'Stats for Nerds',
+                    onPressed: () => _showStatsSheet(context, playerManager, song),
+                  ),
+                ],
               ),
             ],
           ),
@@ -437,23 +583,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ? _buildLyricsView(playerManager)
                   : Center(
                       key: const ValueKey('artwork'),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: accent.withValues(alpha: 0.45),
-                              blurRadius: 36,
-                              spreadRadius: 4,
-                              offset: const Offset(0, 12),
-                            ),
-                          ],
-                        ),
-                        child: ArtworkThumb(
-                          song: song,
-                          size: 280,
-                          borderRadius: 24,
-                          iconSize: 96,
+                      child: AnimatedScale(
+                        scale: isPlaying ? 1.0 : 0.93,
+                        duration: const Duration(milliseconds: 450),
+                        curve: Curves.easeOutCubic,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 500),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: isPlaying ? 0.55 : 0.25),
+                                blurRadius: isPlaying ? 44 : 22,
+                                spreadRadius: isPlaying ? 6 : 2,
+                                offset: const Offset(0, 12),
+                              ),
+                            ],
+                          ),
+                          child: ArtworkThumb(
+                            song: song,
+                            size: 280,
+                            borderRadius: 24,
+                            iconSize: 96,
+                          ),
                         ),
                       ),
                     ),
@@ -639,12 +791,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       onTap: () => setState(() => _showLyrics = !_showLyrics),
                     ),
                     _UtilityButton(
-                      icon: Icons.speed,
-                      label: '${playerManager.playbackSpeed}x',
+                      icon: Icons.tune_rounded,
+                      label: 'Tweaks',
                       active: (playerManager.playbackSpeed - 1.0).abs() > 0.01 ||
-                          playerManager.skipSilence,
+                          playerManager.skipSilence ||
+                          playerManager.crossfadeSeconds > 0,
                       accent: accent,
-                      onTap: () => _showSpeedSheet(context, playerManager),
+                      onTap: () => _showAudioTweaksSheet(context, playerManager),
                     ),
                     _UtilityButton(
                       icon: Icons.bedtime_outlined,
@@ -697,6 +850,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         lyrics.syncedLines,
         playerManager.position,
       );
+      _syncLyricsScroll(activeIndex);
       return ClipRRect(
         key: const ValueKey('lyrics_synced'),
         borderRadius: BorderRadius.circular(20),
@@ -710,6 +864,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
             ),
             child: ListView.builder(
+              controller: _lyricsScrollController,
               itemCount: lyrics.syncedLines.length,
               itemBuilder: (context, index) {
                 final line = lyrics.syncedLines[index];

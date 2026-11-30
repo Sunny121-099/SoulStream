@@ -114,7 +114,7 @@ class MusicService {
     return score;
   }
 
-  /// Searches Audius full-length streams, then Internet Archive, iTunes, and Offline Pack.
+  /// Searches Audius full-length streams, then iTunes, and Offline Pack.
   Future<MusicSearchResult> searchWithFallback(String query) async {
     final remoteSongs = await searchSongs(query);
     if (remoteSongs.isNotEmpty) {
@@ -130,11 +130,6 @@ class MusicService {
     final audiusSongs = await _searchAudius(query);
     if (audiusSongs.isNotEmpty) {
       return audiusSongs;
-    }
-
-    final archiveSongs = await searchArchiveAudio(query);
-    if (archiveSongs.isNotEmpty) {
-      return archiveSongs;
     }
 
     return _searchItunes(Uri.encodeComponent(query));
@@ -161,84 +156,6 @@ class MusicService {
       songs: getOfflineSongs(queryFallback),
       isOfflineFallback: true,
     );
-  }
-
-  /// Searches free Creative Commons / public domain MP3 tracks from Internet Archive.
-  Future<List<Song>> searchArchiveAudio(String query) async {
-    try {
-      final clean = query.trim().replaceAll(RegExp(r'[^\w\s]'), ' ').trim();
-      final searchTerm = clean.isEmpty ? 'lofi' : clean.split(RegExp(r'\s+')).take(3).join(' ');
-      final searchUri = Uri.https('archive.org', '/advancedsearch.php', {
-        'q': 'mediatype:audio AND format:MP3 AND ($searchTerm)',
-        'fl[]': ['identifier', 'title', 'creator'],
-        'rows': '8',
-        'output': 'json',
-      });
-      final resp = await http
-          .get(searchUri, headers: _headers)
-          .timeout(const Duration(seconds: 7));
-      if (resp.statusCode != 200) return [];
-
-      final data = jsonDecode(resp.body);
-      final docs = data['response']?['docs'];
-      if (docs is! List || docs.isEmpty) return [];
-
-      final futures = docs.take(6).map((doc) => _resolveArchiveItem(doc));
-      final resolved = await Future.wait(futures);
-      return resolved.whereType<Song>().toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<Song?> _resolveArchiveItem(dynamic doc) async {
-    if (doc is! Map) return null;
-    final ident = (doc['identifier'] ?? '').toString();
-    if (ident.isEmpty) return null;
-
-    try {
-      final metaUri = Uri.https('archive.org', '/metadata/$ident');
-      final metaResp = await http
-          .get(metaUri, headers: _headers)
-          .timeout(const Duration(seconds: 5));
-      if (metaResp.statusCode != 200) return null;
-
-      final meta = jsonDecode(metaResp.body);
-      final files = meta['files'];
-      if (files is! List) return null;
-
-      Map? mp3File;
-      for (final f in files) {
-        if (f is Map &&
-            (f['name'] ?? '').toString().toLowerCase().endsWith('.mp3')) {
-          mp3File = f;
-          break;
-        }
-      }
-      if (mp3File == null) return null;
-
-      final fileName = mp3File['name'].toString();
-      final lengthSec =
-          double.tryParse((mp3File['length'] ?? '0').toString())?.round() ?? 0;
-
-      final rawCreator = doc['creator'];
-      final artist = rawCreator is List
-          ? rawCreator.join(', ')
-          : (rawCreator ?? 'Internet Archive').toString();
-
-      return Song(
-        id: 'ia_$ident',
-        title: _decodeHtmlEntities((doc['title'] ?? ident).toString()),
-        artist: _decodeHtmlEntities(artist),
-        album: 'Internet Archive',
-        imageUrl: 'https://archive.org/services/img/$ident',
-        audioUrl: 'https://archive.org/download/$ident/${Uri.encodeComponent(fileName)}',
-        duration: Duration(seconds: lengthSec),
-        sourceName: 'Internet Archive',
-      );
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Fetches live radio stations matching [tag] from Radio Browser (free, no API key).

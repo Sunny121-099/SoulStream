@@ -42,7 +42,6 @@ class Song {
     if (isLiveRadio) return 'Live Radio';
     if (isAsset) return 'Offline Vibe Pack';
     if (audioUrl.contains('audius')) return 'Audius Full Stream';
-    if (audioUrl.contains('archive.org')) return 'Internet Archive';
     if (audioUrl.contains('apple.com')) return 'iTunes Preview';
     return 'Stream';
   }

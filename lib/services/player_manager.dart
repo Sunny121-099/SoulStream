@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
 import 'artwork_palette.dart';
+import 'download_service.dart';
 import 'lyrics_service.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
@@ -21,7 +23,11 @@ class PlayerManager extends ChangeNotifier {
   final AudioPlayer _audioPlayer = AudioPlayer();
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
+  final DownloadService _downloadService = DownloadService();
   final Random _random = Random();
+
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.soulstream.app/local_audio');
 
   AudioPlayer get audioPlayer => _audioPlayer;
 
@@ -45,6 +51,12 @@ class PlayerManager extends ChangeNotifier {
 
   bool _skipSilence = false;
   bool get skipSilence => _skipSilence;
+
+  int _crossfadeSeconds = 0;
+  int get crossfadeSeconds => _crossfadeSeconds;
+
+  bool _dataSaverMode = false;
+  bool get dataSaverMode => _dataSaverMode;
 
   double _playbackSpeed = 1.0;
   double get playbackSpeed => _playbackSpeed;
@@ -88,6 +100,8 @@ class PlayerManager extends ChangeNotifier {
   static const String _favKey = 'favorite_songs';
   static const String _historyKey = 'listening_history';
   static const String _playlistsKey = 'user_playlists';
+  static const String _crossfadeKey = 'crossfade_seconds';
+  static const String _dataSaverKey = 'data_saver_mode';
   static const int _maxHistoryItems = 40;
 
   PlayerManager._internal() {
@@ -172,6 +186,9 @@ class PlayerManager extends ChangeNotifier {
             .map((item) => UserPlaylist.fromJson(Map<String, dynamic>.from(item as Map)))
             .toList();
       }
+
+      _crossfadeSeconds = prefs.getInt(_crossfadeKey) ?? 0;
+      _dataSaverMode = prefs.getBool(_dataSaverKey) ?? false;
 
       notifyListeners();
     } catch (_) {}
@@ -343,6 +360,38 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    _crossfadeSeconds = seconds.clamp(0, 8);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_crossfadeKey, _crossfadeSeconds);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> toggleDataSaverMode() async {
+    _dataSaverMode = !_dataSaverMode;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_dataSaverKey, _dataSaverMode);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Opens Android's built-in system equalizer bound to this player's audio session.
+  Future<bool> openSystemEqualizer() async {
+    try {
+      final sessionId = _audioPlayer.androidAudioSessionId ?? 0;
+      final ok = await _platformChannel.invokeMethod<bool>(
+        'openEqualizer',
+        {'audioSessionId': sessionId},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> setPlaybackSpeed(double speed) async {
     _playbackSpeed = speed.clamp(0.5, 2.0);
     try {
@@ -439,8 +488,20 @@ class PlayerManager extends ChangeNotifier {
     unawaited(_scrobbleService.submitListen(song));
 
     try {
+      if (_crossfadeSeconds > 0 && _audioPlayer.playing) {
+        for (int step = 4; step >= 1; step--) {
+          await _audioPlayer.setVolume(step * 0.2);
+          await Future.delayed(
+            Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
+          );
+        }
+      }
+
+      final localOverride = _downloadService.resolveLocalPath(song);
+      final effectiveUrl = localOverride ?? song.audioUrl;
+
       final mediaItem = MediaItem(
-        id: song.id.isNotEmpty ? song.id : song.audioUrl,
+        id: song.id.isNotEmpty ? song.id : effectiveUrl,
         title: song.title,
         artist: song.artist,
         album: song.album.isNotEmpty ? song.album : song.displaySource,
@@ -449,19 +510,31 @@ class PlayerManager extends ChangeNotifier {
       );
 
       final AudioSource source;
-      if (song.isAsset) {
-        source = AudioSource.asset(song.audioUrl, tag: mediaItem);
-      } else if (song.audioUrl.startsWith('/')) {
-        source = AudioSource.file(song.audioUrl, tag: mediaItem);
+      if (song.isAsset && localOverride == null) {
+        source = AudioSource.asset(effectiveUrl, tag: mediaItem);
+      } else if (effectiveUrl.startsWith('/')) {
+        source = AudioSource.file(effectiveUrl, tag: mediaItem);
       } else {
-        source = AudioSource.uri(Uri.parse(song.audioUrl), tag: mediaItem);
+        source = AudioSource.uri(Uri.parse(effectiveUrl), tag: mediaItem);
       }
 
       await _audioPlayer.setAudioSource(source);
       if (!song.isLiveRadio) {
         await _audioPlayer.setSpeed(_playbackSpeed);
       }
-      await _audioPlayer.play();
+      if (_crossfadeSeconds > 0) {
+        await _audioPlayer.setVolume(0.2);
+        await _audioPlayer.play();
+        for (int step = 2; step <= 5; step++) {
+          await Future.delayed(
+            Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
+          );
+          await _audioPlayer.setVolume(step * 0.2);
+        }
+      } else {
+        await _audioPlayer.setVolume(1.0);
+        await _audioPlayer.play();
+      }
     } catch (e) {
       _playbackError = 'Unable to play "${song.title}".';
       debugPrint('Error playing song: $e');

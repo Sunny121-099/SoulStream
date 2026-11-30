@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
+import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
 import 'soulstream_logo.dart';
@@ -76,6 +77,10 @@ class SongTile extends StatelessWidget {
 
   void _showSongMenu(BuildContext context) {
     final isFav = playerManager.isFavorite(song);
+    final downloadService = DownloadService();
+    final canDownload =
+        !song.isAsset && !song.isLiveRadio && !song.isYouTube && !song.isLocalDevice;
+    final isDownloaded = downloadService.isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF12121A),
@@ -135,6 +140,46 @@ class SongTile extends StatelessWidget {
                   showPlaylistPicker(context, playerManager, song);
                 },
               ),
+              if (canDownload)
+                ListTile(
+                  leading: Icon(
+                    isDownloaded ? Icons.download_done : Icons.download_outlined,
+                    color: isDownloaded ? Colors.greenAccent : Colors.white,
+                  ),
+                  title: Text(
+                    isDownloaded ? 'Remove Offline Download' : 'Download for Offline',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  onTap: () async {
+                    Navigator.pop(context);
+                    if (isDownloaded) {
+                      await downloadService.removeDownload(song);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Removed "${song.title}" download')),
+                        );
+                      }
+                    } else {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Downloading "${song.title}"...')),
+                        );
+                      }
+                      final ok = await downloadService.downloadSong(song);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Saved "${song.title}" for offline playback'
+                                  : 'Download failed for "${song.title}"',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
               ListTile(
                 leading: Icon(
                   isFav ? Icons.favorite : Icons.favorite_border,
@@ -233,6 +278,23 @@ class SongTile extends StatelessWidget {
                   'YT',
                   style: TextStyle(
                     color: Colors.redAccent,
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ] else if (DownloadService().isDownloaded(song)) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.greenAccent.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'OFFLINE',
+                  style: TextStyle(
+                    color: Colors.greenAccent,
                     fontSize: 9,
                     fontWeight: FontWeight.bold,
                   ),

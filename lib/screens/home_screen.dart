@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../models/weather_mood.dart';
+import '../services/download_service.dart';
 import '../services/music_service.dart';
 import '../services/player_manager.dart';
 import '../services/usage_tracker.dart';
@@ -31,7 +32,6 @@ class _HomeScreenState extends State<HomeScreen> {
   static const List<Map<String, String>> _moodFilters = [
     {'label': 'Weather Pick', 'query': ''},
     {'label': 'Trending', 'query': '__trending__'},
-    {'label': 'Free Archive', 'query': '__archive__'},
     {'label': 'Offline Pack', 'query': '__offline__'},
     {'label': 'Sunny & Upbeat', 'query': 'upbeat feel good hits'},
     {'label': 'Rainy Day Acoustic', 'query': 'rainy day romantic acoustic'},
@@ -104,16 +104,6 @@ class _HomeScreenState extends State<HomeScreen> {
       result = await _musicService.getTrendingSongs(
         queryFallback: _weatherData?.recommendedMood ?? '',
       );
-    } else if (query == '__archive__') {
-      final archive = await _musicService.searchArchiveAudio(
-        _weatherData?.searchQuery ?? 'lofi',
-      );
-      result = archive.isNotEmpty
-          ? MusicSearchResult(songs: archive, isOfflineFallback: false)
-          : MusicSearchResult(
-              songs: _musicService.getOfflineSongs(_weatherData?.recommendedMood ?? ''),
-              isOfflineFallback: true,
-            );
     } else {
       result = await _musicService.searchWithFallback(query);
     }
@@ -425,7 +415,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           )
                         : ListenableBuilder(
-                            listenable: PlayerManager(),
+                            listenable: Listenable.merge([PlayerManager(), DownloadService()]),
                             builder: (context, _) {
                               final playerManager = PlayerManager();
 

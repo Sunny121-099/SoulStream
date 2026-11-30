@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
+import '../services/download_service.dart';
 import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
@@ -16,6 +17,7 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   final LocalAudioService _localAudioService = LocalAudioService();
   final ScrobbleService _scrobbleService = ScrobbleService();
+  final DownloadService _downloadService = DownloadService();
 
   int _tab = 0; // 0: Favorites, 1: Playlists, 2: Local, 3: History
   bool _isScanningLocal = false;
@@ -237,53 +239,111 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _buildLocalTab(PlayerManager playerManager) {
-    if (_isScanningLocal) {
-      return const Center(
-        child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
-      );
-    }
+    return ListenableBuilder(
+      listenable: _downloadService,
+      builder: (context, _) {
+        final downloads = _downloadService.downloads;
 
-    if (_localSongs.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.library_music_outlined, size: 64, color: Colors.grey[700]),
-              const SizedBox(height: 16),
-              Text(
-                _localPermissionDenied
-                    ? 'Audio permission denied'
-                    : 'No device audio scanned yet',
-                style: const TextStyle(color: Colors.grey, fontSize: 16),
+        if (_isScanningLocal && downloads.isEmpty) {
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
+          );
+        }
+
+        if (_localSongs.isEmpty && downloads.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.library_music_outlined, size: 64, color: Colors.grey[700]),
+                  const SizedBox(height: 16),
+                  Text(
+                    _localPermissionDenied
+                        ? 'Audio permission denied'
+                        : 'No offline downloads or device audio yet',
+                    style: const TextStyle(color: Colors.grey, fontSize: 16),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Download Audius tracks via ⋮ or scan MP3, M4A, FLAC, and WAV files on your device.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: _scanLocalMusic,
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Scan Device Music'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Scan MP3, M4A, FLAC, and WAV songs stored on your Android device.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey[600], fontSize: 12),
+            ),
+          );
+        }
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
+          children: [
+            if (downloads.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Text(
+                  'Downloaded Offline (${downloads.length})',
+                  style: TextStyle(
+                    color: Colors.grey[300],
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
               ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _scanLocalMusic,
-                icon: const Icon(Icons.folder_open),
-                label: const Text('Scan Device Music'),
+              ...downloads.map(
+                (song) => SongTile(
+                  song: song,
+                  queue: downloads,
+                  playerManager: playerManager,
+                ),
               ),
+              const SizedBox(height: 12),
             ],
-          ),
-        ),
-      );
-    }
-
-    return ListView.builder(
-      itemCount: _localSongs.length,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
-      itemBuilder: (context, index) {
-        return SongTile(
-          song: _localSongs[index],
-          queue: _localSongs,
-          playerManager: playerManager,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                  child: Text(
+                    'Device Music (${_localSongs.length})',
+                    style: TextStyle(
+                      color: Colors.grey[300],
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _scanLocalMusic,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Rescan'),
+                ),
+              ],
+            ),
+            if (_isScanningLocal)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(
+                  child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
+                ),
+              )
+            else
+              ..._localSongs.map(
+                (song) => SongTile(
+                  song: song,
+                  queue: _localSongs,
+                  playerManager: playerManager,
+                ),
+              ),
+          ],
         );
       },
     );
