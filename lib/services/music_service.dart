@@ -24,6 +24,7 @@ class MusicService {
       audioUrl: 'assets/audio/sunny_horizon.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Sunny & Upbeat',
+      sourceName: 'Offline Vibe Pack',
     ),
     Song(
       id: 'offline_rainy_window',
@@ -34,6 +35,7 @@ class MusicService {
       audioUrl: 'assets/audio/rainy_window.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Rainy Day Acoustic',
+      sourceName: 'Offline Vibe Pack',
     ),
     Song(
       id: 'offline_cloud_drift',
@@ -44,6 +46,7 @@ class MusicService {
       audioUrl: 'assets/audio/cloud_drift.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Chill Vibes',
+      sourceName: 'Offline Vibe Pack',
     ),
     Song(
       id: 'offline_lofi_mist',
@@ -54,6 +57,7 @@ class MusicService {
       audioUrl: 'assets/audio/lofi_mist.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Ambient & Lo-Fi',
+      sourceName: 'Offline Vibe Pack',
     ),
     Song(
       id: 'offline_electric_storm',
@@ -64,6 +68,7 @@ class MusicService {
       audioUrl: 'assets/audio/electric_storm.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Electric Energy',
+      sourceName: 'Offline Vibe Pack',
     ),
     Song(
       id: 'offline_cozy_ember',
@@ -74,6 +79,7 @@ class MusicService {
       audioUrl: 'assets/audio/cozy_ember.wav',
       duration: Duration(seconds: 12),
       moodTag: 'Cozy Warmth',
+      sourceName: 'Offline Vibe Pack',
     ),
   ];
 
@@ -106,7 +112,7 @@ class MusicService {
     return score;
   }
 
-  /// Searches remote streaming sources and falls back to the bundled offline pack.
+  /// Searches Audius full-length streams first, then iTunes previews, then Offline Vibe Pack.
   Future<MusicSearchResult> searchWithFallback(String query) async {
     final remoteSongs = await searchSongs(query);
     if (remoteSongs.isNotEmpty) {
@@ -121,68 +127,70 @@ class MusicService {
   Future<List<Song>> searchSongs(String query) async {
     final encodedQuery = Uri.encodeComponent(query);
 
-    final saavnSongs = await _searchSaavn(encodedQuery);
-    if (saavnSongs.isNotEmpty) {
-      return saavnSongs;
+    final audiusSongs = await _searchAudius(query);
+    if (audiusSongs.isNotEmpty) {
+      return audiusSongs;
     }
 
     return _searchItunes(encodedQuery);
   }
 
-  Future<List<Song>> _searchSaavn(String encodedQuery) async {
+  Future<List<Song>> _searchAudius(String query) async {
     try {
-      final saavnUri = Uri.parse(
-        'https://saavn.dev/api/search/songs?query=$encodedQuery&limit=20',
-      );
-      final resp = await http.get(saavnUri).timeout(const Duration(seconds: 8));
+      final uri = Uri.https('api.audius.co', '/v1/tracks/search', {
+        'query': query,
+        'limit': '25',
+        'app_name': 'SoulStream',
+      });
+      final resp = await http
+          .get(uri, headers: {'User-Agent': 'SoulStream/1.0'})
+          .timeout(const Duration(seconds: 7));
 
       if (resp.statusCode != 200) return [];
       final data = jsonDecode(resp.body);
-      if (data['success'] != true || data['data']?['results'] == null) {
-        return [];
-      }
+      final results = data['data'];
+      if (results is! List) return [];
 
-      final List results = data['data']['results'];
       final List<Song> songs = [];
       for (final item in results) {
+        if (item is! Map) continue;
+        if (item['is_streamable'] != true) continue;
+
         final String id = (item['id'] ?? '').toString();
-        final String title = _decodeHtmlEntities((item['name'] ?? 'Unknown Title').toString());
-        String artist = 'Unknown Artist';
-        final primary = item['artists']?['primary'];
-        if (primary is List && primary.isNotEmpty) {
-          artist = primary
-              .map((a) => _decodeHtmlEntities((a['name'] ?? '').toString()))
-              .where((name) => name.isNotEmpty)
-              .join(', ');
-        }
-        final String album = _decodeHtmlEntities((item['album']?['name'] ?? '').toString());
+        if (id.isEmpty) continue;
 
+        final String title = _decodeHtmlEntities((item['title'] ?? 'Unknown Title').toString());
+        final String artist =
+            _decodeHtmlEntities((item['user']?['name'] ?? 'Unknown Artist').toString());
+        final String mood = (item['mood'] ?? '').toString();
+        final String genre = (item['genre'] ?? '').toString();
+        final String album = mood.isNotEmpty ? mood : genre;
+
+        final artwork = item['artwork'];
         String imageUrl = '';
-        final images = item['image'];
-        if (images is List && images.isNotEmpty) {
-          imageUrl = (images.last['url'] ?? '').toString();
+        if (artwork is Map) {
+          imageUrl = (artwork['480x480'] ??
+                  artwork['1000x1000'] ??
+                  artwork['150x150'] ??
+                  '')
+              .toString();
         }
 
-        String audioUrl = '';
-        final downloads = item['downloadUrl'];
-        if (downloads is List && downloads.isNotEmpty) {
-          audioUrl = (downloads.last['url'] ?? '').toString();
-        }
+        final int durationSec = (item['duration'] as num?)?.toInt() ?? 0;
+        final String streamUrl =
+            'https://api.audius.co/v1/tracks/$id/stream?app_name=SoulStream';
 
-        final int durationSec =
-            item['duration'] != null ? int.tryParse(item['duration'].toString()) ?? 0 : 0;
-
-        if (audioUrl.isNotEmpty) {
-          songs.add(Song(
-            id: id,
-            title: title,
-            artist: artist,
-            album: album,
-            imageUrl: imageUrl,
-            audioUrl: audioUrl,
-            duration: Duration(seconds: durationSec),
-          ));
-        }
+        songs.add(Song(
+          id: 'audius_$id',
+          title: title,
+          artist: artist,
+          album: album,
+          imageUrl: imageUrl,
+          audioUrl: streamUrl,
+          duration: Duration(seconds: durationSec),
+          moodTag: mood,
+          sourceName: 'Audius Full Stream',
+        ));
       }
       return songs;
     } catch (_) {
@@ -195,7 +203,7 @@ class MusicService {
       final itunesUri = Uri.parse(
         'https://itunes.apple.com/search?term=$encodedQuery&media=music&entity=song&limit=25',
       );
-      final resp = await http.get(itunesUri).timeout(const Duration(seconds: 8));
+      final resp = await http.get(itunesUri).timeout(const Duration(seconds: 7));
 
       if (resp.statusCode != 200) return [];
       final data = jsonDecode(resp.body);
@@ -226,6 +234,7 @@ class MusicService {
             imageUrl: imageUrl,
             audioUrl: audioUrl,
             duration: Duration(milliseconds: durationMs),
+            sourceName: 'iTunes 30s Preview',
           ));
         }
       }

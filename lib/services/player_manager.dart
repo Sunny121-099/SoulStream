@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
+import 'artwork_palette.dart';
+import 'lyrics_service.dart';
 import 'usage_tracker.dart';
 
 class PlayerManager extends ChangeNotifier {
@@ -10,6 +14,9 @@ class PlayerManager extends ChangeNotifier {
   factory PlayerManager() => _instance;
 
   final AudioPlayer _audioPlayer = AudioPlayer();
+  final LyricsService _lyricsService = LyricsService();
+  final Random _random = Random();
+
   AudioPlayer get audioPlayer => _audioPlayer;
 
   Song? _currentSong;
@@ -25,11 +32,32 @@ class PlayerManager extends ChangeNotifier {
   bool _isLooping = false;
   bool get isLooping => _isLooping;
 
+  bool _isShuffling = false;
+  bool get isShuffling => _isShuffling;
+
+  double _playbackSpeed = 1.0;
+  double get playbackSpeed => _playbackSpeed;
+
   Duration _position = Duration.zero;
   Duration get position => _position;
 
   Duration _duration = Duration.zero;
   Duration get duration => _duration;
+
+  ArtworkColors _artworkColors = ArtworkColors.defaultTheme;
+  ArtworkColors get artworkColors => _artworkColors;
+
+  LyricsResult _lyrics = const LyricsResult();
+  LyricsResult get lyrics => _lyrics;
+
+  bool _isLoadingLyrics = false;
+  bool get isLoadingLyrics => _isLoadingLyrics;
+
+  Duration? _sleepRemaining;
+  Duration? get sleepRemaining => _sleepRemaining;
+  bool _stopAfterTrack = false;
+  bool get stopAfterTrack => _stopAfterTrack;
+  Timer? _sleepTicker;
 
   String? _playbackError;
   String? get playbackError => _playbackError;
@@ -66,9 +94,22 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> _handleTrackCompleted() async {
+    if (_stopAfterTrack) {
+      _stopAfterTrack = false;
+      await _audioPlayer.pause();
+      await _audioPlayer.seek(Duration.zero);
+      notifyListeners();
+      return;
+    }
     if (_isLooping) {
       await _audioPlayer.seek(Duration.zero);
       await _audioPlayer.play();
+      return;
+    }
+    if (_queue.length > 1 && _isShuffling) {
+      final nextIdx = _random.nextInt(_queue.length);
+      _currentIndex = nextIdx;
+      await playSong(_queue[_currentIndex], queue: _queue);
       return;
     }
     if (_queue.isNotEmpty && _currentIndex + 1 < _queue.length) {
@@ -132,6 +173,51 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  void toggleShuffle() {
+    _isShuffling = !_isShuffling;
+    notifyListeners();
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    _playbackSpeed = speed.clamp(0.5, 2.0);
+    await _audioPlayer.setSpeed(_playbackSpeed);
+    notifyListeners();
+  }
+
+  void setSleepTimer(Duration? duration) {
+    _sleepTicker?.cancel();
+    _stopAfterTrack = false;
+    _sleepRemaining = duration;
+    if (duration != null) {
+      _sleepTicker = Timer.periodic(const Duration(seconds: 1), (_) async {
+        final current = _sleepRemaining;
+        if (current == null) return;
+        if (current <= const Duration(seconds: 1)) {
+          cancelSleepTimer();
+          await _audioPlayer.pause();
+        } else {
+          _sleepRemaining = current - const Duration(seconds: 1);
+          notifyListeners();
+        }
+      });
+    }
+    notifyListeners();
+  }
+
+  void toggleStopAfterTrack() {
+    _sleepTicker?.cancel();
+    _sleepRemaining = null;
+    _stopAfterTrack = !_stopAfterTrack;
+    notifyListeners();
+  }
+
+  void cancelSleepTimer() {
+    _sleepTicker?.cancel();
+    _sleepRemaining = null;
+    _stopAfterTrack = false;
+    notifyListeners();
+  }
+
   void clearError() {
     if (_playbackError != null) {
       _playbackError = null;
@@ -154,7 +240,11 @@ class PlayerManager extends ChangeNotifier {
 
     _currentSong = song;
     _playbackError = null;
+    _lyrics = const LyricsResult();
+    _isLoadingLyrics = !song.isAsset;
     notifyListeners();
+
+    unawaited(_refreshArtworkAndLyrics(song));
 
     try {
       if (song.isAsset) {
@@ -162,10 +252,31 @@ class PlayerManager extends ChangeNotifier {
       } else {
         await _audioPlayer.setUrl(song.audioUrl);
       }
+      await _audioPlayer.setSpeed(_playbackSpeed);
       await _audioPlayer.play();
     } catch (e) {
       _playbackError = 'Unable to play "${song.title}".';
       debugPrint('Error playing song: $e');
+      notifyListeners();
+    }
+  }
+
+  Future<void> _refreshArtworkAndLyrics(Song song) async {
+    final paletteFuture = ArtworkPaletteService.extractFromUrl(song.imageUrl);
+    final lyricsFuture = song.isAsset
+        ? Future.value(const LyricsResult())
+        : _lyricsService.fetchLyrics(title: song.title, artist: song.artist);
+
+    final colors = await paletteFuture;
+    if (_currentSong != null && _matchesSong(_currentSong!, song)) {
+      _artworkColors = colors;
+      notifyListeners();
+    }
+
+    final fetchedLyrics = await lyricsFuture;
+    if (_currentSong != null && _matchesSong(_currentSong!, song)) {
+      _lyrics = fetchedLyrics;
+      _isLoadingLyrics = false;
       notifyListeners();
     }
   }
@@ -183,7 +294,13 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> playNext() async {
-    if (_queue.isNotEmpty && _currentIndex + 1 < _queue.length) {
+    if (_queue.isEmpty) return;
+    if (_isShuffling && _queue.length > 1) {
+      _currentIndex = _random.nextInt(_queue.length);
+      await playSong(_queue[_currentIndex], queue: _queue);
+      return;
+    }
+    if (_currentIndex + 1 < _queue.length) {
       _currentIndex++;
       await playSong(_queue[_currentIndex], queue: _queue);
     }
@@ -198,6 +315,7 @@ class PlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleepTicker?.cancel();
     _audioPlayer.dispose();
     super.dispose();
   }

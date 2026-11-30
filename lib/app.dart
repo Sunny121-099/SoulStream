@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'screens/favorites_screen.dart';
 import 'screens/home_screen.dart';
@@ -13,11 +14,11 @@ class SoulStreamApp extends StatelessWidget {
       title: 'SoulStream',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: Colors.black,
+        scaffoldBackgroundColor: const Color(0xFF06060A),
         colorScheme: const ColorScheme.dark(
-          primary: Colors.deepPurpleAccent,
-          secondary: Colors.purpleAccent,
-          surface: Colors.black,
+          primary: Color(0xFF7C4DFF),
+          secondary: Color(0xFF4ECDC4),
+          surface: Color(0xFF0E0E14),
         ),
       ),
       home: const MainNavigationScreen(),
@@ -66,37 +67,60 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBody: true,
       body: IndexedStack(
         index: _currentIndex,
         children: _screens,
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const MiniPlayer(),
-          NavigationBar(
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (index) {
-              setState(() {
-                _currentIndex = index;
-              });
-            },
-            backgroundColor: Colors.black,
-            indicatorColor: Colors.deepPurpleAccent.withValues(alpha: 0.3),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.cloud_queue),
-                selectedIcon: Icon(Icons.cloud, color: Colors.deepPurpleAccent),
-                label: 'Discover',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.favorite_border),
-                selectedIcon: Icon(Icons.favorite, color: Colors.redAccent),
-                label: 'Favorites',
+      bottomNavigationBar: ListenableBuilder(
+        listenable: _playerManager,
+        builder: (context, _) {
+          final accent = _playerManager.artworkColors.primary;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MiniPlayer(),
+              ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B0B11).withValues(alpha: 0.72),
+                      border: Border(
+                        top: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
+                    ),
+                    child: NavigationBar(
+                      selectedIndex: _currentIndex,
+                      onDestinationSelected: (index) {
+                        setState(() {
+                          _currentIndex = index;
+                        });
+                      },
+                      backgroundColor: Colors.transparent,
+                      elevation: 0,
+                      indicatorColor: accent.withValues(alpha: 0.25),
+                      destinations: [
+                        NavigationDestination(
+                          icon: const Icon(Icons.cloud_queue),
+                          selectedIcon: Icon(Icons.cloud, color: accent),
+                          label: 'Discover',
+                        ),
+                        const NavigationDestination(
+                          icon: Icon(Icons.favorite_border),
+                          selectedIcon: Icon(Icons.favorite, color: Colors.redAccent),
+                          label: 'Favorites',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }

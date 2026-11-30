@@ -10,7 +10,7 @@ class FavoritesScreen extends StatelessWidget {
     final playerManager = PlayerManager();
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF06060A),
       appBar: AppBar(
         title: const Text(
           'Favorite Songs',
@@ -47,7 +47,7 @@ class FavoritesScreen extends StatelessWidget {
 
           return ListView.builder(
             itemCount: favorites.length,
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 165),
             itemBuilder: (context, index) {
               return SongTile(
                 song: favorites[index],

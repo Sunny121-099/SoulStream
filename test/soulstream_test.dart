@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
+import 'package:soulstream/services/artwork_palette.dart';
+import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/music_service.dart';
 import 'package:soulstream/services/usage_tracker.dart';
 import 'package:soulstream/widgets/soulstream_logo.dart';
 
 void main() {
   group('Song', () {
-    test('detects bundled asset tracks and round-trips JSON', () {
+    test('detects bundled asset tracks, source, and round-trips JSON', () {
       const song = Song(
         id: '1',
         title: 'Rainy Window',
@@ -18,15 +20,18 @@ void main() {
         audioUrl: 'assets/audio/rainy_window.wav',
         duration: Duration(seconds: 12),
         moodTag: 'Rainy Day Acoustic',
+        sourceName: 'Offline Vibe Pack',
       );
 
       expect(song.isAsset, isTrue);
+      expect(song.displaySource, 'Offline Vibe Pack');
 
       final decoded = Song.fromJson(song.toJson());
       expect(decoded.id, '1');
       expect(decoded.title, 'Rainy Window');
       expect(decoded.duration, const Duration(seconds: 12));
       expect(decoded.moodTag, 'Rainy Day Acoustic');
+      expect(decoded.sourceName, 'Offline Vibe Pack');
       expect(decoded.isAsset, isTrue);
     });
   });
@@ -63,6 +68,35 @@ void main() {
       expect(rainyFirst, isNotEmpty);
       expect(rainyFirst.first.id, 'offline_rainy_window');
       expect(rainyFirst.every((s) => s.isAsset), isTrue);
+    });
+  });
+
+  group('LyricsService', () {
+    test('parses LRC timestamps and resolves active line index', () {
+      const lrc = '[00:05.50] First line\n[00:12.00] Second line\n[00:25.25] Third line';
+      final lines = LyricsService.parseLrc(lrc);
+      expect(lines.length, 3);
+      expect(lines[0].text, 'First line');
+      expect(lines[1].timestamp, const Duration(seconds: 12));
+
+      expect(LyricsService.activeLineIndex(lines, const Duration(seconds: 3)), -1);
+      expect(LyricsService.activeLineIndex(lines, const Duration(seconds: 8)), 0);
+      expect(LyricsService.activeLineIndex(lines, const Duration(seconds: 15)), 1);
+      expect(LyricsService.activeLineIndex(lines, const Duration(seconds: 30)), 2);
+    });
+  });
+
+  group('ArtworkPaletteService', () {
+    test('extracts vibrant colors from RGBA pixel buffer', () {
+      // 4 bright teal pixels (R=40, G=200, B=190, A=255)
+      final rgba = <int>[
+        40, 200, 190, 255,
+        40, 200, 190, 255,
+        40, 200, 190, 255,
+        40, 200, 190, 255,
+      ];
+      final colors = ArtworkPaletteService.extractFromRgbaBytes(rgba, pixelCount: 4);
+      expect(colors.primary, isNot(ArtworkColors.defaultTheme.primary));
     });
   });
 

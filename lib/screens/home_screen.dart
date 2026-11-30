@@ -411,7 +411,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                               return ListView.builder(
                                 itemCount: _songs.length,
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                padding: const EdgeInsets.fromLTRB(12, 0, 12, 165),
                                 itemBuilder: (context, index) {
                                   return SongTile(
                                     song: _songs[index],

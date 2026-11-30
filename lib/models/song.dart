@@ -1,4 +1,4 @@
-/// Represents an audio track from either a streaming source or bundled asset.
+/// Represents an audio track from a remote source or bundled asset.
 class Song {
   final String id;
   final String title;
@@ -8,6 +8,7 @@ class Song {
   final String audioUrl;
   final Duration duration;
   final String moodTag;
+  final String sourceName;
 
   const Song({
     required this.id,
@@ -18,10 +19,19 @@ class Song {
     required this.audioUrl,
     required this.duration,
     this.moodTag = '',
+    this.sourceName = '',
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
   bool get isAsset => audioUrl.startsWith('assets/');
+
+  String get displaySource {
+    if (sourceName.isNotEmpty) return sourceName;
+    if (isAsset) return 'Offline Vibe Pack';
+    if (audioUrl.contains('audius')) return 'Audius Stream';
+    if (audioUrl.contains('apple.com')) return 'iTunes Preview';
+    return 'Stream';
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -32,6 +42,7 @@ class Song {
         'audioUrl': audioUrl,
         'duration': duration.inMilliseconds,
         'moodTag': moodTag,
+        'sourceName': sourceName,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -43,5 +54,6 @@ class Song {
         audioUrl: (json['audioUrl'] ?? '').toString(),
         duration: Duration(milliseconds: (json['duration'] as num?)?.toInt() ?? 0),
         moodTag: (json['moodTag'] ?? '').toString(),
+        sourceName: (json['sourceName'] ?? '').toString(),
       );
 }
