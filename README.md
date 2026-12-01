@@ -1,6 +1,6 @@
 # SoulStream
 
-SoulStream is a Flutter music companion app.
+SoulStream is a Flutter music companion app. This modified development branch adds YouTube extraction integration (modified 1 December 2026).
 
 ## License
 
