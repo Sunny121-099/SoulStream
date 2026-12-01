@@ -42,7 +42,7 @@ class YouTubeExplodeEngine {
     final client = await _getClient();
     final video = await client.videos.get(videoId);
     final manifest = await client.videos.streams.getManifest(videoId);
-    final audio = manifest.audioOnly.withHigestBitrate();
+    final audio = manifest.audioOnly.withHighestBitrate();
     return ExtractedYouTubeAudio(
       videoId: videoId, title: video.title, artist: video.author,
       duration: video.duration, streamUrl: audio.url.toString(), engine: _engineLabel,
