@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
 import '../models/weather_mood.dart';
 import '../services/download_service.dart';
@@ -23,11 +24,16 @@ class _HomeScreenState extends State<HomeScreen> {
   final UsageTracker _usageTracker = UsageTracker();
 
   WeatherData? _weatherData;
-  bool _isLoadingWeather = true;
+  static const _locationPreference = 'weather_location_enabled';
+  bool _locationEnabled = false;
+  bool _locationReady = false;
+  bool _isLoadingWeather = false;
+  int _weatherRequest = 0;
+  int _musicRequest = 0;
   bool _isLoadingMusic = false;
   bool _isOfflineFallback = false;
   List<Song> _songs = [];
-  String _activeMood = 'Weather Pick';
+  String _activeMood = 'Trending';
 
   static const List<Map<String, String>> _moodFilters = [
     {'label': 'Weather Pick', 'query': ''},
@@ -44,7 +50,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _loadWeatherAndMusic();
+    _restoreLocationPreference();
+    _fetchSongs('__trending__');
   }
 
   @override
@@ -53,35 +60,94 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  Future<void> _loadWeatherAndMusic() async {
-    setState(() {
-      _isLoadingWeather = true;
-    });
-
-    final weather = await _weatherService.getCurrentWeather();
+  Future<void> _restoreLocationPreference() async {
+    var enabled = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      enabled = prefs.getBool(_locationPreference) ?? false;
+    } catch (_) {
+      // Keep weather picks off when preferences are unavailable.
+    }
     if (!mounted) return;
+    setState(() {
+      _locationEnabled = enabled;
+      _locationReady = true;
+    });
+    if (_locationEnabled) await _loadWeather();
+  }
 
+  Future<void> _setLocationEnabled(bool enabled) async {
+    setState(() {
+      _locationReady = false;
+      _locationEnabled = enabled;
+      if (!enabled) {
+        _weatherRequest++;
+        _weatherData = null;
+        _isLoadingWeather = false;
+      }
+    });
+    if (!enabled && _activeMood == 'Weather Pick') {
+      _onMoodSelected('Trending', '__trending__');
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setBool(_locationPreference, enabled)) {
+        throw StateError('Location preference could not be saved');
+      }
+      if (mounted && enabled) await _loadWeather(requestPermission: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _locationEnabled = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the location setting.')),
+      );
+    } finally {
+      if (mounted) setState(() => _locationReady = true);
+    }
+  }
+
+  Future<void> _loadWeather({bool requestPermission = false}) async {
+    if (!_locationEnabled) return;
+    final request = ++_weatherRequest;
+    bool isCurrent() => mounted && _locationEnabled && request == _weatherRequest;
+    setState(() => _isLoadingWeather = true);
+    final weather = await _weatherService.getCurrentWeather(
+      requestPermission: requestPermission,
+      isEnabled: isCurrent,
+    );
+    if (!isCurrent()) return;
     setState(() {
       _weatherData = weather;
       _isLoadingWeather = false;
     });
-
     if (_activeMood == 'Weather Pick') {
-      await _fetchSongs(weather.searchQuery);
-    } else if (_activeMood == 'Offline Pack') {
-      _loadOfflinePack(weather.searchQuery);
-    } else if (_activeMood == 'Search' && _searchController.text.trim().isNotEmpty) {
-      await _fetchSongs(_searchController.text.trim());
-    } else {
-      final selected = _moodFilters.firstWhere(
-        (m) => m['label'] == _activeMood,
-        orElse: () => _moodFilters.first,
-      );
-      await _fetchSongs(selected['query']!);
+      if (weather != null) {
+        await _fetchSongs(weather.searchQuery);
+      } else {
+        _onMoodSelected('Trending', '__trending__');
+      }
     }
   }
 
+  Future<void> _refresh() async {
+    final moodBeforeRefresh = _activeMood;
+    await _loadWeather();
+    if (!mounted ||
+        moodBeforeRefresh != _activeMood ||
+        _activeMood == 'Weather Pick') {
+      return;
+    }
+    if (_activeMood == 'Search') {
+      await _fetchSongs(_searchController.text.trim());
+      return;
+    }
+    final mood = _moodFilters.firstWhere((m) => m['label'] == _activeMood);
+    await _fetchSongs(mood['query']!);
+  }
+
   void _loadOfflinePack([String query = '']) {
+    _musicRequest++;
     setState(() {
       _songs = _musicService.getOfflineSongs(query);
       _isOfflineFallback = true;
@@ -95,6 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
+    final request = ++_musicRequest;
     setState(() {
       _isLoadingMusic = true;
     });
@@ -108,7 +175,7 @@ class _HomeScreenState extends State<HomeScreen> {
       result = await _musicService.searchWithFallback(query);
     }
 
-    if (!mounted) return;
+    if (!mounted || request != _musicRequest) return;
 
     setState(() {
       _songs = result.songs;
@@ -144,11 +211,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleMoods = _moodFilters
+        .where((mood) => mood['label'] != 'Weather Pick' || _weatherData != null)
+        .toList();
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF10101B),
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _loadWeatherAndMusic,
+          onRefresh: _refresh,
           child: Column(
             children: [
               // Header + App Usage Timer
@@ -159,11 +229,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     Row(
                       children: [
-                        const SoulStreamLogo(size: 32),
-                        const SizedBox(width: 10),
-                        Text(
-                          _weatherData?.timeGreeting ?? 'SoulStream',
-                          style: const TextStyle(
+                        IconButton(
+                          tooltip: 'About SoulStream',
+                          icon: const SoulStreamLogo(size: 30),
+                          onPressed: () => showAboutDialog(
+                            context: context,
+                            applicationName: 'SoulStream',
+                            applicationIcon: const SoulStreamLogo(size: 40),
+                            children: const [Text('Created by Sunny Das')],
+                          ),
+                        ),
+                        const Text(
+                          'SoulStream',
+                          style: TextStyle(
                             color: Colors.white,
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
@@ -229,7 +307,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 icon: const Icon(Icons.clear, color: Colors.grey),
                                 onPressed: () {
                                   _searchController.clear();
-                                  _onMoodSelected('Weather Pick', '');
+                                  _onMoodSelected('Trending', '__trending__');
                                 },
                               )
                             : null,
@@ -246,104 +324,45 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              // Weather Banner
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
-                child: _isLoadingWeather
-                    ? Container(
-                        height: 100,
-                        decoration: BoxDecoration(
-                          color: Colors.grey[900],
-                          borderRadius: BorderRadius.circular(16),
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF303059), Color(0xFF183943)],
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.cloud_outlined),
+                        title: const Text('Weather picks'),
+                        subtitle: Text(
+                          _isLoadingWeather
+                              ? 'Finding your local weather…'
+                              : _weatherData == null
+                                  ? _locationEnabled
+                                      ? 'Location or weather unavailable'
+                                      : 'Use your location to match music to the weather'
+                                  : '${_weatherData!.conditionName} · '
+                                      '${_weatherData!.temperature.toStringAsFixed(0)}°C',
                         ),
-                        child: const Center(
-                          child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
-                        ),
-                      )
-                    : Container(
-                        padding: const EdgeInsets.all(16.0),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              (_weatherData?.accentColor ?? Colors.deepPurple)
-                                  .withValues(alpha: 0.3),
-                              Colors.grey[900]!,
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: (_weatherData?.accentColor ?? Colors.deepPurple)
-                                .withValues(alpha: 0.5),
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.location_on,
-                                        color: Colors.white70,
-                                        size: 16,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          _weatherData?.cityName ?? 'Unknown Location',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${_weatherData?.temperature.toStringAsFixed(1)}°C • ${_weatherData?.conditionName}',
-                                    style: TextStyle(
-                                      color: Colors.grey[300],
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _weatherData?.accentColor ?? Colors.deepPurple,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      'Mood: ${_weatherData?.recommendedMood}',
-                                      style: const TextStyle(
-                                        color: Colors.black,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.refresh, color: Colors.white70),
-                              onPressed: _loadWeatherAndMusic,
-                            ),
-                          ],
-                        ),
+                        value: _locationEnabled,
+                        onChanged: _locationReady ? _setLocationEnabled : null,
                       ),
+                      if (_locationEnabled &&
+                          !_isLoadingWeather &&
+                          _weatherData == null)
+                        TextButton(
+                          onPressed: _locationReady
+                              ? () => _loadWeather(requestPermission: true)
+                              : null,
+                          child: const Text('Retry location'),
+                        ),
+                    ],
+                  ),
+                ),
               ),
 
               const SizedBox(height: 8),
@@ -354,9 +373,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: _moodFilters.length,
+                  itemCount: visibleMoods.length,
                   itemBuilder: (context, index) {
-                    final mood = _moodFilters[index];
+                    final mood = visibleMoods[index];
                     final isSelected = _activeMood == mood['label'];
 
                     return Padding(
@@ -401,7 +420,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 8),
 
-              // Song List
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _activeMood == 'Search' ? 'Search results' : _activeMood,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ),
               Expanded(
                 child: _isLoadingMusic
                     ? const Center(
@@ -420,6 +448,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               final playerManager = PlayerManager();
 
                               return ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
                                 itemCount: _songs.length,
                                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 165),
                                 itemBuilder: (context, index) {
