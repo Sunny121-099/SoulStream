@@ -83,7 +83,9 @@ object YouTubeExtractionEngines {
             )
             val stream = extractor.extract(
                 videoId = videoId,
-                hints = com.metrolist.innertubex.extraction.ContentHints(wantVideo = false),
+                hints = com.metrolist.innertubex.extraction.ContentHints(wantVideo = false).withStreamCapabilities(
+                    allowHls = false, allowSabr = false, allowBoundedRange = true, allowProgressive = false
+                ),
                 audioQuality = com.metrolist.innertubex.extraction.AudioQuality.HIGH
             ) ?: throw IllegalStateException("InnerTubeX returned no audio stream")
             val metadata = stream.mediaMetadata
