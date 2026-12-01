@@ -11,6 +11,7 @@ class Song {
   final String sourceName;
   final bool isLiveRadio;
   final String youtubeVideoId;
+  final Map<String, String> streamHeaders;
 
   const Song({
     required this.id,
@@ -24,6 +25,7 @@ class Song {
     this.sourceName = '',
     this.isLiveRadio = false,
     this.youtubeVideoId = '',
+    this.streamHeaders = const {},
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
@@ -58,6 +60,7 @@ class Song {
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
         'youtubeVideoId': youtubeVideoId,
+        'streamHeaders': streamHeaders,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -72,5 +75,8 @@ class Song {
         sourceName: (json['sourceName'] ?? '').toString(),
         isLiveRadio: json['isLiveRadio'] == true,
         youtubeVideoId: (json['youtubeVideoId'] ?? '').toString(),
+        streamHeaders: (json['streamHeaders'] is Map)
+            ? (json['streamHeaders'] as Map).map((key, value) => MapEntry(key.toString(), value.toString()))
+            : const {},
       );
 }
