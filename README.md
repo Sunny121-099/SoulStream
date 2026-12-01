@@ -1,110 +1,28 @@
-<div align="center">
+# SoulStream
 
-# 🎧 SoulStream
-### *Your Weather-Adaptive Music Companion*
+SoulStream is a Flutter music companion app.
 
-[![Build & Release APK](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml/badge.svg)](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/Sunny121-099/SoulStream?include_prereleases&style=flat-square&color=6366f1)](https://github.com/Sunny121-099/SoulStream/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![Flutter](https://img.shields.io/badge/Flutter-3.24+-02569B?style=flat-square&logo=flutter)](https://flutter.dev)
+## License
 
-[Explore Features](#-features) • [Weather-to-Mood Engine](#-weather-to-mood-mapping-engine) • [Live Website](https://sunny121-099.github.io/SoulStream/) • [Download APK](https://github.com/Sunny121-099/SoulStream/releases/latest)
+SoulStream is distributed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
 
-</div>
+## YouTube playback and extraction
 
----
+The YouTube screen retains the official YouTube IFrame player as the user-facing compatibility fallback. The extraction work is being developed on the `feature/youtube-extraction-engines` branch and includes:
 
-## ✨ Overview
+- `youtube_explode_dart` with its Deno EJS challenge solver (Deno must be available in the runtime).
+- NewPipeExtractor on Android.
+- InnerTubeX / YouTubeCipherService on Android.
 
-**SoulStream** is an intelligent Flutter application that bridges the gap between your physical environment and your musical soul. By dynamically detecting real-time weather conditions and time of day, SoulStream curates and transitions your playlist to match the atmospheric vibe — turning stormy downpours into cozy lofi beats and sunny mornings into high-energy anthems, with a built-in **Offline Vibe Pack** that plays even without an internet connection.
+YouTube's private endpoints and player scripts can change without notice. Extraction can fail for particular videos, clients, regions, or accounts. Do not treat extracted media URLs as permanent; they are short-lived and should not be logged or persisted. Use the official IFrame player when an extractor cannot resolve a stream.
 
----
+## Local development
 
-## 🌟 Features
-
-- 🌤️ **Weather + Time-of-Day Engine**: Combines live Open-Meteo weather data and your local time of day into curated musical moods.
-- ⚡ **Built-In Offline Vibe Pack**: 6 bundled ambient mood tracks (`assets/audio/`) so SoulStream plays right away with zero external API keys.
-- 🎵 **Audio Player & Queue Controls**: Full-screen player and persistent mini-player with seek bar, repeat-track toggle, and next/previous queue navigation.
-- ❤️ **Favorites & Library**: Bookmark tracks persistently via `SharedPreferences`.
-- ⏱️ **Daily Listening Timer**: Tracks active daily listening time right on the Discover screen.
-- 🌐 **Companion Website**: Interactive browser preview & download site in [`docs/`](docs/) ready for GitHub Pages.
-- 🚀 **Automated CI/CD**: GitHub Actions workflows that run `flutter analyze`, `flutter test`, build & release APKs, and deploy the website.
-
----
-
-## 🌤️ Weather-to-Mood Mapping Engine
-
-| Weather Condition | Atmospheric Vibe | Curated Genre / Mood | Primary Vibe / Tempo |
-| :--- | :--- | :--- | :--- |
-| ☀️ **Sunny / Clear** | Bright, Warm, Energetic | Upbeat Pop, Indie Dance | High Energy, 120-130 BPM |
-| 🌧️ **Rainy / Drizzle** | Cozy, Melancholic, Reflective | Lofi Hip Hop, Acoustic, Ambient | Relaxed, 70-90 BPM |
-| 🌩️ **Thunderstorm** | Dramatic, Intense, Electric | Synthwave, Dark Ambient, Cinematic | Moody, Dynamic |
-| ☁️ **Cloudy / Overcast** | Calm, Mellow, Thoughtful | Indie Folk, Soft Jazz, Chillwave | Mid Tempo, 95-110 BPM |
-| ❄️ **Snow / Frosty** | Crisp, Serene, Peaceful | Classical Piano, Neo-Classical, Chill | Slow & Peaceful, 60-80 BPM |
-
----
-
-## 🏛️ Architecture
-
-SoulStream follows a clean, modular architecture separating UI screens, core domain services, data models, and reusable components:
-
-```text
-SoulStream/
-├── assets/audio/              # Bundled Offline Vibe Pack (.wav tracks)
-├── docs/                      # Companion website & browser preview (GitHub Pages)
-├── lib/
-│   ├── app.dart               # App root, theme & navigation shell
-│   ├── main.dart              # Application entry point
-│   ├── models/                # Domain data structures
-│   │   ├── song.dart          # Song / Track model (remote & asset)
-│   │   └── weather_mood.dart  # Weather + time-of-day mood engine
-│   ├── screens/               # Application view screens
-│   │   ├── favorites_screen.dart
-│   │   ├── home_screen.dart
-│   │   └── player_screen.dart
-│   ├── services/              # Business logic & integrations
-│   │   ├── music_service.dart
-│   │   ├── player_manager.dart
-│   │   ├── usage_tracker.dart
-│   │   └── weather_service.dart
-│   └── widgets/               # Reusable UI components
-│       ├── mini_player.dart
-│       └── song_tile.dart
-└── test/                      # Unit tests
+```bash
+flutter pub get
+flutter run
 ```
 
----
+## Third-party licensing
 
-## 📥 Download & Install
-
-Grab the latest Android APK directly from GitHub Releases:
-
-<div align="center">
-
-[📥 **Download SoulStream Latest APK**](https://github.com/Sunny121-099/SoulStream/releases/latest)
-
-</div>
-
----
-
-## 🛠️ Local Development
-
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/Sunny121-099/SoulStream.git
-   cd SoulStream
-   ```
-2. **Install dependencies**:
-   ```bash
-   flutter pub get
-   ```
-3. **Run on device/emulator**:
-   ```bash
-   flutter run
-   ```
-
----
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency licenses and attribution.
