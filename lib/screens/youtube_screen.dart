@@ -380,6 +380,19 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
             ),
           ),
           IconButton(
+            icon: const Icon(Icons.info_outline, color: Colors.white70),
+            tooltip: 'Open-source license',
+            onPressed: () => showAboutDialog(
+              context: context,
+              applicationName: 'SoulStream',
+              applicationLegalese: 'Copyright (C) SoulStream contributors. Licensed under the GNU General Public License version 3. This program comes with ABSOLUTELY NO WARRANTY. You may redistribute and modify it under the terms of GPL-3.0. See the LICENSE file in the source repository.',
+              children: const [
+                SizedBox(height: 8),
+                Text('Includes NewPipeExtractor and InnerTubeX (GPL-3.0) and youtube_explode_dart (BSD-3-Clause). See THIRD_PARTY_NOTICES.md for details.'),
+              ],
+            ),
+          ),
+          IconButton(
             icon: Icon(
               hasSearchSource ? Icons.vpn_key : Icons.vpn_key_outlined,
               color: hasSearchSource ? Colors.greenAccent : Colors.white70,
