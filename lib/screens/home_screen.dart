@@ -241,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         const Text(
                           'SoulStream',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Colors.white,
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
