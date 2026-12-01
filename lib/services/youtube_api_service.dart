@@ -20,7 +20,15 @@ class YouTubeVideoItem {
   });
 
   String get defaultThumbnail {
-    final url = thumbnailUrl.isNotEmpty ? thumbnailUrl : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    var url = thumbnailUrl.isNotEmpty
+        ? thumbnailUrl
+        : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    final image = Uri.tryParse(url);
+    if (image != null &&
+        {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}.contains(image.host)) {
+      // YouTube Music search returns small covers with a resizable URL.
+      url = url.replaceFirst(RegExp(r'=w\d+-h\d+(?=-|$)'), '=w640-h640');
+    }
     if (kIsWeb && kDebugMode && url.startsWith('https://')) {
       return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url}).toString();
     }
@@ -213,6 +221,17 @@ class YouTubeApiService {
   }
 
   /// Resolves the direct audio stream URL for a given video ID.
+  Future<void> warmPreviewStream(String videoId) async {
+    if (!_webPreview || videoId.isEmpty) return;
+    try {
+      final uri = Uri.http(_previewHost, '/audio', {'id': videoId});
+      await http.get(uri, headers: {'Range': 'bytes=0-0'})
+          .timeout(const Duration(seconds: 36));
+    } catch (_) {
+      // Playback will retry if preloading failed.
+    }
+  }
+
   Future<String?> getDirectStreamUrl(String videoId) async {
     if (_webPreview) {
       return Uri.http(_previewHost, '/audio', {'id': videoId}).toString();

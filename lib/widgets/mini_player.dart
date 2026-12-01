@@ -40,9 +40,19 @@ class MiniPlayer extends StatelessWidget {
             }
           },
           onTap: () {
+            final reducedMotion = MediaQuery.disableAnimationsOf(context);
             Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => const PlayerScreen(),
+              PageRouteBuilder<void>(
+                transitionDuration: Duration(milliseconds: reducedMotion ? 0 : 360),
+                reverseTransitionDuration: Duration(milliseconds: reducedMotion ? 0 : 280),
+                pageBuilder: (_, __, ___) => const PlayerScreen(),
+                transitionsBuilder: (_, animation, __, child) => SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, 1),
+                    end: Offset.zero,
+                  ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
+                  child: child,
+                ),
               ),
             );
           },
@@ -63,7 +73,8 @@ class MiniPlayer extends StatelessWidget {
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 400),
+                  duration: const Duration(milliseconds: 350),
+                  curve: Curves.easeOutCubic,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: [

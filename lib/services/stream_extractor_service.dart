@@ -33,7 +33,7 @@ class StreamExtractorService {
   /// Fetches metadata (title, artist, duration) for a stream.
   ///
   /// Returns:
-  /// - Map<String, dynamic>: Metadata (title, artist, duration in seconds).
+  /// - `Map<String, dynamic>`: Metadata (title, artist, duration in seconds).
   /// - Null: If metadata cannot be fetched.
   Future<Map<String, dynamic>?> fetchStreamMetadata(String sourceUrl) async {
     // TODO: Implement logic to fetch metadata.

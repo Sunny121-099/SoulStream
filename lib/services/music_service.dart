@@ -5,17 +5,12 @@ import '../models/song.dart';
 import 'music/music_provider.dart';
 import 'music/providers/audius_provider.dart';
 import 'music/providers/radio_browser_provider.dart';
-import 'music/providers/direct_stream_provider.dart';
-import 'stream_extractor_service.dart';
-import 'youtube_api_service.dart';
 
 export 'music/music_provider.dart' show MusicSearchResult;
 
 class MusicService {
   final _audius = AudiusProvider();
   final _radio = RadioBrowserProvider();
-  final _youtube = YouTubeApiService();
-  late final _directStream = DirectStreamProvider(StreamExtractorService(), _youtube);
 
   static const List<Song> _bundledOfflineSongs = [
     Song(

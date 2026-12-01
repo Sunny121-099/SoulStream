@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
+import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/player_manager.dart';
 import 'widgets/mini_player.dart';
@@ -95,7 +96,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       body: IndexedStack(
         index: _currentIndex,
         children: [
-          IndiaMusicScreen(onExplore: _browse),
+          IndiaMusicScreen(
+              onSettings: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen()),
+                  )),
           IndiaExploreScreen(onExplore: _browse),
           const LibraryScreen(),
           YouTubeScreen(searchRequest: _searchRequest),

@@ -1,53 +1,145 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import 'package:soulstream/services/youtube_public_client.dart';
 
-Future<void> serveAudio(http.Client client, Uri url, HttpRequest request) async {
+const _audioFormat = '250/bestaudio[ext=webm]';
+
+Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
+    String id) async {
+  final process = await Process.start('yt-dlp', [
+    '--ignore-config',
+    '--no-playlist',
+    '--quiet',
+    '--no-warnings',
+    '--socket-timeout',
+    '10',
+    '-f',
+    _audioFormat,
+    '--print',
+    '%(.{url,http_headers,protocol})j',
+    'https://music.youtube.com/watch?v=$id',
+  ]);
+  final timer = Timer(const Duration(seconds: 15), process.kill);
+  try {
+    final stderrDone = process.stderr.drain<void>();
+    final output = await process.stdout.transform(utf8.decoder).join();
+    await stderrDone;
+    if (await process.exitCode != 0) {
+      throw const HttpException('Unable to resolve YouTube Music audio');
+    }
+    final metadata = jsonDecode(output) as Map<String, dynamic>;
+    final url = Uri.parse(metadata['url'] as String);
+    if (metadata['protocol'] != 'https' ||
+        url.scheme != 'https' ||
+        !url.host.endsWith('.googlevideo.com') ||
+        url.hasPort ||
+        url.userInfo.isNotEmpty) {
+      throw const HttpException('Audio requires the buffered preview');
+    }
+    return (
+      url: url,
+      headers: Map<String, String>.from(metadata['http_headers'] as Map)
+    );
+  } finally {
+    timer.cancel();
+    process.kill();
+  }
+}
+
+Future<http.StreamedResponse> openPreviewAudio(
+  http.Client client,
+  ({Uri url, Map<String, String> headers}) track,
+  String? range,
+) async {
+  final upstream = http.Request('GET', track.url)
+    ..followRedirects = false
+    ..headers.addAll(track.headers);
+  if (range != null) upstream.headers['Range'] = range;
+  final media = await client.send(upstream).timeout(const Duration(seconds: 8));
+  final partial = media.statusCode == HttpStatus.partialContent &&
+      media.headers.containsKey('content-range');
+  if (partial || (range == null && media.statusCode == HttpStatus.ok)) {
+    return media;
+  }
+  await media.stream.listen(null).cancel();
+  throw HttpException('YouTube stream returned HTTP ${media.statusCode}');
+}
+
+Future<Uint8List> loadAudio(String id) async {
+  const maxBytes = 24 * 1024 * 1024;
+  final process = await Process.start('yt-dlp', [
+    '--ignore-config',
+    '--no-playlist',
+    '--quiet',
+    '--no-warnings',
+    '--socket-timeout',
+    '10',
+    '--retries',
+    '1',
+    '--max-filesize',
+    '24M',
+    '-f',
+    _audioFormat,
+    '-o',
+    '-',
+    'https://music.youtube.com/watch?v=$id',
+  ]);
+  final timer = Timer(const Duration(seconds: 35), process.kill);
+  final stderrDone = process.stderr.drain<void>();
+  final bytes = BytesBuilder(copy: false);
+  try {
+    await for (final chunk in process.stdout) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw const HttpException('Track exceeds preview size limit');
+      }
+      bytes.add(chunk);
+    }
+    await stderrDone;
+    if (await process.exitCode != 0 || bytes.isEmpty) {
+      throw const HttpException('YouTube Music audio unavailable');
+    }
+    return bytes.takeBytes();
+  } finally {
+    timer.cancel();
+    process.kill();
+  }
+}
+
+void serveAudio(Uint8List audio, HttpRequest request) {
   final response = request.response;
-  final range = request.headers.value('Range');
-  final match = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(range ?? 'bytes=0-');
-  if (match == null) {
+  final range = request.headers.value(HttpHeaders.rangeHeader);
+  final match = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(range ?? 'bytes=0-');
+  final size = audio.length;
+  final first = int.tryParse(match?[1] ?? '');
+  final last = int.tryParse(match?[2] ?? '');
+  final start = first ?? (size - (last ?? 0)).clamp(0, size);
+  final end = first == null ? size - 1 : (last ?? size - 1).clamp(0, size - 1);
+  response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+  if (match == null || start >= size || start > end) {
     response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+    response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$size');
     return;
   }
-  final start = int.parse(match[1]!);
-  var cursor = start;
-  var end = int.tryParse(match[2]!);
-  do {
-    var last = cursor + 1048575;
-    if (end != null && last > end) last = end;
-    final upstream = http.Request('GET', url)
-      ..headers['Range'] = 'bytes=$cursor-$last';
-    final part = await client.send(upstream).timeout(const Duration(seconds: 15));
-    final span = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
-        .firstMatch(part.headers['content-range'] ?? '');
-    if (part.statusCode != 206 || span == null || int.parse(span[1]!) != cursor) {
-      await part.stream.drain<void>();
-      throw HttpException('Invalid upstream audio range (${part.statusCode})');
-    }
-    final total = int.parse(span[3]!);
-    final actualEnd = int.parse(span[2]!);
-    if (actualEnd < cursor || actualEnd > last) throw HttpException('Invalid segment length');
-    if (cursor == start) {
-      if (end == null || end >= total) end = total - 1;
-      response.statusCode = range == null ? 200 : 206;
-      response.headers.set('Accept-Ranges', 'bytes');
-      response.headers.set('Content-Type', part.headers['content-type']!);
-      if (range != null) response.headers.set('Content-Range', 'bytes $start-$end/$total');
-      response.contentLength = end - start + 1;
-    }
-    await response.addStream(part.stream);
-    cursor = actualEnd + 1;
-  } while (cursor <= end!);
+  if (range != null) {
+    response.statusCode = HttpStatus.partialContent;
+    response.headers
+        .set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$size');
+  }
+  response.headers.contentType = ContentType('audio', 'webm');
+  response.contentLength = end - start + 1;
+  response.add(Uint8List.sublistView(audio, start, end + 1));
 }
 
 Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8765);
   final client = http.Client();
-  final streams = <String, (Uri, DateTime)>{};
+  final resolved = <String, Future<({Uri url, Map<String, String> headers})>>{};
+  final tracks = <String, Future<Uint8List>>{};
   stdout.writeln('SoulStream web preview API on http://127.0.0.1:8765');
 
   Future<void> handle(HttpRequest request) async {
@@ -66,8 +158,8 @@ Future<void> main() async {
       response.headers.set('Vary', 'Origin');
       response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
       response.headers.set('Access-Control-Allow-Headers', 'Range');
-      response.headers.set(
-        'Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+      response.headers
+          .set('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
     }
     if (request.method == 'OPTIONS') {
       response.statusCode = HttpStatus.noContent;
@@ -99,34 +191,71 @@ Future<void> main() async {
             response.statusCode = HttpStatus.badRequest;
             break;
           }
-          final cached = streams[id];
-          final now = DateTime.now();
-          final url = cached != null && now.isBefore(cached.$2)
-              ? cached.$1
-              : await resolveYouTubeAudio(id);
-          if (cached == null || now.isAfter(cached.$2)) {
-            if (streams.length >= 32) streams.remove(streams.keys.first);
-            streams[id] = (url, now.add(const Duration(minutes: 20)));
+          http.StreamedResponse? media;
+          if (!tracks.containsKey(id)) {
+            if (!resolved.containsKey(id) && resolved.length >= 12) {
+              resolved.remove(resolved.keys.first);
+            }
+            final resolution =
+                resolved.putIfAbsent(id, () => resolvePreviewAudio(id));
+            try {
+              media = await openPreviewAudio(
+                client,
+                await resolution,
+                request.headers.value(HttpHeaders.rangeHeader),
+              );
+            } catch (_) {
+              if (identical(resolved[id], resolution)) resolved.remove(id);
+            }
           }
+          if (media != null) {
+            response.statusCode = media.statusCode;
+            response.headers.contentType = ContentType('audio', 'webm');
+            response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+            final range = media.headers['content-range'];
+            if (range != null) {
+              response.headers.set(HttpHeaders.contentRangeHeader, range);
+            }
+            if (media.contentLength != null) {
+              response.contentLength = media.contentLength!;
+            }
+            await response.addStream(media.stream);
+            break;
+          }
+          if (!tracks.containsKey(id) && tracks.length >= 3) {
+            tracks.remove(tracks.keys.first);
+          }
+          final loading = tracks.putIfAbsent(id, () => loadAudio(id));
           try {
-            await serveAudio(client, url, request);
+            serveAudio(await loading, request);
           } catch (_) {
-            streams.remove(id);
+            if (identical(tracks[id], loading)) tracks.remove(id);
             rethrow;
           }
           break;
         case '/art':
           final art = Uri.tryParse(request.uri.queryParameters['url'] ?? '');
-          if (art == null || art.scheme != 'https' ||
-              !{'yt3.googleusercontent.com', 'lh3.googleusercontent.com', 'i.ytimg.com', 'yt3.ggpht.com'}.contains(art.host) ||
-              art.hasPort || art.userInfo.isNotEmpty) {
+          if (art == null ||
+              art.scheme != 'https' ||
+              !{
+                'yt3.googleusercontent.com',
+                'lh3.googleusercontent.com',
+                'i.ytimg.com',
+                'yt3.ggpht.com'
+              }.contains(art.host) ||
+              art.hasPort ||
+              art.userInfo.isNotEmpty) {
             response.statusCode = HttpStatus.badRequest;
             break;
           }
-          final image = await client.send(http.Request('GET', art)..followRedirects = false);
+          final image = await client
+              .send(http.Request('GET', art)..followRedirects = false);
           response.statusCode = image.statusCode;
-          response.headers.set('Content-Type', image.headers['content-type'] ?? 'application/octet-stream');
-          if (image.statusCode == 200) response.headers.set('Cache-Control', 'public, max-age=3600');
+          response.headers.set('Content-Type',
+              image.headers['content-type'] ?? 'application/octet-stream');
+          if (image.statusCode == 200) {
+            response.headers.set('Cache-Control', 'public, max-age=3600');
+          }
           await response.addStream(image.stream);
           break;
         default:

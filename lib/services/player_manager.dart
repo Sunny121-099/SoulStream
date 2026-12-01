@@ -97,6 +97,16 @@ class PlayerManager extends ChangeNotifier {
   List<Song> _favorites = [];
   List<Song> get favorites => List.unmodifiable(_favorites);
 
+  bool _personalizedRecommendations = true;
+  bool get personalizedRecommendations => _personalizedRecommendations;
+
+  Future<void> setPersonalizedRecommendations(bool enabled) async {
+    _personalizedRecommendations = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('personalized_recommendations', enabled);
+  }
+
   List<Song> _history = [];
   List<Song> get history => List.unmodifiable(_history);
 
@@ -169,6 +179,9 @@ class PlayerManager extends ChangeNotifier {
   Future<void> _loadLibraryData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+
+      _personalizedRecommendations =
+          prefs.getBool('personalized_recommendations') ?? true;
 
       final favStr = prefs.getString(_favKey);
       if (favStr != null) {
@@ -552,6 +565,13 @@ class PlayerManager extends ChangeNotifier {
       unawaited(_scrobbleService.submitListen(song));
       notifyListeners();
       unawaited(_startPlayback(request, song));
+      final nextIndex = _currentIndex + 1;
+      if (!_dataSaverMode && !_isShuffling && nextIndex < _queue.length) {
+        final next = _queue[nextIndex];
+        if (next.isYouTubeMusic) {
+          unawaited(_youtube.warmPreviewStream(next.youtubeVideoId));
+        }
+      }
       if (_crossfadeSeconds > 0) {
         for (int step = 2; step <= 5; step++) {
           await Future.delayed(

@@ -1,30 +1,28 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:soulstream/main.dart';
+import 'package:soulstream/widgets/track_slider.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Animated track slider seeks and remains accessible',
+      (tester) async {
+    final seeks = <double>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TrackSlider(
+          position: 20000,
+          maximum: 100000,
+          playing: true,
+          enabled: true,
+          onSeek: seeks.add,
+        ),
+      ),
+    ));
+    final slider = find.byType(Slider);
+    expect(tester.widget<Slider>(slider).semanticFormatterCallback!(62000),
+        '1 minutes 2 seconds');
+    await tester.tapAt(tester.getCenter(slider));
     await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(seeks, hasLength(1));
+    expect(seeks.single, closeTo(50000, 500));
   });
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/player_manager.dart';
@@ -56,9 +57,9 @@ const indiaCollections = [
 ];
 
 class IndiaMusicScreen extends StatefulWidget {
-  const IndiaMusicScreen({super.key, required this.onExplore});
+  const IndiaMusicScreen({super.key, required this.onSettings});
 
-  final ValueChanged<String> onExplore;
+  final VoidCallback onSettings;
 
   @override
   State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
@@ -66,12 +67,57 @@ class IndiaMusicScreen extends StatefulWidget {
 
 class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _catalog = YouTubeApiService();
-  late var _shelves = _loadShelves();
+  final _player = PlayerManager();
+  late Future<List<YouTubeSearchResult>> _shelves;
+  List<String> _artists = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _artists = _recommendationArtists();
+    _shelves = _loadShelves();
+    _player.addListener(_updateRecommendations);
+  }
+
+  @override
+  void dispose() {
+    _player.removeListener(_updateRecommendations);
+    super.dispose();
+  }
+
+  List<String> _recommendationArtists() {
+    if (!_player.personalizedRecommendations) return const [];
+    final scores = <String, int>{};
+    for (final song in _player.history.take(15).followedBy(_player.favorites)) {
+      final artist = song.artist.trim();
+      if (!song.isYouTubeMusic || artist.isEmpty || artist == 'YouTube Music') {
+        continue;
+      }
+      scores.update(artist, (score) => score + 1, ifAbsent: () => 1);
+    }
+    final artists = scores.keys.toList()
+      ..sort((a, b) {
+        final score = scores[b]!.compareTo(scores[a]!);
+        return score == 0 ? a.compareTo(b) : score;
+      });
+    return artists.take(2).toList();
+  }
+
+  void _updateRecommendations() {
+    final artists = _recommendationArtists();
+    if (listEquals(artists, _artists)) return;
+    setState(() {
+      _artists = artists;
+      _shelves = _loadShelves();
+    });
+  }
 
   Future<List<YouTubeSearchResult>> _loadShelves() => Future.wait([
-        _catalog.searchCatalog('Bollywood hits Arijit Singh Shreya Ghoshal'),
-        _catalog.searchCatalog('Punjabi hits Diljit Dosanjh AP Dhillon'),
-        _catalog.searchCatalog('Tamil hits Anirudh Ravichander'),
+        if (_artists.isNotEmpty)
+          for (final artist in _artists)
+            _catalog.searchCatalog('$artist songs'),
+        _catalog.searchCatalog('Arijit Singh Shreya Ghoshal best songs'),
+        _catalog.searchCatalog('Diljit Dosanjh Anirudh Sid Sriram hits'),
       ]);
 
   @override
@@ -80,6 +126,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       appBar: AppBar(
         leading: const Center(child: SoulStreamLogo(size: 32)),
         title: const Text('SoulStream'),
+        actions: [
+          IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: widget.onSettings),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -89,29 +141,19 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         child: FutureBuilder<List<YouTubeSearchResult>>(
           future: _shelves,
           builder: (context, snapshot) {
-            final shelves = snapshot.data;
+            final shelves = snapshot.connectionState == ConnectionState.done
+                ? snapshot.data
+                : null;
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
               children: [
-                Text('Listen now',
+                Text('Made for you',
                     style: Theme.of(context)
                         .textTheme
                         .displaySmall
                         ?.copyWith(fontWeight: FontWeight.w800)),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final collection in indiaCollections.take(4))
-                      ActionChip(
-                        label: Text(collection.title),
-                        onPressed: () => widget.onExplore(collection.query),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 20),
                 if (snapshot.connectionState == ConnectionState.waiting)
                   const LinearProgressIndicator()
                 else if (shelves == null ||
@@ -123,10 +165,19 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     onTap: () => setState(() => _shelves = _loadShelves()),
                   )
                 else ...[
-                  _shelf(context, 'Hindi favourites', shelves[0].items,
-                      featured: true),
-                  _shelf(context, 'Punjabi picks', shelves[1].items),
-                  _shelf(context, 'Tamil favourites', shelves[2].items),
+                  if (_artists.isNotEmpty)
+                    _shelf(
+                        context,
+                        'Based on your listening',
+                        shelves
+                            .take(_artists.length)
+                            .expand((shelf) => shelf.items)
+                            .toList(),
+                        featured: true),
+                  _shelf(context, 'Recommended songs',
+                      shelves[_artists.length].items,
+                      featured: _artists.isEmpty),
+                  _shelf(context, 'More to discover', shelves.last.items),
                 ],
               ],
             );
@@ -166,7 +217,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     borderRadius: BorderRadius.circular(18),
                     onTap: () => PlayerManager().playSong(
                       track.toSong(),
-                      queue: tracks.take(10).map((item) => item.toSong()).toList(),
+                      queue:
+                          tracks.take(10).map((item) => item.toSong()).toList(),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -233,18 +285,82 @@ class IndiaExploreScreen extends StatelessWidget {
           Text('Moods & moments',
               style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          GridView.extent(
+            maxCrossAxisExtent: 190,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 2.0,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
             children: [
               for (final mood in const [
-                ('Chill', 'chill Hindi acoustic'),
-                ('Romance', 'Bollywood romantic songs'),
-                ('Party', 'Punjabi Bollywood dance hits'),
-                ('Workout', 'high energy Hindi workout songs'),
+                (
+                  'Chill',
+                  'chill Hindi acoustic',
+                  Icons.nights_stay_outlined,
+                  Color(0xFF31516F)
+                ),
+                (
+                  'Romance',
+                  'Bollywood romantic songs',
+                  Icons.favorite_border,
+                  Color(0xFF793954)
+                ),
+                (
+                  'Party',
+                  'Punjabi Bollywood dance hits',
+                  Icons.celebration_outlined,
+                  Color(0xFF634192)
+                ),
+                (
+                  'Workout',
+                  'high energy Hindi workout songs',
+                  Icons.fitness_center,
+                  Color(0xFF93602B)
+                ),
+                (
+                  'Focus',
+                  'Indian instrumental focus music',
+                  Icons.center_focus_strong,
+                  Color(0xFF235D55)
+                ),
+                (
+                  'Commute',
+                  'Hindi feel good road trip songs',
+                  Icons.directions_car_outlined,
+                  Color(0xFF394880)
+                ),
+                (
+                  'Feel good',
+                  'feel good Hindi pop songs',
+                  Icons.wb_sunny_outlined,
+                  Color(0xFF93452B)
+                ),
+                (
+                  'Sleep',
+                  'soft Indian instrumental sleeping music',
+                  Icons.bedtime_outlined,
+                  Color(0xFF464068)
+                ),
               ])
-                ActionChip(
-                    label: Text(mood.$1), onPressed: () => onExplore(mood.$2)),
+                Material(
+                  color: mood.$4,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onExplore(mood.$2),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(children: [
+                        Expanded(
+                            child: Text(mood.$1,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700))),
+                        Icon(mood.$3, color: Colors.white70),
+                      ]),
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 24),

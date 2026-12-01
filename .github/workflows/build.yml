@@ -6,12 +6,14 @@ permissions:
 on:
   push:
     branches: [ main ]
+  workflow_dispatch:
   pull_request:
     branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -20,33 +22,37 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.27.1
+          flutter-version: '3.47.9'
 
       - run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze
+        run: dart analyze lib test tool
 
       - name: Run Tests
         run: flutter test
 
       - name: Build APK
-        run: flutter build apk --debug
+        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: SoulStream-Android
+          path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Release APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          files: build/app/outputs/flutter-apk/app-debug.apk
+          target_commitish: ${{ github.sha }}
+          name: SoulStream v1.0.${{ github.run_number }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: build/app/outputs/flutter-apk/app-release.apk
