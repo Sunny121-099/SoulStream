@@ -105,6 +105,15 @@ Grab the latest Android APK directly from GitHub Releases:
 
 ---
 
+## Contributors
+
+- [Sunny Das (@Sunny121-099)](https://github.com/Sunny121-099), project creator and maintainer
+- **OpenAI Codex** — AI-assisted work on the Discover redesign and opt-in weather picks.
+
+[View all SoulStream contributors on GitHub](https://github.com/Sunny121-099/SoulStream/graphs/contributors).
+
+---
+
 ## 📄 License
 
 Distributed under the MIT License. See `LICENSE` for more information.
