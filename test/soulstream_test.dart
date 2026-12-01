@@ -39,6 +39,23 @@ void main() {
       expect(decoded.isLiveRadio, isFalse);
     });
 
+    test('redacts temporary extracted stream URLs and headers from JSON', () {
+      const extracted = Song(
+        id: 'yt_extract_dQw4w9WgXcQ',
+        title: 'Temporary stream',
+        artist: 'YouTube',
+        album: 'YouTube',
+        imageUrl: '',
+        audioUrl: 'https://rr.example.googlevideo.com/temporary-signed-url',
+        duration: Duration(minutes: 3),
+        streamHeaders: {'User-Agent': 'temporary-agent'},
+        isEphemeralStream: true,
+      );
+      final stored = extracted.toJson();
+      expect(stored['audioUrl'], isEmpty);
+      expect(stored['streamHeaders'], isEmpty);
+      expect(Song.fromJson(stored).isEphemeralStream, isTrue);
+    });
     test('serializes UserPlaylist with songs and live radio flag', () {
       const radio = Song(
         id: 'radio_1',
