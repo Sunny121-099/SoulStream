@@ -26,6 +26,7 @@ class YouTubeExtractionService {
           id: 'yt_extract_$videoId', title: result.title, artist: result.artist,
           album: 'YouTube', imageUrl: imageUrl, audioUrl: result.streamUrl,
           duration: result.duration ?? Duration.zero, sourceName: result.engine,
+          isEphemeralStream: true,
         ),
       );
     } catch (error) { errors.add('youtube_explode_dart: $error'); }
@@ -70,7 +71,7 @@ class YouTubeExtractionService {
         album: 'YouTube', imageUrl: imageUrl,
         audioUrl: data['audioUrl'].toString(),
         duration: Duration(milliseconds: durationMs),
-        sourceName: engine, streamHeaders: headers,
+        sourceName: engine, streamHeaders: headers, isEphemeralStream: true,
       ),
     );
   }
