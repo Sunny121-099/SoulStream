@@ -11,6 +11,8 @@ class Song {
   final String sourceName;
   final bool isLiveRadio;
   final String youtubeVideoId;
+  final Map<String, String> streamHeaders;
+  final bool isEphemeralStream;
 
   const Song({
     required this.id,
@@ -24,6 +26,8 @@ class Song {
     this.sourceName = '',
     this.isLiveRadio = false,
     this.youtubeVideoId = '',
+    this.streamHeaders = const {},
+    this.isEphemeralStream = false,
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
@@ -52,12 +56,14 @@ class Song {
         'artist': artist,
         'album': album,
         'imageUrl': imageUrl,
-        'audioUrl': audioUrl,
+        'audioUrl': isEphemeralStream ? '' : audioUrl,
         'duration': duration.inMilliseconds,
         'moodTag': moodTag,
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
         'youtubeVideoId': youtubeVideoId,
+        'streamHeaders': isEphemeralStream ? const <String, String>{} : streamHeaders,
+        'isEphemeralStream': isEphemeralStream,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -72,5 +78,9 @@ class Song {
         sourceName: (json['sourceName'] ?? '').toString(),
         isLiveRadio: json['isLiveRadio'] == true,
         youtubeVideoId: (json['youtubeVideoId'] ?? '').toString(),
+        isEphemeralStream: json['isEphemeralStream'] == true,
+        streamHeaders: (json['streamHeaders'] is Map)
+            ? (json['streamHeaders'] as Map).map((key, value) => MapEntry(key.toString(), value.toString()))
+            : const {},
       );
 }

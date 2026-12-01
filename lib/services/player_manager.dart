@@ -218,6 +218,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void toggleFavorite(Song song) {
+    if (song.isEphemeralStream) return;
     if (isFavorite(song)) {
       _favorites.removeWhere((item) => _matchesSong(item, song));
     } else {
@@ -228,6 +229,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void _recordHistory(Song song) {
+    if (song.isEphemeralStream) return;
     _history.removeWhere((item) => _matchesSong(item, song));
     _history.insert(0, song);
     if (_history.length > _maxHistoryItems) {
@@ -262,6 +264,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void addSongToPlaylist(String playlistId, Song song) {
+    if (song.isEphemeralStream) return;
     final idx = _playlists.indexWhere((p) => p.id == playlistId);
     if (idx == -1) return;
     final pl = _playlists[idx];
@@ -515,7 +518,11 @@ class PlayerManager extends ChangeNotifier {
       } else if (effectiveUrl.startsWith('/')) {
         source = AudioSource.file(effectiveUrl, tag: mediaItem);
       } else {
-        source = AudioSource.uri(Uri.parse(effectiveUrl), tag: mediaItem);
+        source = AudioSource.uri(
+          Uri.parse(effectiveUrl),
+          headers: song.streamHeaders.isEmpty ? null : song.streamHeaders,
+          tag: mediaItem,
+        );
       }
 
       await _audioPlayer.setAudioSource(source);

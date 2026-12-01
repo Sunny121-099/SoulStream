@@ -5,7 +5,7 @@
 
 [![Build & Release APK](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml/badge.svg)](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Sunny121-099/SoulStream?include_prereleases&style=flat-square&color=6366f1)](https://github.com/Sunny121-099/SoulStream/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Flutter](https://img.shields.io/badge/Flutter-3.24+-02569B?style=flat-square&logo=flutter)](https://flutter.dev)
 
 [Explore Features](#-features) • [Weather-to-Mood Engine](#-weather-to-mood-mapping-engine) • [Live Website](https://sunny121-099.github.io/SoulStream/) • [Download APK](https://github.com/Sunny121-099/SoulStream/releases/latest)
@@ -105,6 +105,18 @@ Grab the latest Android APK directly from GitHub Releases:
 
 ---
 
+## ▶️ YouTube extraction engines
+
+The development branch adds three fallback extraction engines for audio-only playback:
+
+- youtube_explode_dart with its Deno EJS challenge solver when a Deno runtime is available.
+- NewPipeExtractor on Android.
+- InnerTubeX / YouTubeCipherService on Android.
+
+The official YouTube IFrame player remains available as the compatibility fallback. Extracted stream URLs are temporary and must not be stored or logged. YouTube private APIs and player scripts can change without notice. The Deno solver is optional at runtime; standard Flutter Android builds do not bundle a Deno executable.
+
+This branch contains modifications dated 1 December 2026.
+
 ## 📄 License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+SoulStream is distributed under the GNU General Public License v3.0. See LICENSE for the full text. Third-party dependency licenses and attribution are listed in THIRD_PARTY_NOTICES.md.
