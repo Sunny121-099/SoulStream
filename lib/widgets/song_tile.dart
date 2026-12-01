@@ -65,6 +65,7 @@ class SongTile extends StatelessWidget {
   final PlayerManager playerManager;
   final bool showPlayingIndicator;
   final VoidCallback? onRemove;
+  final VoidCallback? onPlay;
 
   const SongTile({
     super.key,
@@ -73,6 +74,7 @@ class SongTile extends StatelessWidget {
     required this.playerManager,
     this.showPlayingIndicator = true,
     this.onRemove,
+    this.onPlay,
   });
 
   void _showSongMenu(BuildContext context) {
@@ -332,7 +334,7 @@ class SongTile extends StatelessWidget {
           ],
         ),
         onLongPress: () => _showSongMenu(context),
-        onTap: () => playerManager.playSong(song, queue: queue),
+        onTap: onPlay ?? () => playerManager.playSong(song, queue: queue),
       ),
     );
   }

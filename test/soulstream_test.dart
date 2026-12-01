@@ -101,6 +101,37 @@ void main() {
   });
 
   group('LyricsService', () {
+    test('parses absolute word timing and preserves incomplete lyric lines', () {
+      final result = LyricsService.parseLyricsPlus({
+        'lyrics': [
+          {
+            'time': 4200,
+            'text': 'A full line',
+            'syllabus': [
+              {'time': 4200, 'text': 'A '},
+            ],
+          },
+          {
+            'time': 1250,
+            'text': 'First words',
+            'syllabus': [
+              {'time': 1250, 'text': 'First '},
+              {'time': 1630, 'text': 'words'},
+            ],
+          },
+          {'time': null, 'text': 'Invalid timestamp'},
+        ],
+      });
+
+      expect(result.isSynced, isTrue);
+      expect(result.syncedLines.map((line) => line.text),
+          ['First words', 'A full line']);
+      expect(result.syncedLines.first.words.last.timestamp,
+          const Duration(milliseconds: 1630));
+      expect(result.syncedLines.last.words, isEmpty);
+      expect(LyricsService.parseLyricsPlus({'lyrics': 'invalid'}).isEmpty, isTrue);
+    });
+
     test('parses LRC timestamps and resolves active line index', () {
       const lrc = '[00:05.50] First line\n[00:12.00] Second line\n[00:25.25] Third line';
       final lines = LyricsService.parseLrc(lrc);
@@ -147,6 +178,50 @@ void main() {
   });
 
   group('YouTubeApiService', () {
+    test('catalog parser deduplicates songs and skips other video types', () {
+      Map<String, Object> row(String id, String type, {bool unavailable = false}) => {
+        'musicResponsiveListItemRenderer': {
+          'playlistItemData': {'videoId': id},
+          if (unavailable)
+            'musicItemRendererDisplayPolicy': 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT',
+          'overlay': {
+            'musicItemThumbnailOverlayRenderer': {
+              'content': {
+                'musicPlayButtonRenderer': {
+                  'playNavigationEndpoint': {
+                    'watchEndpoint': {
+                      'watchEndpointMusicSupportedConfigs': {
+                        'watchEndpointMusicConfig': {'musicVideoType': type},
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          'flexColumns': [
+            for (final value in ['Test song', 'Test artist'])
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {'runs': [{'text': value}]},
+                },
+              },
+          ],
+        },
+      };
+      final songs = YouTubeApiService.parseCatalogTracks({
+        'contents': [
+          row('AbCdEfGhI01', 'MUSIC_VIDEO_TYPE_ATV'),
+          row('AbCdEfGhI01', 'MUSIC_VIDEO_TYPE_ATV'),
+          row('AbCdEfGhI02', 'MUSIC_VIDEO_TYPE_UGC'),
+          row('AbCdEfGhI03', 'MUSIC_VIDEO_TYPE_ATV', unavailable: true),
+        ],
+      });
+      expect(songs.single.title, 'Test song');
+      expect(songs.single.channelTitle, 'Test artist');
+      expect(songs.single.toSong().isYouTubeMusic, isTrue);
+    });
+
     test('extracts 11-char video IDs from YouTube & YT Music URLs', () {
       expect(YouTubeApiService.extractVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
       expect(
@@ -173,7 +248,8 @@ void main() {
       );
       final song = item.toSong();
       expect(song.isYouTube, isTrue);
-      expect(song.displaySource, 'YouTube Official');
+      expect(song.displaySource, 'YouTube Music');
+      expect(song.isYouTubeMusic, isTrue);
 
       final restoredSong = Song.fromJson(song.toJson());
       expect(restoredSong.isYouTube, isTrue);

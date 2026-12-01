@@ -1,13 +1,18 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
+import '../widgets/soulstream_logo.dart';
+import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
-  const YouTubeScreen({super.key});
+  const YouTubeScreen({super.key, this.searchRequest});
+
+  final ValueNotifier<String?>? searchRequest;
 
   @override
   State<YouTubeScreen> createState() => _YouTubeScreenState();
@@ -20,10 +25,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   final TextEditingController _inputController = TextEditingController();
 
   late final YoutubePlayerController _ytController;
+  late final Stream<YoutubeVideoState> _videoStateStream;
 
-  String _apiKey = '';
   String _backendUrl = '';
   bool _isSearching = false;
+  int _searchVersion = 0;
   bool _showLyrics = false;
   bool _isLoadingLyrics = false;
   String? _statusMessage;
@@ -41,16 +47,26 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         enableCaption: true,
       ),
     );
+    _videoStateStream = _ytController.videoStateStream;
     _playerManager.addListener(_onPlayerManagerChanged);
+    widget.searchRequest?.addListener(_onSearchRequest);
     _loadStoredSettings();
   }
 
   @override
   void dispose() {
+    widget.searchRequest?.removeListener(_onSearchRequest);
     _playerManager.removeListener(_onPlayerManagerChanged);
     _inputController.dispose();
     _ytController.close();
     super.dispose();
+  }
+
+  void _onSearchRequest() {
+    final query = widget.searchRequest?.value;
+    if (query == null) return;
+    _inputController.text = query;
+    _handleSubmit(query);
   }
 
   void _onPlayerManagerChanged() {
@@ -66,11 +82,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   }
 
   Future<void> _loadStoredSettings() async {
-    final key = await _apiService.loadApiKey();
     final backend = await _apiService.loadBackendUrl();
     if (!mounted) return;
     setState(() {
-      _apiKey = key;
       _backendUrl = backend;
     });
   }
@@ -82,6 +96,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     if (_playerManager.isPlaying) {
       await _playerManager.togglePlayPause();
     }
+    if (!mounted) return;
     if (recordInHistory) {
       _playerManager.recordYouTubePlay(item.toSong());
     }
@@ -110,36 +125,17 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   Future<void> _handleSubmit(String rawInput) async {
     final input = rawInput.trim();
     if (input.isEmpty) return;
+    FocusManager.instance.primaryFocus?.unfocus();
 
-    final videoId = YouTubeApiService.extractVideoId(input);
-    if (videoId != null) {
-      setState(() {
-        _isSearching = true;
-        _statusMessage = null;
-      });
-      final item = await _apiService.fetchOEmbedMetadata(videoId);
-      if (!mounted) return;
-      setState(() {
-        _isSearching = false;
-        if (!_results.any((e) => e.videoId == item.videoId)) {
-          _results = [item, ..._results];
-        }
-      });
-      await _playVideo(item);
-      return;
-    }
-
+    final version = ++_searchVersion;
     setState(() {
       _isSearching = true;
+      _showLyrics = false;
       _statusMessage = null;
     });
 
-    final searchResult = await _apiService.searchMusicVideos(
-      query: input,
-      apiKey: _apiKey,
-      backendUrl: _backendUrl,
-    );
-    if (!mounted) return;
+    final searchResult = await _apiService.searchCatalog(input);
+    if (!mounted || version != _searchVersion) return;
 
     setState(() {
       _isSearching = false;
@@ -147,6 +143,15 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _statusMessage = searchResult.error ??
           (searchResult.items.isEmpty ? 'No YouTube music results found.' : null);
     });
+  }
+
+  Future<void> _openInYouTubeMusic(YouTubeVideoItem item) async {
+    final uri = Uri.https('music.youtube.com', '/watch', {'v': item.videoId});
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open YouTube Music.')),
+    );
   }
 
   Future<void> _syncPlaylistToYouTube(YouTubeVideoItem item) async {
@@ -216,14 +221,13 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   }
 
   void _openSettingsDialog() {
-    final keyController = TextEditingController(text: _apiKey);
     final backendController = TextEditingController(text: _backendUrl);
     showDialog<void>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: const Color(0xFF14141E),
         title: const Text(
-          'YouTube Search Settings',
+          'YouTube Music Playlist Settings',
           style: TextStyle(color: Colors.white),
         ),
         content: SingleChildScrollView(
@@ -231,26 +235,6 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'YouTube Data API v3 Key (stored only on this device):',
-                style: TextStyle(color: Colors.grey[300], fontSize: 12),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: keyController,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  hintText: 'AIza...',
-                  hintStyle: TextStyle(color: Colors.grey[600]),
-                  filled: true,
-                  fillColor: Colors.grey[900],
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
               Text(
                 'Optional Official FastAPI Backend URL (for OAuth playlists):',
                 style: TextStyle(color: Colors.grey[300], fontSize: 12),
@@ -274,14 +258,12 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           ),
         ),
         actions: [
-          if (_apiKey.isNotEmpty || _backendUrl.isNotEmpty)
+          if (_backendUrl.isNotEmpty)
             TextButton(
               onPressed: () async {
-                await _apiService.clearApiKey();
                 await _apiService.clearBackendUrl();
                 if (!mounted || !dialogCtx.mounted) return;
                 setState(() {
-                  _apiKey = '';
                   _backendUrl = '';
                 });
                 Navigator.pop(dialogCtx);
@@ -294,13 +276,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           ),
           FilledButton(
             onPressed: () async {
-              final nextKey = keyController.text.trim();
               final nextBackend = backendController.text.trim();
-              await _apiService.saveApiKey(nextKey);
               await _apiService.saveBackendUrl(nextBackend);
               if (!mounted || !dialogCtx.mounted) return;
               setState(() {
-                _apiKey = nextKey;
                 _backendUrl = nextBackend;
                 _statusMessage = null;
               });
@@ -310,51 +289,30 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           ),
         ],
       ),
-    ).whenComplete(() {
-      keyController.dispose();
-      backendController.dispose();
-    });
+    ).whenComplete(backendController.dispose);
   }
 
   @override
   Widget build(BuildContext context) {
-    final hasSearchSource = _apiKey.isNotEmpty || _backendUrl.isNotEmpty;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
       backgroundColor: const Color(0xFF06060A),
       appBar: AppBar(
         title: const Text(
-          'YouTube Player',
+          'Search',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        leading: const Center(child: SoulStreamLogo(size: 32)),
         actions: [
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.redAccent.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.redAccent.withValues(alpha: 0.45)),
-            ),
-            child: const Center(
-              child: Text(
-                'Official IFrame',
-                style: TextStyle(
-                  color: Colors.redAccent,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
           IconButton(
             icon: Icon(
-              hasSearchSource ? Icons.vpn_key : Icons.vpn_key_outlined,
-              color: hasSearchSource ? Colors.greenAccent : Colors.white70,
+              Icons.settings_outlined,
+              color: Colors.white70,
             ),
-            tooltip: 'Configure YouTube API Key or Backend URL',
+            tooltip: 'YouTube Music playlist settings',
             onPressed: _openSettingsDialog,
           ),
         ],
@@ -375,21 +333,27 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: _handleSubmit,
                       decoration: InputDecoration(
-                        hintText: hasSearchSource
-                            ? 'Search YouTube Music or paste YouTube URL...'
-                            : 'Paste YouTube / YT Music link or video ID...',
+                        hintText: 'Search songs or artists',
                         hintStyle: TextStyle(color: Colors.grey[500], fontSize: 13),
-                        prefixIcon:
-                            const Icon(Icons.play_circle_outline, color: Colors.redAccent),
+                        prefixIcon: IconButton(
+                          tooltip: 'Search',
+                          icon: const Icon(Icons.search_rounded, color: Colors.white70),
+                          onPressed: () => _handleSubmit(value.text),
+                        ),
                         suffixIcon: value.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear, color: Colors.grey),
-                                onPressed: () => _inputController.clear(),
+                                onPressed: () {
+                                  _inputController.clear();
+                                  _searchVersion++;
+                                  setState(() {
+                                    _isSearching = false;
+                                    _statusMessage = null;
+                                    _results = [];
+                                  });
+                                },
                               )
-                            : IconButton(
-                                icon: const Icon(Icons.arrow_forward, color: Colors.white70),
-                                onPressed: () => _handleSubmit(_inputController.text),
-                              ),
+                            : null,
                         filled: true,
                         fillColor: Colors.grey[900],
                         border: OutlineInputBorder(
@@ -404,16 +368,20 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
               ),
 
               if (_activeVideo != null) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: YoutubePlayer(
-                      controller: _ytController,
-                      aspectRatio: 16 / 9,
+                Offstage(
+                  offstage: keyboardOpen,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: YoutubePlayer(
+                        controller: _ytController,
+                        aspectRatio: 16 / 9,
+                      ),
                     ),
                   ),
                 ),
+                if (!keyboardOpen)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
                   child: Row(
@@ -440,6 +408,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.open_in_new, color: Colors.white70),
+                        tooltip: 'Open in YouTube Music',
+                        onPressed: () => _openInYouTubeMusic(_activeVideo!),
                       ),
                       IconButton(
                         icon: Icon(
@@ -485,7 +458,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
               if (_showLyrics && _activeVideo != null)
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 165),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                     child: _buildLyricsCard(),
                   ),
                 )
@@ -525,7 +498,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     ),
                                     const SizedBox(height: 14),
                                     const Text(
-                                      'Compliant YouTube IFrame Player',
+                                      'Find a song',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         color: Colors.white,
@@ -535,19 +508,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      'Paste any YouTube or YouTube Music link above to play immediately and save to Library playlists, or configure an API key / FastAPI backend.',
+                                      'Search the YouTube Music catalog.',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(color: Colors.grey[400], fontSize: 13),
-                                    ),
-                                    const SizedBox(height: 16),
-                                    OutlinedButton.icon(
-                                      onPressed: _openSettingsDialog,
-                                      icon: const Icon(Icons.vpn_key_outlined),
-                                      label: Text(
-                                        hasSearchSource
-                                            ? 'Update YouTube Settings'
-                                            : 'Configure API Key / Backend',
-                                      ),
                                     ),
                                   ],
                                 ),
@@ -555,11 +518,12 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                             )
                           : ListView.builder(
                               itemCount: _results.length,
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 165),
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                               itemBuilder: (context, index) {
                                 final item = _results[index];
                                 final song = item.toSong();
-                                final isCurrent = _activeVideo?.videoId == item.videoId;
+                                final isCurrent = _playerManager.isCurrentSong(song) ||
+                                    _activeVideo?.videoId == item.videoId;
                                 final isFav = _playerManager.isFavorite(song);
 
                                 return Container(
@@ -637,7 +601,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                         ),
                                       ],
                                     ),
-                                    onTap: () => _playVideo(item),
+                                    onTap: () => _playerManager.playSong(
+                                      song,
+                                      queue: _results.map((track) => track.toSong()).toList(),
+                                    ),
                                   ),
                                 );
                               },
@@ -660,7 +627,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     if (_lyrics.isEmpty) {
       return Center(
         child: Text(
-          'No lyrics found on LRCLIB for this video.',
+          'No lyrics found for this video.',
           style: TextStyle(color: Colors.grey[400]),
         ),
       );
@@ -679,15 +646,46 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
           ),
-          child: SingleChildScrollView(
-            child: Text(
-              text,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                height: 1.55,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_lyrics.isSynced)
+                StreamBuilder<YoutubeVideoState>(
+                  stream: _videoStateStream,
+                  builder: (context, snapshot) {
+                    final position = snapshot.data?.position ?? Duration.zero;
+                    final index =
+                        LyricsService.activeLineIndex(_lyrics.syncedLines, position);
+                    if (index < 0) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: DefaultTextStyle(
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        child: TimedLyricText(
+                          line: _lyrics.syncedLines[index],
+                          position: position,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Text(
+                    text,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      height: 1.55,
+                    ),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

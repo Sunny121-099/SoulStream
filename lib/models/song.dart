@@ -35,6 +35,9 @@ class Song {
   /// Returns true when this track plays via the Official YouTube IFrame Player.
   bool get isYouTube => youtubeVideoId.isNotEmpty;
 
+  bool get isYouTubeMusic =>
+      isYouTube && Uri.tryParse(audioUrl)?.host == 'music.youtube.com';
+
   String get displaySource {
     if (sourceName.isNotEmpty) return sourceName;
     if (isYouTube) return 'YouTube Official';

@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
-import '../services/download_service.dart';
-import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/soulstream_logo.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -15,28 +14,8 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  final LocalAudioService _localAudioService = LocalAudioService();
   final ScrobbleService _scrobbleService = ScrobbleService();
-  final DownloadService _downloadService = DownloadService();
-
-  int _tab = 0; // 0: Favorites, 1: Playlists, 2: Local, 3: History
-  bool _isScanningLocal = false;
-  bool _localPermissionDenied = false;
-  List<Song> _localSongs = [];
-
-  Future<void> _scanLocalMusic() async {
-    setState(() {
-      _isScanningLocal = true;
-      _localPermissionDenied = false;
-    });
-    final res = await _localAudioService.scanDeviceMusic();
-    if (!mounted) return;
-    setState(() {
-      _localSongs = res.songs;
-      _localPermissionDenied = res.permissionDenied;
-      _isScanningLocal = false;
-    });
-  }
+  int _tab = 0;
 
   Future<void> _openScrobbleDialog() async {
     final existing = await _scrobbleService.loadToken();
@@ -151,11 +130,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       backgroundColor: const Color(0xFF06060A),
       appBar: AppBar(
         title: const Text(
-          'Your Library',
+          'SoulStream',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        leading: const Center(child: SoulStreamLogo(size: 32)),
         actions: [
           if (_tab == 1)
             IconButton(
@@ -164,12 +144,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onPressed: () => _promptNewPlaylist(context, playerManager),
             ),
           if (_tab == 2)
-            IconButton(
-              icon: const Icon(Icons.refresh, color: Colors.white),
-              tooltip: 'Rescan Local Music',
-              onPressed: _scanLocalMusic,
-            ),
-          if (_tab == 3)
             IconButton(
               icon: const Icon(Icons.delete_sweep_outlined, color: Colors.white70),
               tooltip: 'Clear History',
@@ -183,25 +157,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ],
       ),
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Likes'), icon: Icon(Icons.favorite, size: 16)),
-                ButtonSegment(value: 1, label: Text('Lists'), icon: Icon(Icons.queue_music, size: 16)),
-                ButtonSegment(value: 2, label: Text('Local'), icon: Icon(Icons.folder, size: 16)),
-                ButtonSegment(value: 3, label: Text('History'), icon: Icon(Icons.history, size: 16)),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Text(
+              'Library',
+              style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                _libraryTile(0, 'Liked', Icons.favorite_outline, const Color(0xFF71334C)),
+                const SizedBox(width: 8),
+                _libraryTile(1, 'Playlists', Icons.queue_music, const Color(0xFF443476)),
+                const SizedBox(width: 8),
+                _libraryTile(2, 'History', Icons.history, const Color(0xFF245767)),
               ],
-              selected: {_tab},
-              onSelectionChanged: (sel) {
-                final next = sel.first;
-                setState(() => _tab = next);
-                if (next == 2 && _localSongs.isEmpty && !_isScanningLocal) {
-                  _scanLocalMusic();
-                }
-              },
             ),
           ),
           Expanded(
@@ -210,7 +184,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               builder: (context, _) {
                 if (_tab == 0) {
                   return _buildSongList(
-                    songs: playerManager.favorites,
+                    songs: playerManager.favorites.where((song) => song.isYouTubeMusic).toList(),
                     emptyIcon: Icons.favorite_border,
                     emptyTitle: 'No favorite songs yet',
                     emptySubtitle: 'Heart tracks you love to save them here!',
@@ -220,11 +194,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 if (_tab == 1) {
                   return _buildPlaylistsTab(context, playerManager);
                 }
-                if (_tab == 2) {
-                  return _buildLocalTab(playerManager);
-                }
                 return _buildSongList(
-                  songs: playerManager.history,
+                  songs: playerManager.history.where((song) => song.isYouTubeMusic).toList(),
                   emptyIcon: Icons.history,
                   emptyTitle: 'No listening history yet',
                   emptySubtitle: 'Tracks you play will show up here.',
@@ -238,117 +209,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _buildLocalTab(PlayerManager playerManager) {
-    return ListenableBuilder(
-      listenable: _downloadService,
-      builder: (context, _) {
-        final downloads = _downloadService.downloads;
-
-        if (_isScanningLocal && downloads.isEmpty) {
-          return const Center(
-            child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
-          );
-        }
-
-        if (_localSongs.isEmpty && downloads.isEmpty) {
-          return Center(
+  Widget _libraryTile(int index, String label, IconData icon, Color color) {
+    return Expanded(
+      child: Semantics(
+        selected: _tab == index,
+        button: true,
+        child: Material(
+          color: _tab == index ? color : Color.alphaBlend(color.withValues(alpha: 0.55), const Color(0xFF191724)),
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _tab = index),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.symmetric(vertical: 14),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.library_music_outlined, size: 64, color: Colors.grey[700]),
-                  const SizedBox(height: 16),
-                  Text(
-                    _localPermissionDenied
-                        ? 'Audio permission denied'
-                        : 'No offline downloads or device audio yet',
-                    style: const TextStyle(color: Colors.grey, fontSize: 16),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Download Audius tracks via ⋮ or scan MP3, M4A, FLAC, and WAV files on your device.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton.icon(
-                    onPressed: _scanLocalMusic,
-                    icon: const Icon(Icons.folder_open),
-                    label: const Text('Scan Device Music'),
-                  ),
+                  Icon(icon, color: Colors.white, size: 24),
+                  const SizedBox(height: 5),
+                  Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
                 ],
               ),
             ),
-          );
-        }
-
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
-          children: [
-            if (downloads.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Text(
-                  'Downloaded Offline (${downloads.length})',
-                  style: TextStyle(
-                    color: Colors.grey[300],
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              ...downloads.map(
-                (song) => SongTile(
-                  song: song,
-                  queue: downloads,
-                  playerManager: playerManager,
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                  child: Text(
-                    'Device Music (${_localSongs.length})',
-                    style: TextStyle(
-                      color: Colors.grey[300],
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _scanLocalMusic,
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('Rescan'),
-                ),
-              ],
-            ),
-            if (_isScanningLocal)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(
-                  child: CircularProgressIndicator(color: Colors.deepPurpleAccent),
-                ),
-              )
-            else
-              ..._localSongs.map(
-                (song) => SongTile(
-                  song: song,
-                  queue: _localSongs,
-                  playerManager: playerManager,
-                ),
-              ),
-          ],
-        );
-      },
+          ),
+        ),
+      ),
     );
   }
-
   Widget _buildSongList({
     required List<Song> songs,
     required IconData emptyIcon,
@@ -432,7 +318,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
             ),
             subtitle: Text(
-              '${pl.songs.length} tracks',
+              '${pl.songs.where((song) => song.isYouTubeMusic).length} tracks',
               style: TextStyle(color: Colors.grey[400], fontSize: 12),
             ),
             trailing: IconButton(
@@ -467,22 +353,15 @@ class _PlaylistDetailScreen extends StatelessWidget {
             createdAt: DateTime.now(),
           ),
         );
+        final tracks = pl.songs.where((song) => song.isYouTubeMusic).toList();
 
         return Scaffold(
           backgroundColor: const Color(0xFF06060A),
           appBar: AppBar(
             title: Text(pl.name, style: const TextStyle(color: Colors.white)),
             backgroundColor: Colors.transparent,
-            actions: [
-              if (pl.songs.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => playerManager.playSong(pl.songs.first, queue: pl.songs),
-                  icon: const Icon(Icons.play_arrow, color: Colors.deepPurpleAccent),
-                  label: const Text('Play All'),
-                ),
-            ],
           ),
-          body: pl.songs.isEmpty
+          body: tracks.isEmpty
               ? const Center(
                   child: Text(
                     'Empty playlist — tap ⋮ on any song to add tracks!',
@@ -490,13 +369,17 @@ class _PlaylistDetailScreen extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  itemCount: pl.songs.length,
+                  itemCount: tracks.length,
                   padding: const EdgeInsets.all(12),
                   itemBuilder: (context, index) {
-                    final song = pl.songs[index];
+                    final song = tracks[index];
                     return SongTile(
                       song: song,
-                      queue: pl.songs,
+                      queue: tracks,
+                      onPlay: () {
+                        Navigator.pop(context);
+                        playerManager.playSong(song, queue: tracks);
+                      },
                       playerManager: playerManager,
                       onRemove: () => playerManager.removeSongFromPlaylist(pl.id, song),
                     );

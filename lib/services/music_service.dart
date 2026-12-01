@@ -2,19 +2,20 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/song.dart';
 
-/// Result of a music search, including whether offline fallback tracks were used.
-class MusicSearchResult {
-  final List<Song> songs;
-  final bool isOfflineFallback;
+import 'music/music_provider.dart';
+import 'music/providers/audius_provider.dart';
+import 'music/providers/radio_browser_provider.dart';
+import 'music/providers/direct_stream_provider.dart';
+import 'stream_extractor_service.dart';
+import 'youtube_api_service.dart';
 
-  const MusicSearchResult({
-    required this.songs,
-    this.isOfflineFallback = false,
-  });
-}
+export 'music/music_provider.dart' show MusicSearchResult;
 
 class MusicService {
-  static const Map<String, String> _headers = {'User-Agent': 'SoulStream/1.0'};
+  final _audius = AudiusProvider();
+  final _radio = RadioBrowserProvider();
+  final _youtube = YouTubeApiService();
+  late final _directStream = DirectStreamProvider(StreamExtractorService(), _youtube);
 
   static const List<Song> _bundledOfflineSongs = [
     Song(
@@ -92,7 +93,8 @@ class MusicService {
       return List<Song>.from(_bundledOfflineSongs);
     }
 
-    final terms = normalized.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final terms =
+        normalized.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final scored = List<Song>.from(_bundledOfflineSongs)
       ..sort((a, b) {
         final scoreA = _matchScore(a, terms);
@@ -104,7 +106,8 @@ class MusicService {
 
   int _matchScore(Song song, List<String> terms) {
     final haystack =
-        '${song.title} ${song.artist} ${song.moodTag} ${song.album}'.toLowerCase();
+        '${song.title} ${song.artist} ${song.moodTag} ${song.album}'
+            .toLowerCase();
     var score = 0;
     for (final term in terms) {
       if (haystack.contains(term)) {
@@ -127,7 +130,7 @@ class MusicService {
   }
 
   Future<List<Song>> searchSongs(String query) async {
-    final audiusSongs = await _searchAudius(query);
+    final audiusSongs = await _audius.search(query);
     if (audiusSongs.isNotEmpty) {
       return audiusSongs;
     }
@@ -136,21 +139,12 @@ class MusicService {
   }
 
   /// Fetches live trending full-length tracks from Audius (free, no API key).
-  Future<MusicSearchResult> getTrendingSongs({String queryFallback = ''}) async {
-    try {
-      final uri = Uri.https('api.audius.co', '/v1/tracks/trending', {
-        'limit': '25',
-        'app_name': 'SoulStream',
-      });
-      final resp = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 7));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        final tracks = _parseAudiusList(data['data']);
-        if (tracks.isNotEmpty) {
-          return MusicSearchResult(songs: tracks, isOfflineFallback: false);
-        }
-      }
-    } catch (_) {}
+  Future<MusicSearchResult> getTrendingSongs(
+      {String queryFallback = ''}) async {
+    final tracks = await _audius.getTrending();
+    if (tracks.isNotEmpty) {
+      return MusicSearchResult(songs: tracks);
+    }
 
     return MusicSearchResult(
       songs: getOfflineSongs(queryFallback),
@@ -159,124 +153,16 @@ class MusicService {
   }
 
   /// Fetches live radio stations matching [tag] from Radio Browser (free, no API key).
-  Future<List<Song>> getRadioStations({String tag = 'lofi'}) async {
-    try {
-      final safeTag = Uri.encodeComponent(tag.trim().toLowerCase());
-      final uri = Uri.parse(
-        'https://de1.api.radio-browser.info/json/stations/bytag/$safeTag?limit=25&hidebroken=true&order=clickcount&reverse=true',
-      );
-      final resp = await http
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 7));
-      if (resp.statusCode != 200) return [];
-
-      final list = jsonDecode(resp.body);
-      if (list is! List) return [];
-
-      final List<Song> stations = [];
-      for (final item in list) {
-        if (item is! Map) continue;
-        final streamUrl = (item['url_resolved'] ?? item['url'] ?? '').toString();
-        if (streamUrl.isEmpty) continue;
-
-        final uuid = (item['stationuuid'] ?? streamUrl).toString();
-        final name = _decodeHtmlEntities((item['name'] ?? 'Live Station').toString().trim());
-        final country = (item['country'] ?? 'Global').toString();
-        final bitrate = (item['bitrate'] as num?)?.toInt() ?? 0;
-        final favicon = (item['favicon'] ?? '').toString();
-        final subtitle = bitrate > 0 ? '$country • ${bitrate}kbps' : country;
-
-        stations.add(Song(
-          id: 'radio_$uuid',
-          title: name,
-          artist: subtitle,
-          album: 'Live Radio • ${tag.toUpperCase()}',
-          imageUrl: favicon,
-          audioUrl: streamUrl,
-          duration: Duration.zero,
-          moodTag: tag,
-          sourceName: 'Live Radio',
-          isLiveRadio: true,
-        ));
-      }
-      return stations;
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<List<Song>> _searchAudius(String query) async {
-    try {
-      final uri = Uri.https('api.audius.co', '/v1/tracks/search', {
-        'query': query,
-        'limit': '25',
-        'app_name': 'SoulStream',
-      });
-      final resp = await http
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 7));
-
-      if (resp.statusCode != 200) return [];
-      final data = jsonDecode(resp.body);
-      return _parseAudiusList(data['data']);
-    } catch (_) {
-      return [];
-    }
-  }
-
-  List<Song> _parseAudiusList(dynamic results) {
-    if (results is! List) return [];
-
-    final List<Song> songs = [];
-    for (final item in results) {
-      if (item is! Map) continue;
-      if (item['is_streamable'] != true) continue;
-
-      final String id = (item['id'] ?? '').toString();
-      if (id.isEmpty) continue;
-
-      final String title = _decodeHtmlEntities((item['title'] ?? 'Unknown Title').toString());
-      final String artist =
-          _decodeHtmlEntities((item['user']?['name'] ?? 'Unknown Artist').toString());
-      final String mood = (item['mood'] ?? '').toString();
-      final String genre = (item['genre'] ?? '').toString();
-      final String album = mood.isNotEmpty ? mood : genre;
-
-      final artwork = item['artwork'];
-      String imageUrl = '';
-      if (artwork is Map) {
-        imageUrl = (artwork['480x480'] ??
-                artwork['1000x1000'] ??
-                artwork['150x150'] ??
-                '')
-            .toString();
-      }
-
-      final int durationSec = (item['duration'] as num?)?.toInt() ?? 0;
-      final String streamUrl =
-          'https://api.audius.co/v1/tracks/$id/stream?app_name=SoulStream';
-
-      songs.add(Song(
-        id: 'audius_$id',
-        title: title,
-        artist: artist,
-        album: album,
-        imageUrl: imageUrl,
-        audioUrl: streamUrl,
-        duration: Duration(seconds: durationSec),
-        moodTag: mood,
-        sourceName: 'Audius Full Stream',
-      ));
-    }
-    return songs;
-  }
+  Future<List<Song>> getRadioStations({String tag = 'lofi'}) =>
+      _radio.getStationsByTag(tag);
 
   Future<List<Song>> _searchItunes(String encodedQuery) async {
     try {
       final itunesUri = Uri.parse(
         'https://itunes.apple.com/search?term=$encodedQuery&media=music&entity=song&limit=25',
       );
-      final resp = await http.get(itunesUri).timeout(const Duration(seconds: 7));
+      final resp =
+          await http.get(itunesUri).timeout(const Duration(seconds: 7));
 
       if (resp.statusCode != 200) return [];
       final data = jsonDecode(resp.body);
@@ -287,7 +173,8 @@ class MusicService {
       for (final item in results) {
         final String id = (item['trackId'] ?? '').toString();
         final String title = (item['trackName'] ?? 'Unknown Title').toString();
-        final String artist = (item['artistName'] ?? 'Unknown Artist').toString();
+        final String artist =
+            (item['artistName'] ?? 'Unknown Artist').toString();
         final String album = (item['collectionName'] ?? '').toString();
 
         String imageUrl = (item['artworkUrl100'] ?? '').toString();
@@ -315,15 +202,5 @@ class MusicService {
     } catch (_) {
       return [];
     }
-  }
-
-  static String _decodeHtmlEntities(String input) {
-    return input
-        .replaceAll('&quot;', '"')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&#039;', "'")
-        .replaceAll('&apos;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>');
   }
 }

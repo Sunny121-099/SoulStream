@@ -13,6 +13,7 @@ import 'download_service.dart';
 import 'lyrics_service.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
+import 'youtube_api_service.dart';
 
 enum LoopModeOption { off, all, one }
 
@@ -24,6 +25,7 @@ class PlayerManager extends ChangeNotifier {
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
   final DownloadService _downloadService = DownloadService();
+  final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
 
   static const MethodChannel _platformChannel =
@@ -33,6 +35,10 @@ class PlayerManager extends ChangeNotifier {
 
   Song? _currentSong;
   Song? get currentSong => _currentSong;
+  int _playbackRequest = 0;
+  bool _isLoadingTrack = false;
+  bool get isLoadingTrack => _isLoadingTrack;
+  bool _hasLoadedTrack = false;
 
   List<Song> _queue = [];
   List<Song> get queue => List.unmodifiable(_queue);
@@ -131,6 +137,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> _handleTrackCompleted() async {
+    if (_isLoadingTrack) return;
     if (_stopAfterTrack) {
       _stopAfterTrack = false;
       await _audioPlayer.pause();
@@ -455,7 +462,8 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> playSong(Song song, {List<Song>? queue}) async {
-    if (song.isYouTube) {
+    final request = ++_playbackRequest;
+    if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
         await _audioPlayer.pause();
       }
@@ -479,26 +487,38 @@ class PlayerManager extends ChangeNotifier {
 
     _currentSong = song;
     _playbackError = null;
+    _isLoadingTrack = true;
+    _hasLoadedTrack = false;
     _lyrics = const LyricsResult();
     _isLoadingLyrics = !song.isAsset && !song.isLiveRadio;
-    _recordHistory(song);
     notifyListeners();
 
     unawaited(_refreshArtworkAndLyrics(song));
-    unawaited(_scrobbleService.submitListen(song));
 
     try {
+      if (song.isYouTubeMusic && _audioPlayer.playing) {
+        await _audioPlayer.pause();
+      }
+      if (request != _playbackRequest) return;
+      final localOverride = _downloadService.resolveLocalPath(song);
+      final effectiveUrl = song.isYouTubeMusic
+          ? await _youtube.getDirectStreamUrl(song.youtubeVideoId)
+          : localOverride ?? song.audioUrl;
+      if (request != _playbackRequest) return;
+      if (effectiveUrl == null) {
+        throw StateError('YouTube Music did not provide an audio stream');
+      }
+
       if (_crossfadeSeconds > 0 && _audioPlayer.playing) {
         for (int step = 4; step >= 1; step--) {
+          if (request != _playbackRequest) return;
           await _audioPlayer.setVolume(step * 0.2);
           await Future.delayed(
             Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
           );
         }
       }
-
-      final localOverride = _downloadService.resolveLocalPath(song);
-      final effectiveUrl = localOverride ?? song.audioUrl;
+      if (request != _playbackRequest) return;
 
       final mediaItem = MediaItem(
         id: song.id.isNotEmpty ? song.id : effectiveUrl,
@@ -519,34 +539,62 @@ class PlayerManager extends ChangeNotifier {
       }
 
       await _audioPlayer.setAudioSource(source);
+      if (request != _playbackRequest) return;
       if (!song.isLiveRadio) {
         await _audioPlayer.setSpeed(_playbackSpeed);
       }
+      if (request != _playbackRequest) return;
+      await _audioPlayer.setVolume(_crossfadeSeconds > 0 ? 0.2 : 1.0);
+      if (request != _playbackRequest) return;
+      _hasLoadedTrack = true;
+      _isLoadingTrack = false;
+      _recordHistory(song);
+      unawaited(_scrobbleService.submitListen(song));
+      notifyListeners();
+      unawaited(_startPlayback(request, song));
       if (_crossfadeSeconds > 0) {
-        await _audioPlayer.setVolume(0.2);
-        await _audioPlayer.play();
         for (int step = 2; step <= 5; step++) {
           await Future.delayed(
             Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
           );
+          if (request != _playbackRequest) return;
           await _audioPlayer.setVolume(step * 0.2);
         }
-      } else {
-        await _audioPlayer.setVolume(1.0);
-        await _audioPlayer.play();
       }
     } catch (e) {
-      _playbackError = 'Unable to play "${song.title}".';
-      debugPrint('Error playing song: $e');
-      notifyListeners();
+      if (request != _playbackRequest) return;
+      await _audioPlayer.pause();
+      if (request == _playbackRequest) _reportPlaybackError(song);
     }
+  }
+
+  Future<void> _startPlayback(int request, Song song) async {
+    try {
+      await _audioPlayer.play();
+    } catch (_) {
+      if (request == _playbackRequest) _reportPlaybackError(song);
+    }
+  }
+
+  void _reportPlaybackError(Song song) {
+    _isLoadingTrack = false;
+    _hasLoadedTrack = false;
+    _playbackError = song.isYouTubeMusic
+        ? 'Could not load "${song.title}" from YouTube Music. Tap play to retry.'
+        : 'Unable to play "${song.title}".';
+    notifyListeners();
   }
 
   Future<void> _refreshArtworkAndLyrics(Song song) async {
     final paletteFuture = ArtworkPaletteService.extractFromUrl(song.imageUrl);
     final lyricsFuture = (song.isAsset || song.isLiveRadio)
         ? Future.value(const LyricsResult())
-        : _lyricsService.fetchLyrics(title: song.title, artist: song.artist);
+        : _lyricsService.fetchLyrics(
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            duration: song.duration,
+          );
 
     final colors = await paletteFuture;
     if (_currentSong != null && _matchesSong(_currentSong!, song)) {
@@ -563,10 +611,14 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
-    if (_audioPlayer.playing) {
+    final song = _currentSong;
+    if (_isLoadingTrack || song == null) return;
+    if (!_hasLoadedTrack) {
+      await playSong(song, queue: _queue);
+    } else if (_audioPlayer.playing) {
       await _audioPlayer.pause();
     } else {
-      await _audioPlayer.play();
+      await _startPlayback(_playbackRequest, song);
     }
   }
 

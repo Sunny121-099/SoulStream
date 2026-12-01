@@ -124,12 +124,22 @@ class MiniPlayer extends StatelessWidget {
                               },
                             ),
                             IconButton(
-                              icon: Icon(
+                              tooltip: playerManager.isLoadingTrack
+                                  ? 'Loading track'
+                                  : isPlaying ? 'Pause' : 'Play',
+                              icon: playerManager.isLoadingTrack
+                                  ? const SizedBox.square(
+                                      dimension: 24,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : Icon(
                                 isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                                 color: Colors.white,
                                 size: 32,
                               ),
-                              onPressed: playerManager.togglePlayPause,
+                              onPressed: playerManager.isLoadingTrack
+                                  ? null
+                                  : playerManager.togglePlayPause,
                             ),
                           ],
                         ),

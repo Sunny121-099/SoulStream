@@ -1,13 +1,22 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+class LyricWord {
+  final Duration timestamp;
+  final String text;
+
+  const LyricWord({required this.timestamp, required this.text});
+}
+
 class LyricLine {
   final Duration timestamp;
   final String text;
+  final List<LyricWord> words;
 
   const LyricLine({
     required this.timestamp,
     required this.text,
+    this.words = const [],
   });
 }
 
@@ -25,17 +34,37 @@ class LyricsResult {
   bool get isEmpty => syncedLines.isEmpty && plainLyrics.trim().isEmpty;
 }
 
-/// Fetches free synced and plain lyrics from LRCLIB (no API key required).
+/// Fetches timed lyrics from LyricsPlus with LRCLIB as a fallback.
 class LyricsService {
   static final Map<String, LyricsResult> _cache = {};
 
   Future<LyricsResult> fetchLyrics({
     required String title,
     required String artist,
+    String album = '',
+    Duration duration = Duration.zero,
   }) async {
-    final key = '${title.toLowerCase()}::${artist.toLowerCase()}';
+    final key = '${title.toLowerCase()}::${artist.toLowerCase()}'
+        '::${album.toLowerCase()}::${duration.inSeconds}';
     final cached = _cache[key];
     if (cached != null) return cached;
+
+    try {
+      final uri = Uri.https('lyricsplus.prjktla.my.id', '/v2/lyrics/get', {
+        'title': title,
+        'artist': artist,
+        if (album.isNotEmpty) 'album': album,
+        if (duration > Duration.zero)
+          'duration': (duration.inMilliseconds / 1000).toString(),
+      });
+      final response = await http.get(uri).timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final result = parseLyricsPlus(jsonDecode(response.body));
+        if (!result.isEmpty) return _cache[key] = result;
+      }
+    } catch (_) {
+      // The alternate provider can still return lyrics.
+    }
 
     try {
       final exactUri = Uri.https('lrclib.net', '/api/get', {
@@ -89,6 +118,43 @@ class LyricsService {
       );
     }
     return LyricsResult(plainLyrics: plainRaw, isSynced: false);
+  }
+
+  /// LyricsPlus v2 line and word offsets are absolute milliseconds.
+  static LyricsResult parseLyricsPlus(Object? data) {
+    if (data is! Map || data['lyrics'] is! List) return const LyricsResult();
+    final lines = <LyricLine>[];
+    for (final entry in (data['lyrics'] as List).whereType<Map>()) {
+      final time = entry['time'];
+      final text = entry['text'];
+      if (time is! num || !time.isFinite || time < 0 ||
+          text is! String || text.trim().isEmpty) {
+        continue;
+      }
+      final words = <LyricWord>[];
+      final segments = entry['syllabus'];
+      if (segments is List) {
+        for (final segment in segments.whereType<Map>()) {
+          final start = segment['time'];
+          final word = segment['text'];
+          if (start is num && start.isFinite && start >= 0 && word is String) {
+            words.add(LyricWord(
+              timestamp: Duration(milliseconds: start.round()),
+              text: word,
+            ));
+          }
+        }
+      }
+      lines.add(LyricLine(
+        timestamp: Duration(milliseconds: time.round()),
+        text: text.trim(),
+        words: words.map((word) => word.text).join().trim() == text.trim()
+            ? List.unmodifiable(words)
+            : const [],
+      ));
+    }
+    lines.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    return LyricsResult(syncedLines: lines, isSynced: lines.isNotEmpty);
   }
 
   /// Parses `[mm:ss.xx]` LRC timestamps into sorted [LyricLine] entries.

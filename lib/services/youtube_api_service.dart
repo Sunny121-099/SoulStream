@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/song.dart';
+import 'youtube_public_client.dart';
 
 class YouTubeVideoItem {
   final String videoId;
@@ -16,18 +19,23 @@ class YouTubeVideoItem {
     required this.thumbnailUrl,
   });
 
-  String get defaultThumbnail =>
-      thumbnailUrl.isNotEmpty ? thumbnailUrl : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+  String get defaultThumbnail {
+    final url = thumbnailUrl.isNotEmpty ? thumbnailUrl : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    if (kIsWeb && kDebugMode && url.startsWith('https://')) {
+      return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url}).toString();
+    }
+    return url;
+  }
 
   Song toSong() => Song(
         id: 'yt_$videoId',
         title: title,
         artist: channelTitle,
-        album: 'YouTube Official',
+        album: '',
         imageUrl: defaultThumbnail,
-        audioUrl: 'https://www.youtube.com/watch?v=$videoId',
+        audioUrl: 'https://music.youtube.com/watch?v=$videoId',
         duration: Duration.zero,
-        sourceName: 'YouTube Official',
+        sourceName: 'YouTube Music',
         youtubeVideoId: videoId,
       );
 
@@ -53,6 +61,104 @@ class YouTubeSearchResult {
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
   static const String _backendUrlPref = 'youtube_backend_url';
+  static const _webPreview = kIsWeb && kDebugMode;
+  static const _previewHost = '127.0.0.1:8765';
+
+  Future<YouTubeSearchResult> searchCatalog(String query) async {
+    query = query.trim();
+    if (query.isEmpty) return const YouTubeSearchResult();
+    try {
+      final response = _webPreview
+          ? await http.get(Uri.http(_previewHost, '/catalog', {'q': query}))
+              .timeout(const Duration(seconds: 12))
+          : await searchYouTubeMusic(query);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map && data['contents'] is Map) {
+          return YouTubeSearchResult(items: parseCatalogTracks(data['contents']));
+        }
+      }
+    } catch (_) {
+      // Preserve the catalog restriction when the service is unavailable.
+    }
+    return YouTubeSearchResult(
+      error: _webPreview
+          ? 'Could not load YouTube Music through the local preview server.'
+          : 'YouTube Music is unavailable. Please try again.',
+    );
+  }
+
+  static List<YouTubeVideoItem> parseCatalogTracks(Object? contents) {
+    final tracks = <String, YouTubeVideoItem>{};
+    dynamic read(Object? value, List<Object> path) {
+      for (final key in path) {
+        if (value is Map) {
+          value = value[key];
+        } else if (value is List && key is int && key < value.length) {
+          value = value[key];
+        } else {
+          return null;
+        }
+      }
+      return value;
+    }
+
+    void visit(Object? value) {
+      if (value is List) {
+        for (final child in value) {
+          visit(child);
+        }
+      } else if (value is Map) {
+        final row = value['musicResponsiveListItemRenderer'];
+        if (row is! Map) {
+          for (final child in value.values) {
+            visit(child);
+          }
+          return;
+        }
+        if (row['musicItemRendererDisplayPolicy'] ==
+            'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') {
+          return;
+        }
+        final watch = read(row, [
+          'overlay', 'musicItemThumbnailOverlayRenderer', 'content',
+          'musicPlayButtonRenderer', 'playNavigationEndpoint', 'watchEndpoint',
+        ]);
+        final id = read(row, ['playlistItemData', 'videoId']) ??
+            read(watch, ['videoId']);
+        final type = read(watch, [
+          'watchEndpointMusicSupportedConfigs', 'watchEndpointMusicConfig',
+          'musicVideoType',
+        ]);
+        if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id) ||
+            type != 'MUSIC_VIDEO_TYPE_ATV') {
+          return;
+        }
+        dynamic column(int index) => read(row, [
+          'flexColumns', index, 'musicResponsiveListItemFlexColumnRenderer',
+          'text', 'runs', 0, 'text',
+        ]);
+        final title = column(0);
+        final artist = column(1);
+        if (title is! String || title.trim().isEmpty) return;
+        final images = read(row, [
+          'thumbnail', 'musicThumbnailRenderer', 'thumbnail', 'thumbnails',
+        ]);
+        final image = images is List && images.isNotEmpty
+            ? read(images.last, ['url'])
+            : null;
+        tracks.putIfAbsent(id, () => YouTubeVideoItem(
+          videoId: id,
+          title: title,
+          channelTitle: artist is String && artist.isNotEmpty ? artist : 'YouTube Music',
+          thumbnailUrl: image is String ? image : '',
+        ));
+      }
+    }
+
+    visit(contents);
+    return tracks.values.toList(growable: false);
+  }
 
   Future<String> loadApiKey() async {
     try {
@@ -104,6 +210,18 @@ class YouTubeApiService {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+  }
+
+  /// Resolves the direct audio stream URL for a given video ID.
+  Future<String?> getDirectStreamUrl(String videoId) async {
+    if (_webPreview) {
+      return Uri.http(_previewHost, '/audio', {'id': videoId}).toString();
+    }
+    try {
+      return (await resolveYouTubeAudio(videoId)).toString();
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Extracts an 11-character YouTube video ID from URLs or direct IDs.
@@ -169,12 +287,15 @@ class YouTubeApiService {
     );
   }
 
-  /// Searches via the optional official FastAPI backend if configured, or YouTube Data API v3.
+  /// Searches with the configured provider, or public YouTube search by default.
   Future<YouTubeSearchResult> searchMusicVideos({
     required String query,
     required String apiKey,
     String backendUrl = '',
   }) async {
+    query = query.trim();
+    if (query.isEmpty) return const YouTubeSearchResult();
+
     final normalizedBackend = _normalizeBaseUrl(backendUrl);
     if (normalizedBackend.isNotEmpty) {
       final backendResult = await _searchViaBackend(query, normalizedBackend);
@@ -185,10 +306,26 @@ class YouTubeApiService {
 
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
-      return const YouTubeSearchResult(
-        error:
-            'Configure a YouTube Data API v3 key or Backend URL in settings, or paste any YouTube URL above.',
-      );
+      final youtube = YoutubeExplode();
+      try {
+        final videos = await youtube.search
+            .search(query)
+            .timeout(const Duration(seconds: 8));
+        return YouTubeSearchResult(
+          items: videos.map((video) => YouTubeVideoItem(
+            videoId: video.id.value,
+            title: video.title,
+            channelTitle: video.author,
+            thumbnailUrl: video.thumbnails.highResUrl,
+          )).toList(),
+        );
+      } catch (_) {
+        return const YouTubeSearchResult(
+          error: 'YouTube search is unavailable. Try again or paste a video link.',
+        );
+      } finally {
+        youtube.close();
+      }
     }
 
     try {

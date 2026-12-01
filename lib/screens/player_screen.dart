@@ -5,6 +5,7 @@ import '../services/download_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/timed_lyric_text.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
@@ -413,7 +414,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _StatRow(
                   'Lyrics',
                   playerManager.lyrics.isSynced
-                      ? 'LRCLIB Synced'
+                      ? (playerManager.lyrics.syncedLines.any((line) => line.words.isNotEmpty)
+                          ? 'Word-synced'
+                          : 'Line-synced')
                       : (playerManager.lyrics.isEmpty ? 'Unavailable' : 'Plain'),
                 ),
                 _StatRow(
@@ -883,7 +886,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
                         height: 1.35,
                       ),
-                      child: Text(line.text),
+                      child: isActive
+                          ? TimedLyricText(line: line, position: playerManager.position)
+                          : Text(line.text),
                     ),
                   ),
                 );
