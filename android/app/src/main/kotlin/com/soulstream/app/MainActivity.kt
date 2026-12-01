@@ -31,11 +31,12 @@ class MainActivity : AudioServiceActivity() {
                 when (call.method) {
                     "extractWithNewPipe" -> {
                         val videoId = call.argument<String>("videoId").orEmpty()
-                        CoroutineScope(Dispatchers.Main).launch {
+                        CoroutineScope(Dispatchers.IO).launch {
                             try {
-                                result.success(YouTubeExtractionEngines.extractWithNewPipe(videoId))
+                                val extracted = YouTubeExtractionEngines.extractWithNewPipe(videoId)
+                                runOnUiThread { result.success(extracted) }
                             } catch (error: Exception) {
-                                result.error("NEWPIPE_EXTRACTION_FAILED", error.message ?: "NewPipe extraction failed", null)
+                                runOnUiThread { result.error("NEWPIPE_EXTRACTION_FAILED", error.message ?: "NewPipe extraction failed", null) }
                             }
                         }
                     }
@@ -43,9 +44,10 @@ class MainActivity : AudioServiceActivity() {
                         val videoId = call.argument<String>("videoId").orEmpty()
                         CoroutineScope(Dispatchers.Main).launch {
                             try {
-                                result.success(YouTubeExtractionEngines.extractWithInnerTube(videoId))
+                                val extracted = YouTubeExtractionEngines.extractWithInnerTube(videoId)
+                                runOnUiThread { result.success(extracted) }
                             } catch (error: Exception) {
-                                result.error("INNERTUBEX_EXTRACTION_FAILED", error.message ?: "InnerTubeX extraction failed", null)
+                                runOnUiThread { result.error("INNERTUBEX_EXTRACTION_FAILED", error.message ?: "InnerTubeX extraction failed", null) }
                             }
                         }
                     }
