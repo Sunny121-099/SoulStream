@@ -4,7 +4,7 @@ import '../models/song.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
 import '../widgets/song_tile.dart';
-import '../widgets/soulstream_logo.dart';
+import 'downloads_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -129,14 +129,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF06060A),
       appBar: AppBar(
-        title: const Text(
-          'SoulStream',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        title: Text(
+          'Library',
+          style: Theme.of(context)
+              .textTheme
+              .displaySmall
+              ?.copyWith(fontWeight: FontWeight.w800),
         ),
+        centerTitle: false,
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: const Center(child: SoulStreamLogo(size: 32)),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.download_outlined),
+            tooltip: 'Downloads',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
+            ),
+          ),
           if (_tab == 1)
             IconButton(
               icon: const Icon(Icons.add, color: Colors.white),
@@ -159,13 +169,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-            child: Text(
-              'Library',
-              style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800),
-            ),
-          ),
+          const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(

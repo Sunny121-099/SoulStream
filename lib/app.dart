@@ -39,13 +39,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
   final PlayerManager _playerManager = PlayerManager();
 
-  static const _searchIndex = 3;
+  static const _searchIndex = 4;
+  int _lastTab = 0;
   final _searchRequest = ValueNotifier<String?>(null);
 
-  void _browse(String query) {
+  void _browse([String? query]) {
     _searchRequest.value = null;
     _searchRequest.value = query;
-    setState(() => _currentIndex = _searchIndex);
+    if (_currentIndex == _searchIndex) return;
+    setState(() {
+      _lastTab = _currentIndex;
+      _currentIndex = _searchIndex;
+    });
   }
 
   @override
@@ -57,9 +62,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void _onPlayerUpdate() {
     final ytSong = _playerManager.requestedYouTubeSong;
     if (ytSong != null && mounted && _currentIndex != _searchIndex) {
-      setState(() {
-        _currentIndex = _searchIndex;
-      });
+      _browse();
     }
 
     final error = _playerManager.playbackError;
@@ -92,66 +95,75 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: [
-          IndiaMusicScreen(
-              onSettings: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                        builder: (_) => const SettingsScreen()),
-                  )),
-          IndiaExploreScreen(onExplore: _browse),
-          const LibraryScreen(),
-          YouTubeScreen(searchRequest: _searchRequest),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(12, 0, 12, 9),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return PopScope(
+      canPop: _currentIndex != _searchIndex,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _currentIndex == _searchIndex) {
+          setState(() => _currentIndex = _lastTab);
+        }
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _currentIndex,
           children: [
-            const MiniPlayer(),
-            Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: const Color(0xFF171622),
-                borderRadius: BorderRadius.circular(27),
-                border: Border.all(color: Colors.white10),
-              ),
-              child: NavigationBar(
-                selectedIndex: _currentIndex,
-                onDestinationSelected: (index) {
-                  setState(() {
-                    _currentIndex = index;
-                  });
-                },
-                backgroundColor: Colors.transparent,
-                height: 62,
-                elevation: 0,
-                indicatorColor: const Color(0xFF3D2B66),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.home_outlined),
-                    selectedIcon: Icon(Icons.home_rounded),
-                    label: 'Home',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.explore_outlined),
-                    selectedIcon: Icon(Icons.explore),
-                    label: 'Explore',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.library_music_outlined),
-                    selectedIcon: Icon(Icons.library_music),
-                    label: 'Library',
-                  ),
-                  NavigationDestination(
-                      icon: Icon(Icons.search_rounded), label: 'Search'),
-                ],
-              ),
+            IndiaMusicScreen(onSearch: _browse),
+            const IndiaExploreScreen(),
+            const LibraryScreen(),
+            const SettingsScreen(),
+            YouTubeScreen(
+              searchRequest: _searchRequest,
+              onBack: () => setState(() => _currentIndex = _lastTab),
             ),
           ],
+        ),
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 9),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MiniPlayer(),
+              Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF171622),
+                  borderRadius: BorderRadius.circular(27),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: NavigationBar(
+                  selectedIndex:
+                      _currentIndex == _searchIndex ? _lastTab : _currentIndex,
+                  onDestinationSelected: (index) {
+                    setState(() {
+                      _currentIndex = index;
+                    });
+                  },
+                  backgroundColor: Colors.transparent,
+                  height: 62,
+                  elevation: 0,
+                  indicatorColor: const Color(0xFF3D2B66),
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.home_outlined),
+                      selectedIcon: Icon(Icons.home_rounded),
+                      label: 'Home',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.explore_outlined),
+                      selectedIcon: Icon(Icons.explore),
+                      label: 'Explore',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.library_music_outlined),
+                      selectedIcon: Icon(Icons.library_music),
+                      label: 'Library',
+                    ),
+                    NavigationDestination(
+                        icon: Icon(Icons.settings_outlined), label: 'Settings'),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

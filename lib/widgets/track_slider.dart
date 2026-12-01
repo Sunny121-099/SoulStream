@@ -73,7 +73,7 @@ class _TrackSliderState extends State<TrackSlider>
           Slider(
             value: position.clamp(0, widget.maximum),
             max: widget.maximum,
-            thumbColor: Colors.white,
+            thumbColor: const Color(0xFFFF526D),
             semanticFormatterCallback: (value) {
               final seconds = (value / 1000).round();
               return '${seconds ~/ 60} minutes ${seconds % 60} seconds';
@@ -128,14 +128,34 @@ class _WaveTrack extends CustomPainter {
     canvas.drawLine(Offset(end, center), Offset(size.width, center), paint);
     if (end <= 0) return;
 
-    final path = Path()..moveTo(0, center);
+    const accent = Color(0xFFFF526D);
+    final visibleTrack = Path()..moveTo(0, center);
+    final wash = Path()..moveTo(0, center);
     for (double x = 2; wave && x < end; x += 2) {
       final envelope = math.min(1.0, math.min(x, end - x) / 12);
-      final offset = math.sin((x / 26 - phase.value) * 2 * math.pi);
-      path.lineTo(x, center + 4 * envelope * offset);
+      final angle = (x / 54 - phase.value) * 2 * math.pi;
+      final crest = 5 + 4 * math.sin(angle) + 2 * math.sin(angle * 2.0);
+      wash.lineTo(x, center - envelope * crest);
+      visibleTrack.lineTo(x, center + 1.4 * envelope * math.sin(angle));
     }
-    path.lineTo(end, center);
-    canvas.drawPath(path, paint..color = Colors.white);
+    if (wave) {
+      wash
+        ..lineTo(end, center)
+        ..close();
+      canvas.drawPath(
+          wash,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                accent.withValues(alpha: 0.8),
+                accent.withValues(alpha: 0.05)
+              ],
+            ).createShader(Rect.fromLTRB(0, center - 12, end, center)));
+    }
+    visibleTrack.lineTo(end, center);
+    canvas.drawPath(visibleTrack, paint..color = accent);
   }
 
   @override

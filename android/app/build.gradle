@@ -29,6 +29,9 @@ android {
 
     buildTypes {
         debug {
+            if (project.findProperty("soulstreamSideBySide") == "true") {
+                applicationIdSuffix = ".dev"
+            }
             minifyEnabled false
             shrinkResources false
         }

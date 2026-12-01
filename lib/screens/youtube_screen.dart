@@ -1,3 +1,4 @@
+import '../widgets/track_download_button.dart';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,9 +11,10 @@ import '../widgets/soulstream_logo.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
-  const YouTubeScreen({super.key, this.searchRequest});
+  const YouTubeScreen({super.key, this.searchRequest, this.onBack});
 
   final ValueNotifier<String?>? searchRequest;
+  final VoidCallback? onBack;
 
   @override
   State<YouTubeScreen> createState() => _YouTubeScreenState();
@@ -305,7 +307,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         ),
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leading: const Center(child: SoulStreamLogo(size: 32)),
+        leading: widget.onBack == null
+            ? const Center(child: SoulStreamLogo(size: 32))
+            : BackButton(onPressed: widget.onBack),
         actions: [
           IconButton(
             icon: Icon(
@@ -579,6 +583,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        TrackDownloadButton(song: song),
                                         IconButton(
                                           icon: Icon(
                                             isFav ? Icons.favorite : Icons.favorite_border,

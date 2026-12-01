@@ -13,35 +13,90 @@ class SettingsScreen extends StatelessWidget {
       body: ListenableBuilder(
         listenable: player,
         builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
-            ListTile(
-              leading: const Icon(Icons.tune_rounded),
-              title: const Text('Playback tweaks'),
-              subtitle:
-                  const Text('Speed, crossfade, equalizer and data saver'),
-              onTap: () => _showAudioTweaksSheet(context, player),
-            ),
-            ListTile(
-              leading: const Icon(Icons.bedtime_outlined),
-              title: const Text('Sleep timer'),
-              subtitle: Text(player.stopAfterTrack
-                  ? 'Stop after this track'
-                  : player.sleepRemaining == null
-                      ? 'Off'
-                      : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining'),
-              onTap: () => _showSleepTimerSheet(context, player),
-            ),
-            SwitchListTile(
-              secondary: const Icon(Icons.recommend_outlined),
-              title: const Text('Personalized recommendations'),
-              subtitle: const Text(
-                'Use listening history and favorites on this device to pick artists. Artist names are used in YouTube Music searches.',
+            _section(context, 'Streaming', [
+              const ListTile(
+                leading: Icon(Icons.high_quality_outlined),
+                title: Text('Audio quality'),
+                subtitle: Text('Best available from the source'),
               ),
-              value: player.personalizedRecommendations,
-              onChanged: player.setPersonalizedRecommendations,
-            ),
+              SwitchListTile(
+                secondary: const Icon(Icons.data_saver_on_outlined),
+                title: const Text('Data saver'),
+                subtitle: const Text('Prefer cached audio when available'),
+                value: player.dataSaverMode,
+                onChanged: (_) => player.toggleDataSaverMode(),
+              ),
+            ]),
+            _section(context, 'Playback', [
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Playback tweaks'),
+                subtitle: const Text('Speed, crossfade, silence and equalizer'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _showAudioTweaksSheet(context, player),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bedtime_outlined),
+                title: const Text('Sleep timer'),
+                subtitle: Text(player.stopAfterTrack
+                    ? 'Stop after this track'
+                    : player.sleepRemaining == null
+                        ? 'Off'
+                        : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _showSleepTimerSheet(context, player),
+              ),
+            ]),
+            _section(context, 'Recommendations', [
+              SwitchListTile(
+                secondary: const Icon(Icons.recommend_outlined),
+                title: const Text('Personalized recommendations'),
+                subtitle: const Text(
+                  'Use listening history and favorites on this device to pick artists. Artist names are used in YouTube Music searches.',
+                ),
+                value: player.personalizedRecommendations,
+                onChanged: player.setPersonalizedRecommendations,
+              ),
+            ]),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _section(BuildContext context, String title, List<Widget> controls) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 8, bottom: 8),
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+          Material(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (var index = 0; index < controls.length; index++) ...[
+                  if (index > 0) const Divider(height: 1, indent: 56),
+                  controls[index],
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -140,19 +195,6 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       value: playerManager.skipSilence,
                       onChanged: (_) => playerManager.toggleSkipSilence(),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Data Saver Mode',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                      subtitle: Text(
-                        'Prefer cached & offline-first playback on metered data',
-                        style: TextStyle(color: Colors.grey[400], fontSize: 12),
-                      ),
-                      value: playerManager.dataSaverMode,
-                      onChanged: (_) => playerManager.toggleDataSaverMode(),
                     ),
                     const SizedBox(height: 6),
                     SizedBox(

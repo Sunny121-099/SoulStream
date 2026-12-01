@@ -4,7 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
@@ -24,6 +24,9 @@ class PlayerManager extends ChangeNotifier {
   final AudioPlayer _audioPlayer = AudioPlayer();
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
+  int? streamBitrate;
+  String? streamCodec;
+
   final DownloadService _downloadService = DownloadService();
   final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
@@ -499,6 +502,8 @@ class PlayerManager extends ChangeNotifier {
     }
 
     _currentSong = song;
+    streamBitrate = null;
+    streamCodec = null;
     _playbackError = null;
     _isLoadingTrack = true;
     _hasLoadedTrack = false;
@@ -514,10 +519,14 @@ class PlayerManager extends ChangeNotifier {
       }
       if (request != _playbackRequest) return;
       final localOverride = _downloadService.resolveLocalPath(song);
-      final effectiveUrl = song.isYouTubeMusic
-          ? await _youtube.getDirectStreamUrl(song.youtubeVideoId)
-          : localOverride ?? song.audioUrl;
+      final stream = song.isYouTubeMusic && localOverride == null
+          ? await _youtube.getAudioFormat(song.youtubeVideoId, musicCatalog: true)
+          : null;
       if (request != _playbackRequest) return;
+      final effectiveUrl = localOverride ??
+          (song.isYouTubeMusic ? stream?.uri.toString() : song.audioUrl);
+      streamBitrate = stream?.bitrate;
+      streamCodec = stream?.codec;
       if (effectiveUrl == null) {
         throw StateError('YouTube Music did not provide an audio stream');
       }

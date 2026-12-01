@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:soulstream/services/youtube_public_client.dart';
 
-const _audioFormat = '250/bestaudio[ext=webm]';
+const _audioFormat = 'bestaudio[ext=webm]';
 
 Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
     String id) async {
@@ -174,13 +174,28 @@ Future<void> main() async {
 
     try {
       switch (request.uri.path) {
+        case '/browse':
+          final id = request.uri.queryParameters['id'] ?? '';
+          final params = request.uri.queryParameters['params'];
+          if (!RegExp(r'^(?:VL[A-Za-z0-9_-]{10,100}|FEmusic_moods_and_genres(?:_category)?)$')
+                  .hasMatch(id) ||
+              (params != null && params.length > 300)) {
+            response.statusCode = HttpStatus.badRequest;
+            break;
+          }
+          final result = await browseYouTubeMusic(id, params: params);
+          response.statusCode = result.statusCode;
+          response.headers.contentType = ContentType.json;
+          response.add(result.bodyBytes);
+          break;
         case '/catalog':
           final query = request.uri.queryParameters['q']?.trim() ?? '';
           if (query.isEmpty || query.length > 250) {
             response.statusCode = HttpStatus.badRequest;
             break;
           }
-          final result = await searchYouTubeMusic(query);
+          final result = await searchYouTubeMusic(query,
+              playlists: request.uri.queryParameters['playlists'] == '1');
           response.statusCode = result.statusCode;
           response.headers.contentType = ContentType.json;
           response.add(result.bodyBytes);

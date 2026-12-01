@@ -6,6 +6,7 @@ import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/track_slider.dart';
+import '../widgets/track_download_button.dart';
 import 'settings_screen.dart';
 import '../widgets/timed_lyric_text.dart';
 
@@ -193,6 +194,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
                 const SizedBox(height: 14),
                 _StatRow('Source', isOffline ? 'Downloaded Offline' : song.displaySource),
+                _StatRow('Codec', playerManager.streamCodec ?? 'Unavailable'),
+                _StatRow('Bitrate', playerManager.streamBitrate == null
+                    ? 'Unavailable'
+                    : '${(playerManager.streamBitrate! / 1000).round()} kbps'),
                 _StatRow('Track ID', song.id.isEmpty ? 'N/A' : song.id),
                 _StatRow(
                   'Duration',
@@ -219,7 +224,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   song.isAsset
                       ? 'Local Asset WAV'
                       : (isOffline
-                          ? 'Offline Cached MP3'
+                          ? 'Offline audio'
                           : (song.isLiveRadio
                               ? 'Live Radio Stream'
                               : (song.isLocalDevice ? 'MediaStore Local' : 'HTTPS Stream'))),
@@ -285,12 +290,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final isFav = playerManager.isFavorite(song);
     final position = playerManager.position;
     final duration = playerManager.duration;
-    final downloadService = DownloadService();
-    final canDownload =
-        !song.isAsset && !song.isLiveRadio && !song.isYouTube && !song.isLocalDevice;
-    final isDownloaded = downloadService.isDownloaded(song);
-    final isDownloading = downloadService.isDownloading(song);
-
     final double maxSliderValue =
         duration.inMilliseconds > 0 ? duration.inMilliseconds.toDouble() : 1.0;
     final double currentSliderValue =
@@ -318,34 +317,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (canDownload)
-                    IconButton(
-                      icon: isDownloading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Icon(
-                              isDownloaded
-                                  ? Icons.download_done_rounded
-                                  : Icons.download_rounded,
-                              color: isDownloaded ? Colors.greenAccent : Colors.white70,
-                            ),
-                      tooltip: isDownloaded ? 'Downloaded Offline' : 'Download Offline',
-                      onPressed: isDownloading
-                          ? null
-                          : () async {
-                              if (isDownloaded) {
-                                await downloadService.removeDownload(song);
-                              } else {
-                                await downloadService.downloadSong(song);
-                              }
-                            },
-                    ),
+                  TrackDownloadButton(song: song),
                   IconButton(
                     icon: const Icon(Icons.info_outline, color: Colors.white70),
                     tooltip: 'Track info',

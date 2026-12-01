@@ -25,12 +25,14 @@ class YouTubeVideoItem {
         : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
     final image = Uri.tryParse(url);
     if (image != null &&
-        {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}.contains(image.host)) {
+        {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}
+            .contains(image.host)) {
       // YouTube Music search returns small covers with a resizable URL.
       url = url.replaceFirst(RegExp(r'=w\d+-h\d+(?=-|$)'), '=w640-h640');
     }
     if (kIsWeb && kDebugMode && url.startsWith('https://')) {
-      return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url}).toString();
+      return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url})
+          .toString();
     }
     return url;
   }
@@ -55,6 +57,13 @@ class YouTubeVideoItem {
       );
 }
 
+typedef YouTubePlaylist = ({
+  String id,
+  String title,
+  String subtitle,
+  String artwork
+});
+
 class YouTubeSearchResult {
   final List<YouTubeVideoItem> items;
   final String? error;
@@ -77,13 +86,15 @@ class YouTubeApiService {
     if (query.isEmpty) return const YouTubeSearchResult();
     try {
       final response = _webPreview
-          ? await http.get(Uri.http(_previewHost, '/catalog', {'q': query}))
+          ? await http
+              .get(Uri.http(_previewHost, '/catalog', {'q': query}))
               .timeout(const Duration(seconds: 12))
           : await searchYouTubeMusic(query);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is Map && data['contents'] is Map) {
-          return YouTubeSearchResult(items: parseCatalogTracks(data['contents']));
+          return YouTubeSearchResult(
+              items: parseCatalogTracks(data['contents']));
         }
       }
     } catch (_) {
@@ -96,7 +107,131 @@ class YouTubeApiService {
     );
   }
 
-  static List<YouTubeVideoItem> parseCatalogTracks(Object? contents) {
+  Future<Object?> _browseCatalog(String id, {String? params}) async {
+    final response = _webPreview
+        ? await http
+            .get(Uri.http(_previewHost, '/browse', {
+              'id': id,
+              if (params != null) 'params': params,
+            }))
+            .timeout(const Duration(seconds: 12))
+        : await browseYouTubeMusic(id, params: params);
+    if (response.statusCode != 200) {
+      throw StateError('YouTube Music browse unavailable');
+    }
+    return jsonDecode(response.body)['contents'];
+  }
+
+  Future<YouTubeSearchResult> playlistTracks(String browseId) async {
+    try {
+      final contents = await _browseCatalog(browseId);
+      return YouTubeSearchResult(
+          items: parseCatalogTracks(contents, fromPlaylist: true));
+    } catch (_) {
+      return const YouTubeSearchResult(error: 'Could not load this playlist.');
+    }
+  }
+
+  Future<Map<String, String>>? _moodCategories;
+
+  Future<Map<String, String>> _loadMoodCategories() async {
+    final contents = await _browseCatalog('FEmusic_moods_and_genres');
+    return {
+      for (final row in _renderers(contents, 'musicNavigationButtonRenderer'))
+        if (_firstRun(row['buttonText']).isNotEmpty &&
+            row['clickCommand']?['browseEndpoint']?['params'] is String)
+          _firstRun(row['buttonText']).toLowerCase():
+              row['clickCommand']['browseEndpoint']['params'] as String,
+    };
+  }
+
+  Future<List<YouTubePlaylist>> explorePlaylists(
+      String label, String query) async {
+    try {
+      final categories = await (_moodCategories ??= _loadMoodCategories());
+      final params = categories[label.toLowerCase()];
+      if (params != null) {
+        final playlists = _readPlaylists(await _browseCatalog(
+            'FEmusic_moods_and_genres_category',
+            params: params));
+        if (playlists.isNotEmpty) return playlists;
+      }
+    } catch (_) {
+      _moodCategories = null;
+    }
+    final response = _webPreview
+        ? await http
+            .get(Uri.http(_previewHost, '/catalog', {
+              'q': query,
+              'playlists': '1',
+            }))
+            .timeout(const Duration(seconds: 12))
+        : await searchYouTubeMusic(query, playlists: true);
+    if (response.statusCode != 200) {
+      throw StateError('YouTube Music playlists unavailable');
+    }
+    return _readPlaylists(jsonDecode(response.body)['contents']);
+  }
+
+  static Iterable<Map> _renderers(Object? node, String key) sync* {
+    if (node is Map) {
+      final row = node[key];
+      if (row is Map) yield row;
+      for (final value in node.values) {
+        yield* _renderers(value, key);
+      }
+    } else if (node is List) {
+      for (final value in node) {
+        yield* _renderers(value, key);
+      }
+    }
+  }
+
+  static String _firstRun(dynamic value) {
+    if (value is! Map || value['runs'] is! List) return '';
+    final runs = value['runs'] as List;
+    if (runs.isEmpty || runs.first is! Map) return '';
+    return (runs.first['text'] ?? '').toString();
+  }
+
+  static List<YouTubePlaylist> _readPlaylists(Object? contents) {
+    final playlists = <String, YouTubePlaylist>{};
+    for (final row in _renderers(contents, 'musicTwoRowItemRenderer')
+        .followedBy(_renderers(contents, 'musicResponsiveListItemRenderer'))) {
+      final id = row['navigationEndpoint']?['browseEndpoint']?['browseId'];
+      if (id is! String || !id.startsWith('VL')) continue;
+      final columns = row['flexColumns'];
+      String column(int index) => columns is List && columns.length > index
+          ? _firstRun(columns[index]
+              ['musicResponsiveListItemFlexColumnRenderer']?['text'])
+          : '';
+      final title = columns is List ? column(0) : _firstRun(row['title']);
+      if (title.isEmpty) continue;
+      final thumbs = (row['thumbnailRenderer'] ??
+              row['thumbnail'])?['musicThumbnailRenderer']?['thumbnail']
+          ?['thumbnails'];
+      final url =
+          thumbs is List && thumbs.isNotEmpty ? thumbs.last['url'] : null;
+      final artwork = url is String && _webPreview && url.startsWith('https://')
+          ? Uri.http(_previewHost, '/art', {'url': url}).toString()
+          : url is String
+              ? url
+              : '';
+      playlists.putIfAbsent(
+          id,
+          () => (
+                id: id,
+                title: title,
+                subtitle:
+                    columns is List ? column(1) : _firstRun(row['subtitle']),
+                artwork: artwork,
+              ));
+    }
+    return playlists.values.take(24).toList(growable: false);
+  }
+
+  static List<YouTubeVideoItem> parseCatalogTracks(Object? contents,
+      {bool fromPlaylist = false}) {
     final tracks = <String, YouTubeVideoItem>{};
     dynamic read(Object? value, List<Object> path) {
       for (final key in path) {
@@ -129,38 +264,59 @@ class YouTubeApiService {
           return;
         }
         final watch = read(row, [
-          'overlay', 'musicItemThumbnailOverlayRenderer', 'content',
-          'musicPlayButtonRenderer', 'playNavigationEndpoint', 'watchEndpoint',
+          'overlay',
+          'musicItemThumbnailOverlayRenderer',
+          'content',
+          'musicPlayButtonRenderer',
+          'playNavigationEndpoint',
+          'watchEndpoint',
         ]);
         final id = read(row, ['playlistItemData', 'videoId']) ??
             read(watch, ['videoId']);
         final type = read(watch, [
-          'watchEndpointMusicSupportedConfigs', 'watchEndpointMusicConfig',
+          'watchEndpointMusicSupportedConfigs',
+          'watchEndpointMusicConfig',
           'musicVideoType',
         ]);
-        if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id) ||
-            type != 'MUSIC_VIDEO_TYPE_ATV') {
+        if (id is! String ||
+            !RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id) ||
+            (type != 'MUSIC_VIDEO_TYPE_ATV' &&
+                !(fromPlaylist &&
+                    (type == 'MUSIC_VIDEO_TYPE_OMV' ||
+                        (type == null && row['playlistItemData'] is Map))))) {
           return;
         }
         dynamic column(int index) => read(row, [
-          'flexColumns', index, 'musicResponsiveListItemFlexColumnRenderer',
-          'text', 'runs', 0, 'text',
-        ]);
+              'flexColumns',
+              index,
+              'musicResponsiveListItemFlexColumnRenderer',
+              'text',
+              'runs',
+              0,
+              'text',
+            ]);
         final title = column(0);
         final artist = column(1);
         if (title is! String || title.trim().isEmpty) return;
         final images = read(row, [
-          'thumbnail', 'musicThumbnailRenderer', 'thumbnail', 'thumbnails',
+          'thumbnail',
+          'musicThumbnailRenderer',
+          'thumbnail',
+          'thumbnails',
         ]);
         final image = images is List && images.isNotEmpty
             ? read(images.last, ['url'])
             : null;
-        tracks.putIfAbsent(id, () => YouTubeVideoItem(
-          videoId: id,
-          title: title,
-          channelTitle: artist is String && artist.isNotEmpty ? artist : 'YouTube Music',
-          thumbnailUrl: image is String ? image : '',
-        ));
+        tracks.putIfAbsent(
+            id,
+            () => YouTubeVideoItem(
+                  videoId: id,
+                  title: title,
+                  channelTitle: artist is String && artist.isNotEmpty
+                      ? artist
+                      : 'YouTube Music',
+                  thumbnailUrl: image is String ? image : '',
+                ));
       }
     }
 
@@ -217,7 +373,9 @@ class YouTubeApiService {
   static String _normalizeBaseUrl(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
-    return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+    return trimmed.endsWith('/')
+        ? trimmed.substring(0, trimmed.length - 1)
+        : trimmed;
   }
 
   /// Resolves the direct audio stream URL for a given video ID.
@@ -225,19 +383,37 @@ class YouTubeApiService {
     if (!_webPreview || videoId.isEmpty) return;
     try {
       final uri = Uri.http(_previewHost, '/audio', {'id': videoId});
-      await http.get(uri, headers: {'Range': 'bytes=0-0'})
-          .timeout(const Duration(seconds: 36));
+      await http.get(uri,
+          headers: {'Range': 'bytes=0-0'}).timeout(const Duration(seconds: 36));
     } catch (_) {
       // Playback will retry if preloading failed.
     }
   }
 
-  Future<String?> getDirectStreamUrl(String videoId) async {
+  Future<String?> getDirectStreamUrl(String videoId,
+          {bool musicCatalog = false}) async =>
+      (await getAudioFormat(videoId, musicCatalog: musicCatalog))
+          ?.uri
+          .toString();
+
+  Future<ResolvedAudio?> getAudioFormat(String videoId,
+      {bool musicCatalog = false}) async {
     if (_webPreview) {
-      return Uri.http(_previewHost, '/audio', {'id': videoId}).toString();
+      return (
+        uri: Uri.http(_previewHost, '/audio', {'id': videoId}),
+        bitrate: null,
+        codec: null
+      );
+    }
+    if (musicCatalog && !kIsWeb) {
+      try {
+        return await resolveCatalogAudio(videoId);
+      } catch (_) {
+        // Keep the existing extractor available for tracks with other formats.
+      }
     }
     try {
-      return (await resolveYouTubeAudio(videoId)).toString();
+      return await resolveYouTubeFormat(videoId);
     } catch (_) {
       return null;
     }
@@ -331,16 +507,19 @@ class YouTubeApiService {
             .search(query)
             .timeout(const Duration(seconds: 8));
         return YouTubeSearchResult(
-          items: videos.map((video) => YouTubeVideoItem(
-            videoId: video.id.value,
-            title: video.title,
-            channelTitle: video.author,
-            thumbnailUrl: video.thumbnails.highResUrl,
-          )).toList(),
+          items: videos
+              .map((video) => YouTubeVideoItem(
+                    videoId: video.id.value,
+                    title: video.title,
+                    channelTitle: video.author,
+                    thumbnailUrl: video.thumbnails.highResUrl,
+                  ))
+              .toList(),
         );
       } catch (_) {
         return const YouTubeSearchResult(
-          error: 'YouTube search is unavailable. Try again or paste a video link.',
+          error:
+              'YouTube search is unavailable. Try again or paste a video link.',
         );
       } finally {
         youtube.close();
@@ -391,21 +570,25 @@ class YouTubeApiService {
         items.add(YouTubeVideoItem(
           videoId: videoId,
           title: _decodeEntities((snippet['title'] ?? 'Untitled').toString()),
-          channelTitle: _decodeEntities((snippet['channelTitle'] ?? 'YouTube').toString()),
+          channelTitle: _decodeEntities(
+              (snippet['channelTitle'] ?? 'YouTube').toString()),
           thumbnailUrl: thumbUrl,
         ));
       }
       return YouTubeSearchResult(items: items);
     } catch (_) {
       return const YouTubeSearchResult(
-        error: 'Could not reach YouTube Data API. Check your connection or API key.',
+        error:
+            'Could not reach YouTube Data API. Check your connection or API key.',
       );
     }
   }
 
-  Future<YouTubeSearchResult> _searchViaBackend(String query, String baseUrl) async {
+  Future<YouTubeSearchResult> _searchViaBackend(
+      String query, String baseUrl) async {
     try {
-      final uri = Uri.parse('$baseUrl/search/${Uri.encodeComponent(query.trim())}');
+      final uri =
+          Uri.parse('$baseUrl/search/${Uri.encodeComponent(query.trim())}');
       final resp = await http.get(uri).timeout(const Duration(seconds: 8));
       final body = jsonDecode(resp.body);
 
@@ -423,9 +606,10 @@ class YouTubeApiService {
           .whereType<Map>()
           .map((item) => YouTubeVideoItem(
                 videoId: (item['video_id'] ?? '').toString(),
-                title: _decodeEntities((item['title'] ?? 'Untitled').toString()),
-                channelTitle:
-                    _decodeEntities((item['channel_title'] ?? 'YouTube').toString()),
+                title:
+                    _decodeEntities((item['title'] ?? 'Untitled').toString()),
+                channelTitle: _decodeEntities(
+                    (item['channel_title'] ?? 'YouTube').toString()),
                 thumbnailUrl: (item['thumbnail_url'] ?? '').toString(),
               ))
           .where((item) => item.videoId.isNotEmpty)

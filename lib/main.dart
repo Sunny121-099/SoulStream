@@ -1,17 +1,22 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
 import 'app.dart';
 import 'services/usage_tracker.dart';
+import 'services/player_manager.dart';
+import 'services/soulstream_media_handler.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb) {
     try {
-      await JustAudioBackground.init(
-        androidNotificationChannelId: 'com.soulstream.app.channel.audio',
-        androidNotificationChannelName: 'SoulStream Playback',
-        androidNotificationOngoing: true,
+      await AudioService.init(
+        builder: () => SoulStreamMediaHandler(PlayerManager()),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.soulstream.app.channel.audio',
+          androidNotificationChannelName: 'SoulStream Playback',
+          androidNotificationOngoing: true,
+        ),
       );
     } catch (_) {
       // Graceful fallback on platforms without background audio service support.
