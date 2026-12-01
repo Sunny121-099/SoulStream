@@ -515,7 +515,11 @@ class PlayerManager extends ChangeNotifier {
       } else if (effectiveUrl.startsWith('/')) {
         source = AudioSource.file(effectiveUrl, tag: mediaItem);
       } else {
-        source = AudioSource.uri(Uri.parse(effectiveUrl), tag: mediaItem);
+        source = AudioSource.uri(
+          Uri.parse(effectiveUrl),
+          headers: song.streamHeaders.isEmpty ? null : song.streamHeaders,
+          tag: mediaItem,
+        );
       }
 
       await _audioPlayer.setAudioSource(source);
