@@ -128,6 +128,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         );
       }
     } catch (error) {
+      await _ytController.playVideo();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Audio extraction failed: $error')),
