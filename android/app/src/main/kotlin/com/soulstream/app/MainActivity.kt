@@ -1,6 +1,9 @@
 package com.soulstream.app
 
 import android.Manifest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,6 +29,26 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "extractWithNewPipe" -> {
+                        val videoId = call.argument<String>("videoId").orEmpty()
+                        CoroutineScope(Dispatchers.Main).launch {
+                            try {
+                                result.success(YouTubeExtractionEngines.extractWithNewPipe(videoId))
+                            } catch (error: Exception) {
+                                result.error("NEWPIPE_EXTRACTION_FAILED", error.message ?: "NewPipe extraction failed", null)
+                            }
+                        }
+                    }
+                    "extractWithInnerTube" -> {
+                        val videoId = call.argument<String>("videoId").orEmpty()
+                        CoroutineScope(Dispatchers.Main).launch {
+                            try {
+                                result.success(YouTubeExtractionEngines.extractWithInnerTube(videoId))
+                            } catch (error: Exception) {
+                                result.error("INNERTUBEX_EXTRACTION_FAILED", error.message ?: "InnerTubeX extraction failed", null)
+                            }
+                        }
+                    }
                     "scanLocalAudio" -> handleScanLocalAudio(result)
                     "getDownloadsDir" -> {
                         val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
