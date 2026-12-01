@@ -4,6 +4,7 @@ import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
+import '../services/youtube_extraction_service.dart';
 import '../widgets/playlist_picker.dart';
 
 class YouTubeScreen extends StatefulWidget {
@@ -15,6 +16,7 @@ class YouTubeScreen extends StatefulWidget {
 
 class _YouTubeScreenState extends State<YouTubeScreen> {
   final YouTubeApiService _apiService = YouTubeApiService();
+  final YouTubeExtractionService _extractionService = YouTubeExtractionService();
   final LyricsService _lyricsService = LyricsService();
   final PlayerManager _playerManager = PlayerManager();
   final TextEditingController _inputController = TextEditingController();
@@ -24,6 +26,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   String _apiKey = '';
   String _backendUrl = '';
   bool _isSearching = false;
+  bool _isExtractingAudio = false;
   bool _showLyrics = false;
   bool _isLoadingLyrics = false;
   String? _statusMessage;
@@ -50,6 +53,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     _playerManager.removeListener(_onPlayerManagerChanged);
     _inputController.dispose();
     _ytController.close();
+    _extractionService.dispose();
     super.dispose();
   }
 
@@ -107,6 +111,32 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     }
   }
 
+  Future<void> _extractAndPlayAudio() async {
+    final item = _activeVideo;
+    if (item == null || _isExtractingAudio) return;
+    setState(() => _isExtractingAudio = true);
+    try {
+      await _ytController.pauseVideo();
+      final extracted = await _extractionService.extractAudio(
+        videoId: item.videoId, title: item.title,
+        artist: item.channelTitle, imageUrl: item.defaultThumbnail,
+      );
+      await _playerManager.playSong(extracted.song);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Playing extracted audio via ${extracted.engine}')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Audio extraction failed: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExtractingAudio = false);
+    }
+  }
   Future<void> _handleSubmit(String rawInput) async {
     final input = rawInput.trim();
     if (input.isEmpty) return;
@@ -440,6 +470,13 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      IconButton(
+                        icon: _isExtractingAudio
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.greenAccent))
+                            : const Icon(Icons.graphic_eq, color: Colors.greenAccent),
+                        tooltip: 'Extract audio and play in SoulStream',
+                        onPressed: _isExtractingAudio ? null : _extractAndPlayAudio,
                       ),
                       IconButton(
                         icon: Icon(
