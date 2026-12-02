@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/playlist.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
+import 'package:soulstream/services/app_haptics.dart';
 import 'package:soulstream/services/artwork_palette.dart';
 import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/music_service.dart';
+import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/scrobble_service.dart';
 import 'package:soulstream/services/usage_tracker.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
+import 'package:soulstream/services/youtube_music_auth.dart';
 import 'package:soulstream/widgets/soulstream_logo.dart';
 
 void main() {
@@ -280,6 +284,182 @@ void main() {
       final entries = payload['payload'] as List;
       expect(entries.first['listened_at'], 1700000000);
       expect(entries.first['track_metadata']['track_name'], 'Midnight Drive');
+    });
+  });
+
+  group('YouTubeMusicAuth & Home shelves', () {
+    test('extracts SAPISID and builds valid SAPISIDHASH header', () {
+      const cookie = 'PREF=tz=Asia.Kolkata; SAPISID=abc123XYZ; SID=sidval';
+      expect(YouTubeMusicAuth.extractSapisid(cookie), 'abc123XYZ');
+      final header = YouTubeMusicAuth.buildSapisidHashHeader(
+        sapisid: 'abc123XYZ',
+        timestampSeconds: 1700000000,
+      );
+      expect(header, startsWith('SAPISIDHASH 1700000000_'));
+      expect(header.split('_').last.length, 40);
+      expect(YouTubeMusicAuth.extractSapisid('PREF=1'), isNull);
+    });
+
+    test('parses FEmusic_home carousel shelves with two-row items', () {
+      final data = {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCarouselShelfRenderer': {
+                            'header': {
+                              'musicCarouselShelfBasicHeaderRenderer': {
+                                'title': {
+                                  'runs': [{'text': 'Quick picks'}]
+                                }
+                              }
+                            },
+                            'contents': [
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [{'text': 'Kesariya'}]
+                                  },
+                                  'subtitle': {
+                                    'runs': [{'text': 'Arijit Singh'}]
+                                  },
+                                  'navigationEndpoint': {
+                                    'watchEndpoint': {'videoId': 'BddP6PYo2gs'}
+                                  },
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      };
+      final shelves = YouTubeApiService.parseHomeShelves(data);
+      expect(shelves.length, 1);
+      expect(shelves.first.title, 'Quick picks');
+      expect(shelves.first.items.single.videoId, 'BddP6PYo2gs');
+      expect(shelves.first.items.single.title, 'Kesariya');
+      expect(shelves.first.items.single.channelTitle, 'Arijit Singh');
+    });
+
+    test('parses search suggestions and Up Next song mix', () {
+      final suggestionsData = {
+        'contents': [
+          {
+            'searchSuggestionsSectionRenderer': {
+              'contents': [
+                {
+                  'searchSuggestionRenderer': {
+                    'suggestion': {
+                      'runs': [
+                        {'text': 'arijit '},
+                        {'text': 'singh'},
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      };
+      final parsedSuggestions =
+          YouTubeApiService.parseSearchSuggestions(suggestionsData);
+      expect(parsedSuggestions.queries, ['arijit singh']);
+
+      final nextData = {
+        'contents': {
+          'singleColumnMusicWatchNextResultsRenderer': {
+            'playlist': {
+              'playlistPanelRenderer': {
+                'contents': [
+                  {
+                    'playlistPanelVideoRenderer': {
+                      'videoId': 'AbCdEfGhI01',
+                      'title': {
+                        'runs': [{'text': 'Seed Song'}]
+                      },
+                      'longBylineText': {
+                        'runs': [{'text': 'Artist A'}]
+                      }
+                    }
+                  },
+                  {
+                    'playlistPanelVideoRenderer': {
+                      'videoId': 'XyZ12345678',
+                      'title': {
+                        'runs': [{'text': 'Mix Track 1'}]
+                      },
+                      'longBylineText': {
+                        'runs': [{'text': 'Artist B'}]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      };
+      final mix =
+          YouTubeApiService.parseUpNextMix(nextData, excludeId: 'AbCdEfGhI01');
+      expect(mix.length, 1);
+      expect(mix.first.videoId, 'XyZ12345678');
+      expect(mix.first.title, 'Mix Track 1');
+      expect(mix.first.channelTitle, 'Artist B');
+    });
+  });
+
+  group('Search recent plays & AppHaptics settings', () {
+    test('keeps at most 10 deduplicated songs played from Search', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manager = PlayerManager();
+      manager.clearSearchPlays();
+      for (var i = 1; i <= 12; i++) {
+        manager.recordSearchPlay(Song(
+          id: 'yt_$i',
+          title: 'Track $i',
+          artist: 'Artist $i',
+          album: '',
+          imageUrl: '',
+          audioUrl: 'https://music.youtube.com/watch?v=id_$i',
+          duration: Duration.zero,
+          youtubeVideoId: 'id_$i',
+        ));
+      }
+      expect(manager.recentSearchPlays.length, 10);
+      expect(manager.recentSearchPlays.first.id, 'yt_12');
+      expect(manager.recentSearchPlays.last.id, 'yt_3');
+
+      manager.recordSearchPlay(manager.recentSearchPlays.last);
+      expect(manager.recentSearchPlays.length, 10);
+      expect(manager.recentSearchPlays.first.id, 'yt_3');
+    });
+
+    test('persists and updates AppHaptics preferences', () async {
+      SharedPreferences.setMockInitialValues({});
+      final haptics = AppHaptics();
+      await haptics.setStrength(HapticStrength.strong);
+      await haptics.setTabVibration(false);
+      await haptics.setFluidMotion(false);
+      expect(haptics.strength, HapticStrength.strong);
+      expect(haptics.tabVibration, isFalse);
+      expect(haptics.fluidMotion, isFalse);
+
+      await haptics.setStrength(HapticStrength.sweet);
+      await haptics.setTabVibration(true);
+      await haptics.setFluidMotion(true);
     });
   });
 }

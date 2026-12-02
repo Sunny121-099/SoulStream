@@ -1,9 +1,12 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
+import 'services/app_haptics.dart';
 import 'services/player_manager.dart';
 import 'widgets/mini_player.dart';
 
@@ -16,12 +19,20 @@ class SoulStreamApp extends StatelessWidget {
       title: 'SoulStream',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF06060A),
+        scaffoldBackgroundColor: Colors.black,
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF7C4DFF),
-          secondary: Color(0xFF4ECDC4),
-          surface: Color(0xFF0E0E14),
+          primary: Colors.white,
+          secondary: Color(0xFF9E9EA8),
+          surface: Color(0xFF141418),
+          surfaceContainerHigh: Color(0xFF16161B),
+          onSurfaceVariant: Color(0xFF8E8E98),
         ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.black,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
+        dividerColor: Colors.white12,
       ),
       home: const MainNavigationScreen(),
     );
@@ -103,6 +114,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         }
       },
       child: Scaffold(
+        backgroundColor: Colors.black,
+        extendBody: true,
         body: IndexedStack(
           index: _currentIndex,
           children: [
@@ -116,53 +129,126 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 9),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const MiniPlayer(),
-              Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF171622),
-                  borderRadius: BorderRadius.circular(27),
-                  border: Border.all(color: Colors.white10),
-                ),
-                child: NavigationBar(
-                  selectedIndex:
-                      _currentIndex == _searchIndex ? _lastTab : _currentIndex,
-                  onDestinationSelected: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                    });
-                  },
-                  backgroundColor: Colors.transparent,
-                  height: 62,
-                  elevation: 0,
-                  indicatorColor: const Color(0xFF3D2B66),
-                  destinations: const [
-                    NavigationDestination(
-                      icon: Icon(Icons.home_outlined),
-                      selectedIcon: Icon(Icons.home_rounded),
-                      label: 'Home',
+        bottomNavigationBar: _currentIndex == _searchIndex
+            ? null
+            : SafeArea(
+                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const MiniPlayer(),
+                    _GlassNavDock(
+                      selectedIndex: _currentIndex == _searchIndex
+                          ? _lastTab
+                          : _currentIndex,
+                      onSelected: (index) {
+                        setState(() {
+                          _currentIndex = index;
+                        });
+                      },
                     ),
-                    NavigationDestination(
-                      icon: Icon(Icons.explore_outlined),
-                      selectedIcon: Icon(Icons.explore),
-                      label: 'Explore',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(Icons.library_music_outlined),
-                      selectedIcon: Icon(Icons.library_music),
-                      label: 'Library',
-                    ),
-                    NavigationDestination(
-                        icon: Icon(Icons.settings_outlined), label: 'Settings'),
                   ],
                 ),
               ),
-            ],
+      ),
+    );
+  }
+}
+
+class _GlassNavDock extends StatelessWidget {
+  const _GlassNavDock({
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  static const _tabs = [
+    (
+      label: 'Home',
+      icon: Icons.home_outlined,
+      activeIcon: Icons.home_rounded,
+    ),
+    (
+      label: 'Explore',
+      icon: Icons.grid_view_outlined,
+      activeIcon: Icons.grid_view_rounded,
+    ),
+    (
+      label: 'Library',
+      icon: Icons.library_music_outlined,
+      activeIcon: Icons.library_music_rounded,
+    ),
+    (
+      label: 'Account',
+      icon: Icons.account_circle_outlined,
+      activeIcon: Icons.account_circle_rounded,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(999),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: Container(
+            height: 60,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xC2141418),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Row(
+              children: [
+                for (var index = 0; index < _tabs.length; index++)
+                  Expanded(
+                    child: Semantics(
+                      label: _tabs[index].label,
+                      selected: selectedIndex == index,
+                      button: true,
+                      child: Tooltip(
+                        message: _tabs[index].label,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            AppHaptics().tabTap();
+                            onSelected(index);
+                          },
+                          child: AnimatedContainer(
+                            duration: AppHaptics().uiDuration,
+                            curve: Curves.easeOutExpo,
+                            height: double.infinity,
+                            decoration: BoxDecoration(
+                              color: selectedIndex == index
+                                  ? Colors.white.withValues(alpha: 0.16)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: AnimatedScale(
+                              scale: selectedIndex == index ? 1.06 : 0.96,
+                              duration: AppHaptics().uiDuration,
+                              curve: Curves.easeOutExpo,
+                              child: Icon(
+                                selectedIndex == index
+                                    ? _tabs[index].activeIcon
+                                    : _tabs[index].icon,
+                                color: selectedIndex == index
+                                    ? Colors.white
+                                    : Colors.white54,
+                                size: 25,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

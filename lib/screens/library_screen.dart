@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
+import '../services/app_haptics.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
+import '../services/youtube_api_service.dart';
+import '../services/youtube_music_auth.dart';
 import '../widgets/song_tile.dart';
+import 'explore_playlists_screen.dart';
+import 'youtube_music_signin_screen.dart';
 import 'downloads_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -127,21 +132,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final playerManager = PlayerManager();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF06060A),
+      backgroundColor: Colors.black,
       appBar: AppBar(
         title: Text(
           'Library',
-          style: Theme.of(context)
-              .textTheme
-              .displaySmall
-              ?.copyWith(fontWeight: FontWeight.w800),
+          style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.8,
+                color: Colors.white,
+              ),
         ),
         centerTitle: false,
-        backgroundColor: Colors.transparent,
+        backgroundColor: Colors.black,
         elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.download_outlined),
+            icon: const Icon(Icons.download_outlined, color: Colors.white),
             tooltip: 'Downloads',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
@@ -153,14 +159,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
               tooltip: 'Create Playlist',
               onPressed: () => _promptNewPlaylist(context, playerManager),
             ),
-          if (_tab == 2)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined, color: Colors.white70),
-              tooltip: 'Clear History',
-              onPressed: playerManager.clearHistory,
-            ),
+          ListenableBuilder(
+            listenable: Listenable.merge([YouTubeMusicAuth(), playerManager]),
+            builder: (context, _) {
+              if (!YouTubeMusicAuth().isSignedIn) return const SizedBox.shrink();
+              return IconButton(
+                icon: playerManager.isSyncingLibrary
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.sync_rounded, color: Colors.white70),
+                tooltip: 'Sync YouTube Music library',
+                onPressed: playerManager.isSyncingLibrary
+                    ? null
+                    : playerManager.syncYouTubeLibrary,
+              );
+            },
+          ),
           IconButton(
-            icon: const Icon(Icons.settings_outlined, color: Colors.white70),
+            icon: const Icon(Icons.tune_outlined, color: Colors.white70),
             tooltip: 'ListenBrainz Scrobbling',
             onPressed: _openScrobbleDialog,
           ),
@@ -169,41 +188,95 @@ class _LibraryScreenState extends State<LibraryScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                _libraryTile(0, 'Liked', Icons.favorite_outline, const Color(0xFF71334C)),
-                const SizedBox(width: 8),
-                _libraryTile(1, 'Playlists', Icons.queue_music, const Color(0xFF443476)),
-                const SizedBox(width: 8),
-                _libraryTile(2, 'History', Icons.history, const Color(0xFF245767)),
-              ],
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF16161B),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+              ),
+              child: Row(
+                children: [
+                  _libraryTile(0, 'Liked', Icons.favorite_outline,
+                      const Color(0xFF282832)),
+                  const SizedBox(width: 4),
+                  _libraryTile(1, 'Playlists', Icons.queue_music,
+                      const Color(0xFF282832)),
+                ],
+              ),
             ),
+          ),
+          ListenableBuilder(
+            listenable: YouTubeMusicAuth(),
+            builder: (context, _) {
+              if (YouTubeMusicAuth().isSignedIn) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF471B8A), Color(0xFFA02B4F)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Sign in to YouTube Music for personalized recommendations.',
+                          style: TextStyle(color: Colors.white, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          shape: const StadiumBorder(),
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<bool>(
+                            builder: (_) => const YouTubeMusicSignInScreen(),
+                          ),
+                        ),
+                        child: const Text(
+                          'Sign in',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           Expanded(
             child: ListenableBuilder(
               listenable: playerManager,
               builder: (context, _) {
                 if (_tab == 0) {
-                  return _buildSongList(
-                    songs: playerManager.favorites.where((song) => song.isYouTubeMusic).toList(),
-                    emptyIcon: Icons.favorite_border,
-                    emptyTitle: 'No favorite songs yet',
-                    emptySubtitle: 'Heart tracks you love to save them here!',
-                    playerManager: playerManager,
+                  return RefreshIndicator(
+                    onRefresh: playerManager.syncYouTubeLibrary,
+                    child: _buildSongList(
+                      songs: playerManager.favorites
+                          .where((song) => song.isYouTubeMusic)
+                          .toList(),
+                      emptyIcon: Icons.favorite_border,
+                      emptyTitle: 'No favorite songs yet',
+                      emptySubtitle: 'Heart tracks you love to save them here!',
+                      playerManager: playerManager,
+                    ),
                   );
                 }
-                if (_tab == 1) {
-                  return _buildPlaylistsTab(context, playerManager);
-                }
-                return _buildSongList(
-                  songs: playerManager.history.where((song) => song.isYouTubeMusic).toList(),
-                  emptyIcon: Icons.history,
-                  emptyTitle: 'No listening history yet',
-                  emptySubtitle: 'Tracks you play will show up here.',
-                  playerManager: playerManager,
+                return RefreshIndicator(
+                  onRefresh: playerManager.syncYouTubeLibrary,
+                  child: _buildPlaylistsTab(context, playerManager),
                 );
               },
             ),
@@ -214,23 +287,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _libraryTile(int index, String label, IconData icon, Color color) {
+    final selected = _tab == index;
     return Expanded(
       child: Semantics(
-        selected: _tab == index,
+        selected: selected,
         button: true,
         child: Material(
-          color: _tab == index ? color : Color.alphaBlend(color.withValues(alpha: 0.55), const Color(0xFF191724)),
-          borderRadius: BorderRadius.circular(16),
+          color: selected ? color : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => setState(() => _tab = index),
+            onTap: () {
+              AppHaptics().tabTap();
+              setState(() => _tab = index);
+            },
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              child: Column(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(icon, color: Colors.white, size: 24),
-                  const SizedBox(height: 5),
-                  Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Icon(icon,
+                      color: selected ? Colors.white : Colors.white60,
+                      size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? Colors.white : Colors.white60,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -277,59 +364,136 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _buildPlaylistsTab(BuildContext context, PlayerManager playerManager) {
     final playlists = playerManager.playlists;
-    if (playlists.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.queue_music, size: 64, color: Colors.grey[700]),
-            const SizedBox(height: 16),
-            const Text('No playlists yet', style: TextStyle(color: Colors.grey, fontSize: 16)),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () => _promptNewPlaylist(context, playerManager),
-              icon: const Icon(Icons.add),
-              label: const Text('Create Playlist'),
+    final ytmPlaylists = playerManager.ytmPlaylists.where(
+      (yt) => !playlists.any(
+        (local) =>
+            local.youtubePlaylistId == yt.id ||
+            'VL${local.youtubePlaylistId}' == yt.id,
+      ),
+    ).toList();
+    if (playlists.isEmpty && ytmPlaylists.isEmpty) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          SizedBox(
+            height: 360,
+            child: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.queue_music, size: 64, color: Colors.grey[700]),
+                  const SizedBox(height: 16),
+                  const Text('No playlists yet', style: TextStyle(color: Colors.grey, fontSize: 16)),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: () => _promptNewPlaylist(context, playerManager),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Create Playlist'),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
+          ),
+        ],
       );
     }
 
+    final totalCount = playlists.length + ytmPlaylists.length;
     return ListView.builder(
-      itemCount: playlists.length,
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: totalCount,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
       itemBuilder: (context, index) {
-        final pl = playlists[index];
+        if (index < playlists.length) {
+          final pl = playlists[index];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141418),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: ListTile(
+              leading: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF22222A),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  pl.youtubePlaylistId.isNotEmpty
+                      ? Icons.cloud_done_outlined
+                      : Icons.queue_music_rounded,
+                  color: Colors.white,
+                ),
+              ),
+              title: Text(
+                pl.name,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                '${pl.songs.where((song) => song.isYouTubeMusic).length} tracks'
+                '${pl.youtubePlaylistId.isNotEmpty ? ' • Synced with YouTube Music' : ''}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline, color: Colors.white54),
+                onPressed: () => playerManager.deletePlaylist(pl.id),
+              ),
+              onTap: () => _openPlaylist(context, pl),
+            ),
+          );
+        }
+
+        final ytPl = ytmPlaylists[index - playlists.length];
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
           decoration: BoxDecoration(
-            color: Colors.grey.shade900.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(14),
+            color: const Color(0xFF141418),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
           child: ListTile(
-            leading: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: Colors.deepPurpleAccent.withValues(alpha: 0.25),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.queue_music, color: Colors.deepPurpleAccent),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: ytPl.artwork.isNotEmpty
+                  ? Image.network(
+                      ytPl.artwork,
+                      width: 48,
+                      height: 48,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.square(
+                        dimension: 48,
+                        child: Icon(Icons.queue_music_rounded, color: Colors.white70),
+                      ),
+                    )
+                  : Container(
+                      width: 48,
+                      height: 48,
+                      color: const Color(0xFF22222A),
+                      child: const Icon(Icons.queue_music_rounded, color: Colors.white70),
+                    ),
             ),
             title: Text(
-              pl.name,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ytPl.title,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
             ),
             subtitle: Text(
-              '${pl.songs.where((song) => song.isYouTubeMusic).length} tracks',
-              style: TextStyle(color: Colors.grey[400], fontSize: 12),
+              ytPl.subtitle.isNotEmpty
+                  ? '${ytPl.subtitle} • YouTube Music'
+                  : 'YouTube Music playlist',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
-            trailing: IconButton(
-              icon: Icon(Icons.delete_outline, color: Colors.grey[500]),
-              onPressed: () => playerManager.deletePlaylist(pl.id),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PlaylistTracksScreen(
+                  catalog: YouTubeApiService(),
+                  playlist: ytPl,
+                ),
+              ),
             ),
-            onTap: () => _openPlaylist(context, pl),
           ),
         );
       },
@@ -360,10 +524,10 @@ class _PlaylistDetailScreen extends StatelessWidget {
         final tracks = pl.songs.where((song) => song.isYouTubeMusic).toList();
 
         return Scaffold(
-          backgroundColor: const Color(0xFF06060A),
+          backgroundColor: Colors.black,
           appBar: AppBar(
             title: Text(pl.name, style: const TextStyle(color: Colors.white)),
-            backgroundColor: Colors.transparent,
+            backgroundColor: Colors.black,
           ),
           body: tracks.isEmpty
               ? const Center(

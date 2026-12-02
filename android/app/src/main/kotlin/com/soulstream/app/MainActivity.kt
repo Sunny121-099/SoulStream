@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
@@ -20,6 +21,33 @@ class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
     private val permissionRequestCode = 4109
     private var pendingScanResult: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
+    }
+
+    private fun enableHighRefreshRate() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val currentDisplay = display ?: return
+                val currentMode = currentDisplay.mode
+                val bestMode = currentDisplay.supportedModes
+                    .filter {
+                        it.physicalWidth == currentMode.physicalWidth &&
+                            it.physicalHeight == currentMode.physicalHeight
+                    }
+                    .maxByOrNull { it.refreshRate }
+                if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                    val params = window.attributes
+                    params.preferredDisplayModeId = bestMode.modeId
+                    window.attributes = params
+                }
+            }
+        } catch (_: Exception) {
+            // Keep default refresh rate if device blocks mode changes.
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -36,6 +64,11 @@ class MainActivity : AudioServiceActivity() {
                     "openEqualizer" -> {
                         val sessionId = call.argument<Int>("audioSessionId") ?: 0
                         result.success(launchEqualizer(sessionId))
+                    }
+                    "getYouTubeMusicCookies" -> {
+                        val manager = android.webkit.CookieManager.getInstance()
+                        manager.flush()
+                        result.success(manager.getCookie("https://music.youtube.com") ?: "")
                     }
                     else -> result.notImplemented()
                 }

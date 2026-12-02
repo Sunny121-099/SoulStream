@@ -4,6 +4,7 @@ import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
 import 'soulstream_logo.dart';
+import 'sweet_buttons.dart';
 
 /// Shared album art thumbnail with clean fallback for offline or missing artwork.
 class ArtworkThumb extends StatelessWidget {
@@ -317,13 +318,12 @@ class SongTile extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            IconButton(
-              icon: Icon(
-                isFav ? Icons.favorite : Icons.favorite_border,
-                color: isFav ? Colors.redAccent : Colors.grey[500],
-                size: 20,
-              ),
-              onPressed: () => playerManager.toggleFavorite(song),
+            SweetHeartButton(
+              compact: true,
+              size: 20,
+              isFavorite: isFav,
+              inactiveColor: Colors.white54,
+              onToggle: () => playerManager.toggleFavorite(song),
             ),
             if (showPlayingIndicator && isCurrent && playerManager.isPlaying)
               Icon(Icons.volume_up, color: accent, size: 20),

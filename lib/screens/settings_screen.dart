@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
+import '../services/app_haptics.dart';
 import '../services/player_manager.dart';
+import '../services/youtube_music_auth.dart';
+import 'youtube_music_signin_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -8,53 +12,228 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
+    final ytmAuth = YouTubeMusicAuth();
+    final haptics = AppHaptics();
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        title: Text(
+          'Account',
+          style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.8,
+                color: Colors.white,
+              ),
+        ),
+      ),
       body: ListenableBuilder(
-        listenable: player,
+        listenable: Listenable.merge([player, ytmAuth, haptics]),
         builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
           children: [
-            _section(context, 'Streaming', [
+            _section(context, 'ACCOUNT & INTEGRATIONS', [
+              ListTile(
+                leading: const Icon(Icons.account_circle_outlined,
+                    color: Colors.white),
+                title: const Text('YouTube Music',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  ytmAuth.isSignedIn
+                      ? (ytmAuth.accountName.isNotEmpty
+                          ? 'Signed in as ${ytmAuth.accountName}'
+                          : 'Signed in')
+                      : 'Not signed in — tap to sign in',
+                  style: const TextStyle(color: Colors.white54),
+                ),
+                trailing: ytmAuth.isSignedIn
+                    ? TextButton(
+                        onPressed: () async {
+                          await ytmAuth.signOut();
+                          await WebViewCookieManager().clearCookies();
+                        },
+                        child: const Text('Sign out'),
+                      )
+                    : const Icon(Icons.chevron_right_rounded,
+                        color: Colors.white54),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<bool>(
+                    builder: (_) => const YouTubeMusicSignInScreen(),
+                  ),
+                ),
+              ),
+            ]),
+            _section(context, 'STREAMING', [
               const ListTile(
-                leading: Icon(Icons.high_quality_outlined),
-                title: Text('Audio quality'),
-                subtitle: Text('Best available from the source'),
+                leading:
+                    Icon(Icons.high_quality_outlined, color: Colors.white),
+                title: Text('Audio quality',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('Best available from the source',
+                    style: TextStyle(color: Colors.white54)),
               ),
               SwitchListTile(
-                secondary: const Icon(Icons.data_saver_on_outlined),
-                title: const Text('Data saver'),
-                subtitle: const Text('Prefer cached audio when available'),
+                secondary: const Icon(Icons.data_saver_on_outlined,
+                    color: Colors.white),
+                title: const Text('Data saver',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Prefer cached audio when available',
+                    style: TextStyle(color: Colors.white54)),
                 value: player.dataSaverMode,
                 onChanged: (_) => player.toggleDataSaverMode(),
               ),
             ]),
-            _section(context, 'Playback', [
+            _section(context, 'PLAYBACK', [
               ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('Playback tweaks'),
-                subtitle: const Text('Speed, crossfade, silence and equalizer'),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                leading: const Icon(Icons.tune_rounded, color: Colors.white),
+                title: const Text('Playback tweaks',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Speed, crossfade, silence and equalizer',
+                    style: TextStyle(color: Colors.white54)),
+                trailing: const Icon(Icons.chevron_right_rounded,
+                    color: Colors.white54),
                 onTap: () => _showAudioTweaksSheet(context, player),
               ),
               ListTile(
-                leading: const Icon(Icons.bedtime_outlined),
-                title: const Text('Sleep timer'),
-                subtitle: Text(player.stopAfterTrack
-                    ? 'Stop after this track'
-                    : player.sleepRemaining == null
-                        ? 'Off'
-                        : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining'),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                leading:
+                    const Icon(Icons.bedtime_outlined, color: Colors.white),
+                title: const Text('Sleep timer',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  player.stopAfterTrack
+                      ? 'Stop after this track'
+                      : player.sleepRemaining == null
+                          ? 'Off'
+                          : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining',
+                  style: const TextStyle(color: Colors.white54),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded,
+                    color: Colors.white54),
                 onTap: () => _showSleepTimerSheet(context, player),
               ),
             ]),
-            _section(context, 'Recommendations', [
+            _section(context, 'FEEL & HAPTICS', [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.vibration_rounded, color: Colors.white),
+                        SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Vibration strength',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w600, fontSize: 15),
+                              ),
+                              Text(
+                                'Tap to preview and adjust haptic feel',
+                                style: TextStyle(
+                                    color: Colors.white54, fontSize: 12.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1D1D24),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      child: Row(
+                        children: [
+                          for (final option in HapticStrength.values)
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => haptics.setStrength(option),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  curve: Curves.easeOutCubic,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: haptics.strength == option
+                                        ? Colors.white.withValues(alpha: 0.18)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    option.label,
+                                    style: TextStyle(
+                                      color: haptics.strength == option
+                                          ? Colors.white
+                                          : Colors.white54,
+                                      fontSize: 12.5,
+                                      fontWeight: haptics.strength == option
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               SwitchListTile(
-                secondary: const Icon(Icons.recommend_outlined),
-                title: const Text('Personalized recommendations'),
+                secondary:
+                    const Icon(Icons.touch_app_outlined, color: Colors.white),
+                title: const Text('Tab tap vibration',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Subtle click when switching tabs',
+                    style: TextStyle(color: Colors.white54)),
+                value: haptics.tabVibration,
+                onChanged: haptics.strength == HapticStrength.off
+                    ? null
+                    : haptics.setTabVibration,
+              ),
+              SwitchListTile(
+                secondary:
+                    const Icon(Icons.favorite_border_rounded, color: Colors.white),
+                title: const Text('Like & playback vibration',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Sweet bounce & pulse on Like, Next & Previous',
+                    style: TextStyle(color: Colors.white54)),
+                value: haptics.playerVibration,
+                onChanged: haptics.strength == HapticStrength.off
+                    ? null
+                    : haptics.setPlayerVibration,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.speed_rounded, color: Colors.white),
+                title: const Text('120fps fluid animations',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Silky high-refresh spring curves & gesture feel',
+                    style: TextStyle(color: Colors.white54)),
+                value: haptics.fluidMotion,
+                onChanged: haptics.setFluidMotion,
+              ),
+            ]),
+            _section(context, 'RECOMMENDATIONS', [
+              SwitchListTile(
+                secondary:
+                    const Icon(Icons.recommend_outlined, color: Colors.white),
+                title: const Text('Personalized recommendations',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: const Text(
                   'Use listening history and favorites on this device to pick artists. Artist names are used in YouTube Music searches.',
+                  style: TextStyle(color: Colors.white54),
                 ),
                 value: player.personalizedRecommendations,
                 onChanged: player.setPersonalizedRecommendations,
@@ -67,9 +246,8 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _section(BuildContext context, String title, List<Widget> controls) {
-    final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 28),
+      padding: const EdgeInsets.only(bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -77,20 +255,27 @@ class SettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.only(left: 8, bottom: 8),
             child: Text(
               title,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.0,
+              ),
             ),
           ),
-          Material(
-            color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(22),
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF141418),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 for (var index = 0; index < controls.length; index++) ...[
-                  if (index > 0) const Divider(height: 1, indent: 56),
+                  if (index > 0)
+                    const Divider(
+                        height: 1, indent: 56, color: Colors.white10),
                   controls[index],
                 ],
               ],

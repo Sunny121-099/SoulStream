@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:audio_service/audio_service.dart';
 import 'app.dart';
 import 'services/usage_tracker.dart';
+import 'services/app_haptics.dart';
 import 'services/player_manager.dart';
 import 'services/soulstream_media_handler.dart';
+import 'services/youtube_music_auth.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +24,8 @@ Future<void> main() async {
       // Graceful fallback on platforms without background audio service support.
     }
   }
+  await AppHaptics().ensureLoaded();
+  await YouTubeMusicAuth().ensureLoaded();
   await UsageTracker().init();
   runApp(const SoulStreamApp());
 }

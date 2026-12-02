@@ -64,7 +64,7 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
                 child: InkWell(
                   onTap: () =>
                       Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => _PlaylistTracksScreen(
+                    builder: (_) => PlaylistTracksScreen(
                       catalog: widget.catalog,
                       playlist: playlist,
                     ),
@@ -105,17 +105,21 @@ class _PlaylistArt extends StatelessWidget {
   }
 }
 
-class _PlaylistTracksScreen extends StatefulWidget {
-  const _PlaylistTracksScreen({required this.catalog, required this.playlist});
+class PlaylistTracksScreen extends StatefulWidget {
+  const PlaylistTracksScreen({
+    super.key,
+    required this.catalog,
+    required this.playlist,
+  });
 
   final YouTubeApiService catalog;
   final YouTubePlaylist playlist;
 
   @override
-  State<_PlaylistTracksScreen> createState() => _PlaylistTracksScreenState();
+  State<PlaylistTracksScreen> createState() => _PlaylistTracksScreenState();
 }
 
-class _PlaylistTracksScreenState extends State<_PlaylistTracksScreen> {
+class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
   late var _tracks = widget.catalog.playlistTracks(widget.playlist.id);
 
   @override

@@ -14,6 +14,7 @@ import 'lyrics_service.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
+import 'youtube_music_auth.dart';
 
 enum LoopModeOption { off, all, one }
 
@@ -116,16 +117,37 @@ class PlayerManager extends ChangeNotifier {
   List<UserPlaylist> _playlists = [];
   List<UserPlaylist> get playlists => List.unmodifiable(_playlists);
 
+  List<YouTubePlaylist> _ytmPlaylists = [];
+  List<YouTubePlaylist> get ytmPlaylists => List.unmodifiable(_ytmPlaylists);
+
+  List<Song> _recentSearchPlays = [];
+  List<Song> get recentSearchPlays => List.unmodifiable(_recentSearchPlays);
+
+  bool _isSyncingLibrary = false;
+  bool get isSyncingLibrary => _isSyncingLibrary;
+
   static const String _favKey = 'favorite_songs';
   static const String _historyKey = 'listening_history';
+  static const String _searchPlaysKey = 'recent_search_plays_v1';
   static const String _playlistsKey = 'user_playlists';
   static const String _crossfadeKey = 'crossfade_seconds';
   static const String _dataSaverKey = 'data_saver_mode';
   static const int _maxHistoryItems = 40;
+  static const int maxRecentSearchPlays = 10;
 
   PlayerManager._internal() {
     _initAudioPlayer();
     _loadLibraryData();
+    YouTubeMusicAuth().addListener(_onYouTubeAuthChanged);
+  }
+
+  void _onYouTubeAuthChanged() {
+    if (YouTubeMusicAuth().isSignedIn) {
+      unawaited(syncYouTubeLibrary());
+    } else if (_ytmPlaylists.isNotEmpty) {
+      _ytmPlaylists = [];
+      notifyListeners();
+    }
   }
 
   void _initAudioPlayer() {
@@ -210,11 +232,60 @@ class PlayerManager extends ChangeNotifier {
             .toList();
       }
 
+      final searchStr = prefs.getString(_searchPlaysKey);
+      if (searchStr != null) {
+        final List list = jsonDecode(searchStr);
+        _recentSearchPlays = list
+            .map((item) => Song.fromJson(Map<String, dynamic>.from(item as Map)))
+            .take(maxRecentSearchPlays)
+            .toList();
+      }
+
       _crossfadeSeconds = prefs.getInt(_crossfadeKey) ?? 0;
       _dataSaverMode = prefs.getBool(_dataSaverKey) ?? false;
 
       notifyListeners();
+      await YouTubeMusicAuth().ensureLoaded();
+      if (YouTubeMusicAuth().isSignedIn) {
+        unawaited(syncYouTubeLibrary());
+      }
     } catch (_) {}
+  }
+
+  Future<void> syncYouTubeLibrary() async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn || _isSyncingLibrary) return;
+
+    _isSyncingLibrary = true;
+    notifyListeners();
+    try {
+      final results = await Future.wait([
+        _youtube.fetchSignedInLikedSongs(),
+        _youtube.fetchSignedInPlaylists(),
+      ]);
+      final remoteLikes = (results[0] as List<YouTubeVideoItem>)
+          .map((item) => item.toSong())
+          .toList();
+      final remotePlaylists = results[1] as List<YouTubePlaylist>;
+
+      var favChanged = false;
+      for (final liked in remoteLikes.reversed) {
+        if (!_favorites.any((existing) => _matchesSong(existing, liked))) {
+          _favorites.insert(0, liked);
+          favChanged = true;
+        }
+      }
+      if (favChanged) {
+        await _saveList(_favKey, _favorites.map((s) => s.toJson()).toList());
+      }
+      _ytmPlaylists = remotePlaylists;
+    } catch (_) {
+      // Keep local library available if network fails.
+    } finally {
+      _isSyncingLibrary = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _saveList(String key, List<Map<String, dynamic>> data) async {
@@ -241,13 +312,19 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void toggleFavorite(Song song) {
+    final bool nowLiked;
     if (isFavorite(song)) {
       _favorites.removeWhere((item) => _matchesSong(item, song));
+      nowLiked = false;
     } else {
-      _favorites.add(song);
+      _favorites.insert(0, song);
+      nowLiked = true;
     }
     _saveList(_favKey, _favorites.map((s) => s.toJson()).toList());
     notifyListeners();
+    if (song.isYouTubeMusic && YouTubeMusicAuth().isSignedIn) {
+      unawaited(_youtube.setVideoLikeStatus(song.youtubeVideoId, liked: nowLiked));
+    }
   }
 
   void _recordHistory(Song song) {
@@ -265,6 +342,35 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  void recordSearchPlay(Song song) {
+    _recentSearchPlays.removeWhere((item) => _matchesSong(item, song));
+    _recentSearchPlays.insert(0, song);
+    if (_recentSearchPlays.length > maxRecentSearchPlays) {
+      _recentSearchPlays =
+          _recentSearchPlays.sublist(0, maxRecentSearchPlays);
+    }
+    _saveList(
+      _searchPlaysKey,
+      _recentSearchPlays.map((s) => s.toJson()).toList(),
+    );
+    notifyListeners();
+  }
+
+  void removeSearchPlay(Song song) {
+    _recentSearchPlays.removeWhere((item) => _matchesSong(item, song));
+    _saveList(
+      _searchPlaysKey,
+      _recentSearchPlays.map((s) => s.toJson()).toList(),
+    );
+    notifyListeners();
+  }
+
+  void clearSearchPlays() {
+    _recentSearchPlays.clear();
+    _saveList(_searchPlaysKey, const []);
+    notifyListeners();
+  }
+
   UserPlaylist createPlaylist(String name) {
     final trimmed = name.trim().isEmpty ? 'My Playlist' : name.trim();
     final playlist = UserPlaylist(
@@ -275,7 +381,31 @@ class PlayerManager extends ChangeNotifier {
     _playlists.insert(0, playlist);
     _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
     notifyListeners();
+    if (YouTubeMusicAuth().isSignedIn) {
+      unawaited(_syncCreatedPlaylist(playlist.id, trimmed));
+    }
     return playlist;
+  }
+
+  Future<void> _syncCreatedPlaylist(String localId, String title) async {
+    final remoteId = await _youtube.createYouTubePlaylist(title);
+    if (remoteId == null || remoteId.isEmpty) return;
+    final idx = _playlists.indexWhere((p) => p.id == localId);
+    if (idx == -1) return;
+    final current = _playlists[idx];
+    _playlists[idx] = current.copyWith(youtubePlaylistId: remoteId);
+    await _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
+    for (final song in current.songs) {
+      if (song.isYouTubeMusic) {
+        await _youtube.editYouTubePlaylist(
+          playlistId: remoteId,
+          videoId: song.youtubeVideoId,
+          add: true,
+        );
+      }
+    }
+    unawaited(syncYouTubeLibrary());
+    notifyListeners();
   }
 
   void deletePlaylist(String playlistId) {
@@ -292,6 +422,24 @@ class PlayerManager extends ChangeNotifier {
     _playlists[idx] = pl.copyWith(songs: [...pl.songs, song]);
     _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
     notifyListeners();
+    if (pl.youtubePlaylistId.isNotEmpty &&
+        song.isYouTubeMusic &&
+        YouTubeMusicAuth().isSignedIn) {
+      unawaited(_youtube.editYouTubePlaylist(
+        playlistId: pl.youtubePlaylistId,
+        videoId: song.youtubeVideoId,
+        add: true,
+      ));
+    }
+  }
+
+  Future<bool> addSongToYouTubePlaylist(String ytPlaylistId, Song song) async {
+    if (!song.isYouTubeMusic || !YouTubeMusicAuth().isSignedIn) return false;
+    return _youtube.editYouTubePlaylist(
+      playlistId: ytPlaylistId,
+      videoId: song.youtubeVideoId,
+      add: true,
+    );
   }
 
   void removeSongFromPlaylist(String playlistId, Song song) {
@@ -303,6 +451,15 @@ class PlayerManager extends ChangeNotifier {
     );
     _saveList(_playlistsKey, _playlists.map((p) => p.toJson()).toList());
     notifyListeners();
+    if (pl.youtubePlaylistId.isNotEmpty &&
+        song.isYouTubeMusic &&
+        YouTubeMusicAuth().isSignedIn) {
+      unawaited(_youtube.editYouTubePlaylist(
+        playlistId: pl.youtubePlaylistId,
+        videoId: song.youtubeVideoId,
+        add: false,
+      ));
+    }
   }
 
   void playNextInQueue(Song song) {
@@ -574,6 +731,9 @@ class PlayerManager extends ChangeNotifier {
       unawaited(_scrobbleService.submitListen(song));
       notifyListeners();
       unawaited(_startPlayback(request, song));
+      if (song.isYouTubeMusic && (queue == null || queue.length <= 1)) {
+        unawaited(_appendUpNextMix(request, song));
+      }
       final nextIndex = _currentIndex + 1;
       if (!_dataSaverMode && !_isShuffling && nextIndex < _queue.length) {
         final next = _queue[nextIndex];
@@ -603,6 +763,23 @@ class PlayerManager extends ChangeNotifier {
     } catch (_) {
       if (request == _playbackRequest) _reportPlaybackError(song);
     }
+  }
+
+  Future<void> _appendUpNextMix(int request, Song seed) async {
+    final mixItems = await _youtube.fetchUpNextMix(
+      seed.youtubeVideoId,
+      fallbackQuery: '${seed.artist} ${seed.title}',
+    );
+    if (request != _playbackRequest || mixItems.isEmpty) return;
+    var added = false;
+    for (final item in mixItems) {
+      final song = item.toSong();
+      if (!_queue.any((existing) => _matchesSong(existing, song))) {
+        _queue.add(song);
+        added = true;
+      }
+    }
+    if (added) notifyListeners();
   }
 
   void _reportPlaybackError(Song song) {

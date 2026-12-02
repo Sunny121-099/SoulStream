@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/song.dart';
+import 'youtube_music_auth.dart';
 import 'youtube_public_client.dart';
 
 class YouTubeVideoItem {
@@ -74,12 +75,352 @@ class YouTubeSearchResult {
   });
 }
 
+class YouTubeHomeShelf {
+  final String title;
+  final List<YouTubeVideoItem> items;
+
+  const YouTubeHomeShelf({
+    required this.title,
+    required this.items,
+  });
+}
+
+class YouTubeSuggestionsResult {
+  final List<String> queries;
+  final List<YouTubeVideoItem> tracks;
+
+  const YouTubeSuggestionsResult({
+    this.queries = const [],
+    this.tracks = const [],
+  });
+}
+
 /// Official YouTube Data API v3, FastAPI companion backend, and oEmbed client.
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
   static const String _backendUrlPref = 'youtube_backend_url';
   static const _webPreview = kIsWeb && kDebugMode;
   static const _previewHost = '127.0.0.1:8765';
+
+  Future<List<YouTubeHomeShelf>> fetchSignedInHomeShelves() async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn) return const [];
+    try {
+      final response = await browseYouTubeMusic('FEmusic_home');
+      if (response.statusCode == 200) {
+        return parseHomeShelves(jsonDecode(response.body));
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static List<YouTubeHomeShelf> parseHomeShelves(Object? data) {
+    final shelves = <YouTubeHomeShelf>[];
+    final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+
+    dynamic read(Object? value, List<Object> path) {
+      for (final key in path) {
+        if (value is Map) {
+          value = value[key];
+        } else if (value is List && key is int && key < value.length) {
+          value = value[key];
+        } else {
+          return null;
+        }
+      }
+      return value;
+    }
+
+    String readRuns(Object? node) {
+      final runs = node is Map ? node['runs'] : null;
+      if (runs is! List) return '';
+      return runs
+          .whereType<Map>()
+          .map((r) => (r['text'] ?? '').toString())
+          .join()
+          .trim();
+    }
+
+    List<YouTubeVideoItem> extractShelfItems(Object? contents) {
+      final items = <String, YouTubeVideoItem>{};
+      for (final item in parseCatalogTracks(contents, fromPlaylist: true)) {
+        items.putIfAbsent(item.videoId, () => item);
+      }
+
+      void visitTwoRow(Object? node) {
+        if (node is List) {
+          for (final child in node) {
+            visitTwoRow(child);
+          }
+          return;
+        }
+        if (node is! Map) return;
+        final twoRow = node['musicTwoRowItemRenderer'];
+        if (twoRow is Map) {
+          final id = read(twoRow, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
+          if (id is String && validId.hasMatch(id)) {
+            final title = readRuns(twoRow['title']);
+            if (title.isNotEmpty) {
+              final subtitle = readRuns(twoRow['subtitle']);
+              final thumbs = read(twoRow, [
+                'thumbnailRenderer',
+                'musicThumbnailRenderer',
+                'thumbnail',
+                'thumbnails',
+              ]);
+              final image = thumbs is List && thumbs.isNotEmpty
+                  ? read(thumbs.last, ['url'])
+                  : null;
+              items.putIfAbsent(
+                id,
+                () => YouTubeVideoItem(
+                  videoId: id,
+                  title: title,
+                  channelTitle:
+                      subtitle.isNotEmpty ? subtitle : 'YouTube Music',
+                  thumbnailUrl: image is String ? image : '',
+                ),
+              );
+            }
+          }
+          return;
+        }
+        for (final child in node.values) {
+          visitTwoRow(child);
+        }
+      }
+
+      visitTwoRow(contents);
+      return items.values.toList(growable: false);
+    }
+
+    void visitShelves(Object? node) {
+      if (node is List) {
+        for (final child in node) {
+          visitShelves(child);
+        }
+        return;
+      }
+      if (node is! Map) return;
+
+      final carousel = node['musicCarouselShelfRenderer'];
+      if (carousel is Map) {
+        final title = readRuns(read(carousel, [
+          'header',
+          'musicCarouselShelfBasicHeaderRenderer',
+          'title',
+        ]));
+        final items = extractShelfItems(carousel['contents']);
+        if (items.isNotEmpty) {
+          shelves.add(YouTubeHomeShelf(
+            title: title.isNotEmpty ? title : 'Recommended for you',
+            items: items,
+          ));
+        }
+        return;
+      }
+
+      final shelf = node['musicShelfRenderer'];
+      if (shelf is Map) {
+        final title = readRuns(shelf['title']);
+        final items = extractShelfItems(shelf['contents']);
+        if (items.isNotEmpty) {
+          shelves.add(YouTubeHomeShelf(
+            title: title.isNotEmpty ? title : 'Recommended for you',
+            items: items,
+          ));
+        }
+        return;
+      }
+
+      for (final child in node.values) {
+        visitShelves(child);
+      }
+    }
+
+    visitShelves(data);
+    return shelves;
+  }
+
+  Future<List<YouTubeVideoItem>> fetchSignedInLikedSongs() async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn) return const [];
+    try {
+      final response = await browseYouTubeMusic('FEmusic_liked_videos');
+      if (response.statusCode == 200) {
+        final items = parseCatalogTracks(
+          jsonDecode(response.body)['contents'],
+          fromPlaylist: true,
+        );
+        if (items.isNotEmpty) return items;
+      }
+      final fallback = await playlistTracks('VLLM');
+      return fallback.items;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<YouTubePlaylist>> fetchSignedInPlaylists() async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn) return const [];
+    try {
+      final response = await browseYouTubeMusic('FEmusic_liked_playlists');
+      if (response.statusCode == 200) {
+        final playlists = _readPlaylists(jsonDecode(response.body)['contents']);
+        return playlists
+            .where((pl) => pl.id != 'VLLM' && pl.id != 'LM')
+            .toList(growable: false);
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<bool> setVideoLikeStatus(String videoId, {required bool liked}) async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn || videoId.isEmpty) return false;
+    try {
+      final response = await postYouTubeMusic(
+        liked ? 'like/like' : 'like/removelike',
+        {'target': {'videoId': videoId}},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> createYouTubePlaylist(String title) async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn || title.trim().isEmpty) return null;
+    try {
+      final response = await postYouTubeMusic('playlist/create', {
+        'title': title.trim(),
+        'privacyStatus': 'PRIVATE',
+      });
+      if (response.statusCode == 200) {
+        final id = jsonDecode(response.body)['playlistId'];
+        if (id is String && id.isNotEmpty) return id;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> editYouTubePlaylist({
+    required String playlistId,
+    required String videoId,
+    required bool add,
+  }) async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    if (!auth.isSignedIn || playlistId.isEmpty || videoId.isEmpty) {
+      return false;
+    }
+    final cleanId =
+        playlistId.startsWith('VL') ? playlistId.substring(2) : playlistId;
+    try {
+      final response = await postYouTubeMusic('browse/edit_playlist', {
+        'playlistId': cleanId,
+        'actions': [
+          if (add)
+            {'action': 'ACTION_ADD_VIDEO', 'addedVideoId': videoId}
+          else
+            {'action': 'ACTION_REMOVE_VIDEO', 'removedVideoId': videoId},
+        ],
+      });
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<YouTubeSuggestionsResult> searchSuggestions(String query) async {
+    query = query.trim();
+    if (query.isEmpty) return const YouTubeSuggestionsResult();
+    try {
+      final response = await getYouTubeMusicSearchSuggestions(query);
+      if (response.statusCode == 200) {
+        return parseSearchSuggestions(jsonDecode(response.body));
+      }
+    } catch (_) {}
+    return const YouTubeSuggestionsResult();
+  }
+
+  static YouTubeSuggestionsResult parseSearchSuggestions(Object? data) {
+    final queries = <String>[];
+    final seenQueries = <String>{};
+    for (final row in _renderers(data, 'searchSuggestionRenderer')) {
+      final runs = row['suggestion']?['runs'];
+      if (runs is! List) continue;
+      final text = runs
+          .whereType<Map>()
+          .map((r) => (r['text'] ?? '').toString())
+          .join()
+          .trim();
+      if (text.isNotEmpty && seenQueries.add(text.toLowerCase())) {
+        queries.add(text);
+      }
+    }
+    final tracks = parseCatalogTracks(data, fromPlaylist: true);
+    return YouTubeSuggestionsResult(queries: queries, tracks: tracks);
+  }
+
+  Future<List<YouTubeVideoItem>> fetchUpNextMix(
+    String videoId, {
+    String fallbackQuery = '',
+  }) async {
+    if (videoId.isEmpty) return const [];
+    try {
+      final response = await getYouTubeMusicNextMix(videoId);
+      if (response.statusCode == 200) {
+        final mix = parseUpNextMix(jsonDecode(response.body), excludeId: videoId);
+        if (mix.isNotEmpty) return mix;
+      }
+    } catch (_) {}
+
+    if (fallbackQuery.trim().isNotEmpty) {
+      final fallback = await searchCatalog(fallbackQuery);
+      return fallback.items
+          .where((item) => item.videoId != videoId)
+          .take(12)
+          .toList(growable: false);
+    }
+    return const [];
+  }
+
+  static List<YouTubeVideoItem> parseUpNextMix(
+    Object? data, {
+    String excludeId = '',
+  }) {
+    final tracks = <String, YouTubeVideoItem>{};
+    final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+    for (final row in _renderers(data, 'playlistPanelVideoRenderer')) {
+      final id = row['videoId'];
+      if (id is! String || !validId.hasMatch(id) || id == excludeId) continue;
+      final title = _firstRun(row['title']).trim();
+      if (title.isEmpty) continue;
+      final artist = _firstRun(row['longBylineText']).trim().isNotEmpty
+          ? _firstRun(row['longBylineText']).trim()
+          : _firstRun(row['shortBylineText']).trim();
+      final thumbs = row['thumbnail']?['thumbnails'];
+      final url = thumbs is List && thumbs.isNotEmpty ? thumbs.last['url'] : null;
+      tracks.putIfAbsent(
+        id,
+        () => YouTubeVideoItem(
+          videoId: id,
+          title: title,
+          channelTitle: artist.isNotEmpty ? artist : 'YouTube Music',
+          thumbnailUrl: url is String ? url : '',
+        ),
+      );
+    }
+    return tracks.values.toList(growable: false);
+  }
 
   Future<YouTubeSearchResult> searchCatalog(String query) async {
     query = query.trim();

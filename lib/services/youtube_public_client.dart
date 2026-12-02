@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'youtube_music_auth.dart';
+
 String? _catalogVisitor;
 
 Future<http.Response> searchYouTubeMusic(String query,
@@ -21,8 +23,24 @@ Future<http.Response> browseYouTubeMusic(String browseId, {String? params}) =>
       if (params != null) 'params': params,
     });
 
+Future<http.Response> postYouTubeMusic(
+        String endpoint, Map<String, Object?> fields) =>
+    _catalogRequest(endpoint, fields);
+
+Future<http.Response> getYouTubeMusicSearchSuggestions(String input) =>
+    _catalogRequest('music/get_search_suggestions', {'input': input});
+
+Future<http.Response> getYouTubeMusicNextMix(String videoId) =>
+    _catalogRequest('next', {
+      'videoId': videoId,
+      'playlistId': 'RDAMVM$videoId',
+      'isAudioOnly': true,
+    });
+
 Future<http.Response> _catalogRequest(
-    String endpoint, Map<String, String> fields) async {
+    String endpoint, Map<String, Object?> fields) async {
+  final auth = YouTubeMusicAuth();
+  await auth.ensureLoaded();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http
       .post(
@@ -30,6 +48,7 @@ Future<http.Response> _catalogRequest(
         headers: {
           'Content-Type': 'application/json',
           'Origin': 'https://music.youtube.com',
+          ...auth.authHeaders(),
         },
         body: jsonEncode({
           'context': {

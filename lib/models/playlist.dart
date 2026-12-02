@@ -6,23 +6,27 @@ class UserPlaylist {
   final String name;
   final List<Song> songs;
   final DateTime createdAt;
+  final String youtubePlaylistId;
 
   const UserPlaylist({
     required this.id,
     required this.name,
     this.songs = const [],
     required this.createdAt,
+    this.youtubePlaylistId = '',
   });
 
   UserPlaylist copyWith({
     String? name,
     List<Song>? songs,
+    String? youtubePlaylistId,
   }) {
     return UserPlaylist(
       id: id,
       name: name ?? this.name,
       songs: songs ?? this.songs,
       createdAt: createdAt,
+      youtubePlaylistId: youtubePlaylistId ?? this.youtubePlaylistId,
     );
   }
 
@@ -31,6 +35,7 @@ class UserPlaylist {
         'name': name,
         'songs': songs.map((s) => s.toJson()).toList(),
         'createdAt': createdAt.toIso8601String(),
+        if (youtubePlaylistId.isNotEmpty) 'youtubePlaylistId': youtubePlaylistId,
       };
 
   factory UserPlaylist.fromJson(Map<String, dynamic> json) {
@@ -46,6 +51,7 @@ class UserPlaylist {
       songs: parsedSongs,
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ??
           DateTime.now(),
+      youtubePlaylistId: (json['youtubePlaylistId'] ?? '').toString(),
     );
   }
 }

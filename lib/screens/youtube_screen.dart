@@ -1,4 +1,5 @@
 import '../widgets/track_download_button.dart';
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +9,7 @@ import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
 import '../widgets/soulstream_logo.dart';
+import '../widgets/sweet_buttons.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
@@ -31,11 +33,15 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
   String _backendUrl = '';
   bool _isSearching = false;
+  bool _showSuggestions = false;
   int _searchVersion = 0;
   bool _showLyrics = false;
   bool _isLoadingLyrics = false;
   String? _statusMessage;
+  Timer? _searchDebounce;
   YouTubeVideoItem? _activeVideo;
+  List<String> _querySuggestions = [];
+  List<YouTubeVideoItem> _trackSuggestions = [];
   List<YouTubeVideoItem> _results = [];
   LyricsResult _lyrics = const LyricsResult();
 
@@ -57,6 +63,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     widget.searchRequest?.removeListener(_onSearchRequest);
     _playerManager.removeListener(_onPlayerManagerChanged);
     _inputController.dispose();
@@ -124,7 +131,50 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     }
   }
 
+  void _onQueryChanged(String raw) {
+    _searchDebounce?.cancel();
+    final input = raw.trim();
+    if (input.isEmpty) {
+      _searchVersion++;
+      setState(() {
+        _isSearching = false;
+        _showSuggestions = false;
+        _querySuggestions = [];
+        _trackSuggestions = [];
+        _results = [];
+        _statusMessage = null;
+      });
+      return;
+    }
+
+    final version = ++_searchVersion;
+    setState(() {
+      _showSuggestions = true;
+      _showLyrics = false;
+      _isSearching = _results.isEmpty;
+      _statusMessage = null;
+    });
+
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
+      final results = await Future.wait([
+        _apiService.searchSuggestions(input),
+        _apiService.searchCatalog(input),
+      ]);
+      if (!mounted || version != _searchVersion) return;
+      final suggestions = results[0] as YouTubeSuggestionsResult;
+      final searchResult = results[1] as YouTubeSearchResult;
+      setState(() {
+        _isSearching = false;
+        _querySuggestions = suggestions.queries;
+        _trackSuggestions = suggestions.tracks;
+        _results = searchResult.items;
+        _statusMessage = searchResult.items.isEmpty ? searchResult.error : null;
+      });
+    });
+  }
+
   Future<void> _handleSubmit(String rawInput) async {
+    _searchDebounce?.cancel();
     final input = rawInput.trim();
     if (input.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -132,6 +182,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     final version = ++_searchVersion;
     setState(() {
       _isSearching = true;
+      _showSuggestions = false;
       _showLyrics = false;
       _statusMessage = null;
     });
@@ -299,20 +350,32 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF06060A),
+      backgroundColor: Colors.black,
       appBar: AppBar(
         title: const Text(
           'Search',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+          ),
         ),
-        backgroundColor: Colors.transparent,
+        backgroundColor: Colors.black,
         elevation: 0,
         leading: widget.onBack == null
             ? const Center(child: SoulStreamLogo(size: 32))
-            : BackButton(onPressed: widget.onBack),
+            : Container(
+                margin: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF18181D),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: BackButton(onPressed: widget.onBack, color: Colors.white),
+              ),
         actions: [
           IconButton(
-            icon: Icon(
+            icon: const Icon(
               Icons.settings_outlined,
               color: Colors.white70,
             ),
@@ -327,7 +390,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           return Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
                 child: ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _inputController,
                   builder: (context, value, _) {
@@ -335,23 +398,31 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       controller: _inputController,
                       style: const TextStyle(color: Colors.white),
                       textInputAction: TextInputAction.search,
+                      onChanged: _onQueryChanged,
                       onSubmitted: _handleSubmit,
                       decoration: InputDecoration(
-                        hintText: 'Search songs or artists',
-                        hintStyle: TextStyle(color: Colors.grey[500], fontSize: 13),
+                        hintText: 'Artists, Songs, Lyrics and More',
+                        hintStyle: const TextStyle(
+                            color: Colors.white54, fontSize: 14),
                         prefixIcon: IconButton(
                           tooltip: 'Search',
-                          icon: const Icon(Icons.search_rounded, color: Colors.white70),
+                          icon: const Icon(Icons.search_rounded,
+                              color: Colors.white70),
                           onPressed: () => _handleSubmit(value.text),
                         ),
                         suffixIcon: value.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.clear, color: Colors.grey),
+                                icon: const Icon(Icons.clear,
+                                    color: Colors.white60),
                                 onPressed: () {
+                                  _searchDebounce?.cancel();
                                   _inputController.clear();
                                   _searchVersion++;
                                   setState(() {
                                     _isSearching = false;
+                                    _showSuggestions = false;
+                                    _querySuggestions = [];
+                                    _trackSuggestions = [];
                                     _statusMessage = null;
                                     _results = [];
                                   });
@@ -359,12 +430,19 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                               )
                             : null,
                         filled: true,
-                        fillColor: Colors.grey[900],
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide.none,
+                        fillColor: const Color(0xFF18181C),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(999),
+                          borderSide: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.08)),
                         ),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(999),
+                          borderSide: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.24)),
+                        ),
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 12),
                       ),
                     );
                   },
@@ -418,17 +496,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                         tooltip: 'Open in YouTube Music',
                         onPressed: () => _openInYouTubeMusic(_activeVideo!),
                       ),
-                      IconButton(
-                        icon: Icon(
-                          _playerManager.isFavorite(_activeVideo!.toSong())
-                              ? Icons.favorite
-                              : Icons.favorite_border,
-                          color: _playerManager.isFavorite(_activeVideo!.toSong())
-                              ? Colors.redAccent
-                              : Colors.white70,
-                        ),
-                        tooltip: 'Save to Favorites',
-                        onPressed: () =>
+                      SweetHeartButton(
+                        isFavorite: _playerManager.isFavorite(_activeVideo!.toSong()),
+                        inactiveColor: Colors.white70,
+                        onToggle: () =>
                             _playerManager.toggleFavorite(_activeVideo!.toSong()),
                       ),
                       IconButton(
@@ -484,135 +555,320 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                     ),
                   ),
                 Expanded(
-                  child: _isSearching
+                  child: _isSearching && _results.isEmpty && _querySuggestions.isEmpty
                       ? const Center(
                           child: CircularProgressIndicator(color: Colors.redAccent),
                         )
-                      : _results.isEmpty
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 28),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.smart_display_outlined,
-                                      size: 64,
-                                      color: Colors.grey[700],
-                                    ),
-                                    const SizedBox(height: 14),
-                                    const Text(
-                                      'Find a song',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      'Search the YouTube Music catalog.',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(color: Colors.grey[400], fontSize: 13),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : ListView.builder(
-                              itemCount: _results.length,
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                              itemBuilder: (context, index) {
-                                final item = _results[index];
-                                final song = item.toSong();
-                                final isCurrent = _playerManager.isCurrentSong(song) ||
-                                    _activeVideo?.videoId == item.videoId;
-                                final isFav = _playerManager.isFavorite(song);
-
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  decoration: BoxDecoration(
-                                    color: isCurrent
-                                        ? Colors.redAccent.withValues(alpha: 0.18)
-                                        : Colors.grey.shade900.withValues(alpha: 0.65),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: isCurrent
-                                        ? Border.all(
-                                            color: Colors.redAccent.withValues(alpha: 0.5),
-                                          )
-                                        : null,
-                                  ),
-                                  child: ListTile(
-                                    leading: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
-                                        item.defaultThumbnail,
-                                        width: 64,
-                                        height: 48,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => Container(
-                                          width: 64,
-                                          height: 48,
-                                          color: Colors.grey[800],
-                                          child: const Icon(
-                                            Icons.smart_display,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    title: Text(
-                                      item.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isCurrent ? Colors.redAccent : Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      item.channelTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.grey[400],
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                      : (_results.isEmpty &&
+                              _querySuggestions.isEmpty &&
+                              _trackSuggestions.isEmpty)
+                          ? (_playerManager.recentSearchPlays.isEmpty
+                              ? Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 28),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
-                                        TrackDownloadButton(song: song),
-                                        IconButton(
-                                          icon: Icon(
-                                            isFav ? Icons.favorite : Icons.favorite_border,
-                                            color: isFav ? Colors.redAccent : Colors.grey[500],
-                                            size: 20,
-                                          ),
-                                          onPressed: () => _playerManager.toggleFavorite(song),
+                                        Icon(
+                                          Icons.smart_display_outlined,
+                                          size: 64,
+                                          color: Colors.grey[700],
                                         ),
-                                        IconButton(
-                                          icon: const Icon(
-                                            Icons.playlist_add,
-                                            color: Colors.white70,
-                                            size: 20,
+                                        const SizedBox(height: 14),
+                                        const Text(
+                                          'Find a song',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 16,
                                           ),
-                                          onPressed: () => showPlaylistPicker(
-                                            context,
-                                            _playerManager,
-                                            song,
-                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          'Start typing for live YouTube Music suggestions & songs.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: Colors.grey[400],
+                                              fontSize: 13),
                                         ),
                                       ],
                                     ),
-                                    onTap: () => _playerManager.playSong(
-                                      song,
-                                      queue: _results.map((track) => track.toSong()).toList(),
-                                    ),
                                   ),
-                                );
-                              },
+                                )
+                              : ListView(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          8, 6, 4, 8),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          const Text(
+                                            'PLAYED FROM SEARCH',
+                                            style: TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 1.0,
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: _playerManager
+                                                .clearSearchPlays,
+                                            child: const Text(
+                                              'Clear',
+                                              style: TextStyle(
+                                                  color: Colors.white54,
+                                                  fontSize: 12),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    for (final song
+                                        in _playerManager.recentSearchPlays)
+                                      Container(
+                                        margin:
+                                            const EdgeInsets.only(bottom: 6),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              _playerManager.isCurrentSong(song)
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.1)
+                                                  : const Color(0xFF141418),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.06)),
+                                        ),
+                                        child: ListTile(
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 8, vertical: 2),
+                                          leading: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            child: song.imageUrl
+                                                    .startsWith('http')
+                                                ? Image.network(
+                                                    song.imageUrl,
+                                                    width: 52,
+                                                    height: 52,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder:
+                                                        (_, __, ___) =>
+                                                            Container(
+                                                      width: 52,
+                                                      height: 52,
+                                                      color: const Color(
+                                                          0xFF18181D),
+                                                      child: const Icon(
+                                                          Icons
+                                                              .music_note_rounded,
+                                                          color:
+                                                              Colors.white54),
+                                                    ),
+                                                  )
+                                                : Container(
+                                                    width: 52,
+                                                    height: 52,
+                                                    color:
+                                                        const Color(0xFF18181D),
+                                                    child: const Icon(
+                                                        Icons
+                                                            .music_note_rounded,
+                                                        color: Colors.white54),
+                                                  ),
+                                          ),
+                                          title: Text(
+                                            song.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          subtitle: Text(
+                                            song.artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                          trailing: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              SweetHeartButton(
+                                                compact: true,
+                                                size: 20,
+                                                isFavorite: _playerManager
+                                                    .isFavorite(song),
+                                                inactiveColor: Colors.white54,
+                                                onToggle: () => _playerManager
+                                                    .toggleFavorite(song),
+                                              ),
+                                              IconButton(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  color: Colors.white38,
+                                                  size: 18,
+                                                ),
+                                                onPressed: () => _playerManager
+                                                    .removeSearchPlay(song),
+                                              ),
+                                            ],
+                                          ),
+                                          onTap: () {
+                                            _playerManager
+                                                .recordSearchPlay(song);
+                                            _playerManager.playSong(song);
+                                          },
+                                        ),
+                                      ),
+                                  ],
+                                ))
+                          : ListView(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                              children: [
+                                if (_showSuggestions && _querySuggestions.isNotEmpty) ...[
+                                  for (final suggestion in _querySuggestions.take(5))
+                                    ListTile(
+                                      dense: true,
+                                      leading: const Icon(Icons.search_rounded,
+                                          color: Colors.white60, size: 20),
+                                      title: Text(
+                                        suggestion,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(color: Colors.white),
+                                      ),
+                                      trailing: IconButton(
+                                        icon: const Icon(Icons.north_west,
+                                            color: Colors.white54, size: 18),
+                                        onPressed: () {
+                                          _inputController.text = suggestion;
+                                          _inputController.selection =
+                                              TextSelection.fromPosition(
+                                            TextPosition(offset: suggestion.length),
+                                          );
+                                          _onQueryChanged(suggestion);
+                                        },
+                                      ),
+                                      onTap: () {
+                                        _inputController.text = suggestion;
+                                        _handleSubmit(suggestion);
+                                      },
+                                    ),
+                                  const Divider(color: Colors.white12, height: 12),
+                                ],
+                                for (final item in (_results.isNotEmpty
+                                    ? _results
+                                    : _trackSuggestions))
+                                  Builder(builder: (context) {
+                                    final song = item.toSong();
+                                    final isCurrent =
+                                        _playerManager.isCurrentSong(song) ||
+                                            _activeVideo?.videoId == item.videoId;
+                                    final isFav = _playerManager.isFavorite(song);
+
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 6),
+                                      decoration: BoxDecoration(
+                                        color: isCurrent
+                                            ? Colors.white.withValues(alpha: 0.1)
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: ListTile(
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 2),
+                                        leading: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          child: Image.network(
+                                            item.defaultThumbnail,
+                                            width: 52,
+                                            height: 52,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) =>
+                                                Container(
+                                              width: 52,
+                                              height: 52,
+                                              color: const Color(0xFF18181D),
+                                              child: const Icon(
+                                                Icons.music_note_rounded,
+                                                color: Colors.white54,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        title: Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: isCurrent
+                                                ? Colors.redAccent
+                                                : Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          item.channelTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.grey[400],
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            TrackDownloadButton(song: song),
+                                            SweetHeartButton(
+                                              compact: true,
+                                              size: 20,
+                                              isFavorite: isFav,
+                                              inactiveColor: Colors.white54,
+                                              onToggle: () =>
+                                                  _playerManager.toggleFavorite(song),
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.playlist_add,
+                                                color: Colors.white70,
+                                                size: 20,
+                                              ),
+                                              onPressed: () => showPlaylistPicker(
+                                                context,
+                                                _playerManager,
+                                                song,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        onTap: () {
+                                          _playerManager.recordSearchPlay(song);
+                                          _playerManager.playSong(song);
+                                        },
+                                      ),
+                                    );
+                                  }),
+                              ],
                             ),
                 ),
               ],
