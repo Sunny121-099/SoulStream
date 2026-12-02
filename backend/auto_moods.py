@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from collections import deque
 from time import monotonic
@@ -9,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+log = logging.getLogger("uvicorn.error")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, debug=False)
 app.add_middleware(
     CORSMiddleware,
@@ -127,7 +129,11 @@ async def ask_gemini(request: Request, prompt: str, *, json_response: bool = Fal
             return "".join(
                 part.get("text", "") for part in parts if not part.get("thought")
             ).strip()
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except httpx.HTTPStatusError as error:
+        log.warning("Gemini returned HTTP %d", error.response.status_code)
+        raise HTTPException(502, "Auto Moods AI is unavailable") from None
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+        log.warning("Gemini request failed with %s", type(error).__name__)
         raise HTTPException(502, "Auto Moods AI is unavailable") from None
 
 
