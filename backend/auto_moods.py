@@ -130,7 +130,21 @@ async def ask_gemini(request: Request, prompt: str, *, json_response: bool = Fal
                 part.get("text", "") for part in parts if not part.get("thought")
             ).strip()
     except httpx.HTTPStatusError as error:
-        log.warning("Gemini returned HTTP %d", error.response.status_code)
+        category = "upstream rejection"
+        if error.response.status_code == 400:
+            try:
+                message = error.response.json()["error"]["message"].lower()
+                if "location" in message or "region" in message or "country" in message:
+                    category = "location restriction"
+                elif "api key" in message:
+                    category = "API key rejected"
+                elif "billing" in message or "paid tier" in message:
+                    category = "billing restriction"
+                elif "thinking" in message or "schema" in message:
+                    category = "generation configuration rejected"
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        log.warning("Gemini returned HTTP %d (%s)", error.response.status_code, category)
         raise HTTPException(502, "Auto Moods AI is unavailable") from None
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         log.warning("Gemini request failed with %s", type(error).__name__)
