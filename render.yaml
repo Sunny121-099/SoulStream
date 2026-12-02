@@ -1,9 +1,9 @@
 services:
   - type: web
-    name: soulstream-auto-moods
+    name: soulstream-auto-moods-api
     runtime: python
     plan: free
-    region: singapore
+    region: oregon
     branch: soulstream-render
     rootDir: backend
     autoDeployTrigger: off
