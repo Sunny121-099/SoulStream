@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: soulstream-auto-moods
+    runtime: python
+    plan: free
+    region: singapore
+    branch: soulstream-render
+    rootDir: backend
+    autoDeployTrigger: off
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn auto_moods:app --host 0.0.0.0 --port $PORT --no-proxy-headers --no-access-log --limit-concurrency 64
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
