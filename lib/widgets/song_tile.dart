@@ -5,6 +5,7 @@ import '../services/player_manager.dart';
 import 'playlist_picker.dart';
 import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
+import 'track_download_button.dart';
 
 /// Shared album art thumbnail with clean fallback for offline or missing artwork.
 class ArtworkThumb extends StatelessWidget {
@@ -81,8 +82,7 @@ class SongTile extends StatelessWidget {
   void _showSongMenu(BuildContext context) {
     final isFav = playerManager.isFavorite(song);
     final downloadService = DownloadService();
-    final canDownload =
-        !song.isAsset && !song.isLiveRadio && !song.isYouTube && !song.isLocalDevice;
+    final canDownload = downloadService.canSaveTrack(song);
     final isDownloaded = downloadService.isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
@@ -143,7 +143,16 @@ class SongTile extends StatelessWidget {
                   showPlaylistPicker(context, playerManager, song);
                 },
               ),
-              if (canDownload)
+              if (song.isYouTubeMusic)
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome_outlined, color: Colors.white),
+                  title: const Text('Start song mix', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    playerManager.playSong(song);
+                  },
+                ),
+              if (canDownload || isDownloaded)
                 ListTile(
                   leading: Icon(
                     isDownloaded ? Icons.download_done : Icons.download_outlined,
@@ -162,24 +171,8 @@ class SongTile extends StatelessWidget {
                           SnackBar(content: Text('Removed "${song.title}" download')),
                         );
                       }
-                    } else {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Downloading "${song.title}"...')),
-                        );
-                      }
-                      final ok = await downloadService.downloadSong(song);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ok
-                                  ? 'Saved "${song.title}" for offline playback'
-                                  : 'Download failed for "${song.title}"',
-                            ),
-                          ),
-                        );
-                      }
+                    } else if (context.mounted) {
+                      await downloadTrack(context, song);
                     }
                   },
                 ),

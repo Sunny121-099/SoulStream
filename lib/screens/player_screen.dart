@@ -6,6 +6,7 @@ import '../services/download_service.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/audio_quality_tile.dart';
 import '../widgets/sweet_buttons.dart';
 import '../widgets/track_download_button.dart';
 import '../widgets/track_slider.dart';
@@ -239,11 +240,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ),
                 ),
                 const SizedBox(height: 14),
-                _StatRow('Source', isOffline ? 'Downloaded Offline' : song.displaySource),
+                _StatRow('Source', isOffline
+                    ? 'Offline · ${playerManager.streamSource ?? song.displaySource}'
+                    : playerManager.streamSource ?? song.displaySource),
                 _StatRow('Codec', playerManager.streamCodec ?? 'Unavailable'),
                 _StatRow('Bitrate', playerManager.streamBitrate == null
                     ? 'Unavailable'
                     : '${(playerManager.streamBitrate! / 1000).round()} kbps'),
+                if (playerManager.streamBitDepth case final depth?)
+                  _StatRow('Bit depth', '$depth-bit'),
+                if (playerManager.streamSampleRate case final rate?)
+                  _StatRow('Sample rate', '${rate / 1000} kHz'),
                 _StatRow('Track ID', song.id.isEmpty ? 'N/A' : song.id),
                 _StatRow(
                   'Duration',
@@ -720,8 +727,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           border: Border.all(
                               color: Colors.white.withValues(alpha: 0.12)),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceAround,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             _UtilityButton(
                               icon: Icons.chat_bubble_outline_rounded,
@@ -734,6 +742,25 @@ class _PlayerScreenState extends State<PlayerScreen>
                               },
                             ),
                             TrackDownloadButton(song: song),
+                            if (song.isYouTubeMusic)
+                              _UtilityButton(
+                                icon: Icons.high_quality_outlined,
+                                label: 'Quality',
+                                active: false,
+                                accent: Colors.white,
+                                onTap: () => showModalBottomSheet<void>(
+                                  context: context,
+                                  builder: (context) => const SafeArea(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        AudioQualityTile(),
+                                        AudioQualityTile(forDownloads: true),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             _UtilityButton(
                               icon: Icons.tune_rounded,
                               label: 'Settings',

@@ -5,6 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+Future<Map<String, String>> youtubeMusicCatalogHeaders() async {
+  final auth = YouTubeMusicAuth();
+  await auth.ensureLoaded();
+  return auth.authHeaders();
+}
+
 /// Manages the user's in-app YouTube Music web session cookies and SAPISIDHASH auth.
 class YouTubeMusicAuth extends ChangeNotifier {
   static final YouTubeMusicAuth _instance = YouTubeMusicAuth._internal();

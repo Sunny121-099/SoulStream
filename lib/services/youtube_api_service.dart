@@ -12,12 +12,14 @@ class YouTubeVideoItem {
   final String title;
   final String channelTitle;
   final String thumbnailUrl;
+  final Duration duration;
 
   const YouTubeVideoItem({
     required this.videoId,
     required this.title,
     required this.channelTitle,
     required this.thumbnailUrl,
+    this.duration = Duration.zero,
   });
 
   String get defaultThumbnail {
@@ -45,7 +47,7 @@ class YouTubeVideoItem {
         album: '',
         imageUrl: defaultThumbnail,
         audioUrl: 'https://music.youtube.com/watch?v=$videoId',
-        duration: Duration.zero,
+        duration: duration,
         sourceName: 'YouTube Music',
         youtubeVideoId: videoId,
       );
@@ -55,6 +57,7 @@ class YouTubeVideoItem {
         title: song.title,
         channelTitle: song.artist,
         thumbnailUrl: song.imageUrl,
+        duration: song.duration,
       );
 }
 
@@ -102,17 +105,32 @@ class YouTubeApiService {
   static const _webPreview = kIsWeb && kDebugMode;
   static const _previewHost = '127.0.0.1:8765';
 
-  Future<List<YouTubeHomeShelf>> fetchSignedInHomeShelves() async {
+  Future<List<YouTubeHomeShelf>> fetchHomeShelves() async {
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
-    if (!auth.isSignedIn) return const [];
     try {
-      final response = await browseYouTubeMusic('FEmusic_home');
-      if (response.statusCode == 200) {
-        return parseHomeShelves(jsonDecode(response.body));
-      }
+      final contents = await _browseCatalog('FEmusic_home',
+          usePreview: !auth.isSignedIn);
+      return parseHomeShelves(contents);
     } catch (_) {}
     return const [];
+  }
+
+  Future<YouTubeSearchResult> trendingTracks() async {
+    try {
+      final contents = await _browseCatalog('FEmusic_charts');
+      final tracks = parseCatalogTracks(contents, fromPlaylist: true);
+      if (tracks.isNotEmpty) return YouTubeSearchResult(items: tracks);
+      final playlists = _readPlaylists(contents);
+      if (playlists.isNotEmpty) {
+        final regional = playlists.where((playlist) =>
+            playlist.title.toLowerCase().contains('india')).firstOrNull;
+        final chart = regional ?? playlists.first;
+        final result = await playlistTracks(chart.id);
+        if (result.items.isNotEmpty) return result;
+      }
+    } catch (_) {}
+    return const YouTubeSearchResult();
   }
 
   static List<YouTubeHomeShelf> parseHomeShelves(Object? data) {
@@ -376,7 +394,10 @@ class YouTubeApiService {
   }) async {
     if (videoId.isEmpty) return const [];
     try {
-      final response = await getYouTubeMusicNextMix(videoId);
+      final response = _webPreview
+          ? await http.get(Uri.http(_previewHost, '/next', {'id': videoId}))
+              .timeout(const Duration(seconds: 10))
+          : await getYouTubeMusicNextMix(videoId);
       if (response.statusCode == 200) {
         final mix = parseUpNextMix(jsonDecode(response.body), excludeId: videoId);
         if (mix.isNotEmpty) return mix;
@@ -416,10 +437,14 @@ class YouTubeApiService {
           title: title,
           channelTitle: artist.isNotEmpty ? artist : 'YouTube Music',
           thumbnailUrl: url is String ? url : '',
+          duration: _parseTrackDuration(_firstRun(row['lengthText'])),
         ),
       );
     }
-    return tracks.values.toList(growable: false);
+    for (final item in parseCatalogTracks(data, fromPlaylist: true)) {
+      if (item.videoId != excludeId) tracks.putIfAbsent(item.videoId, () => item);
+    }
+    return tracks.values.take(20).toList(growable: false);
   }
 
   Future<YouTubeSearchResult> searchCatalog(String query) async {
@@ -448,8 +473,9 @@ class YouTubeApiService {
     );
   }
 
-  Future<Object?> _browseCatalog(String id, {String? params}) async {
-    final response = _webPreview
+  Future<Object?> _browseCatalog(String id,
+      {String? params, bool usePreview = true}) async {
+    final response = _webPreview && usePreview
         ? await http
             .get(Uri.http(_previewHost, '/browse', {
               'id': id,
@@ -526,6 +552,17 @@ class YouTubeApiService {
         yield* _renderers(value, key);
       }
     }
+  }
+
+  static Duration _parseTrackDuration(String text) {
+    final clock = text.trim();
+    if (!RegExp(r'^\d{1,3}(?::[0-5]\d){1,2}$').hasMatch(clock)) {
+      return Duration.zero;
+    }
+    final seconds = clock
+        .split(':')
+        .fold(0, (total, part) => total * 60 + int.parse(part));
+    return Duration(seconds: seconds);
   }
 
   static String _firstRun(dynamic value) {
@@ -648,6 +685,10 @@ class YouTubeApiService {
         final image = images is List && images.isNotEmpty
             ? read(images.last, ['url'])
             : null;
+        final length = read(row, [
+          'fixedColumns', 0, 'musicResponsiveListItemFixedColumnRenderer', 'text',
+        ]);
+        final duration = _parseTrackDuration(_firstRun(length));
         tracks.putIfAbsent(
             id,
             () => YouTubeVideoItem(
@@ -657,6 +698,7 @@ class YouTubeApiService {
                       ? artist
                       : 'YouTube Music',
                   thumbnailUrl: image is String ? image : '',
+                  duration: duration,
                 ));
       }
     }
@@ -720,10 +762,18 @@ class YouTubeApiService {
   }
 
   /// Resolves the direct audio stream URL for a given video ID.
-  Future<void> warmPreviewStream(String videoId) async {
-    if (!_webPreview || videoId.isEmpty) return;
+  Future<void> warmPreviewStream(String videoId, {bool lowQuality = false}) async {
+    if (videoId.isEmpty || (kIsWeb && !_webPreview)) return;
     try {
-      final uri = Uri.http(_previewHost, '/audio', {'id': videoId});
+      if (!_webPreview) {
+        await getAudioFormat(videoId,
+            musicCatalog: true, lowQuality: lowQuality);
+        return;
+      }
+      final uri = Uri.http(_previewHost, '/audio', {
+        'id': videoId,
+        if (lowQuality) 'quality': 'low',
+      });
       await http.get(uri,
           headers: {'Range': 'bytes=0-0'}).timeout(const Duration(seconds: 36));
     } catch (_) {
@@ -738,27 +788,38 @@ class YouTubeApiService {
           .toString();
 
   Future<ResolvedAudio?> getAudioFormat(String videoId,
-      {bool musicCatalog = false}) async {
+      {bool musicCatalog = false,
+      bool lowQuality = false,
+      bool catalogFallbackOnly = false}) async {
     if (_webPreview) {
       return (
-        uri: Uri.http(_previewHost, '/audio', {'id': videoId}),
+        uri: Uri.http(_previewHost, '/audio', {
+          'id': videoId,
+          if (lowQuality) 'quality': 'low',
+        }),
         bitrate: null,
         codec: null
       );
     }
-    if (musicCatalog && !kIsWeb) {
+    if (musicCatalog && !kIsWeb && !catalogFallbackOnly) {
       try {
-        return await resolveCatalogAudio(videoId);
-      } catch (_) {
-        // Keep the existing extractor available for tracks with other formats.
-      }
+        return await resolveCatalogAudio(videoId, lowQuality: lowQuality);
+      } catch (_) {}
     }
     try {
-      return await resolveYouTubeFormat(videoId);
+      return await resolveYouTubeFormat(videoId, lowQuality: lowQuality);
     } catch (_) {
-      return null;
+      if (!kIsWeb && !catalogFallbackOnly && !musicCatalog) {
+        try {
+          return await resolveCatalogAudio(videoId, lowQuality: lowQuality);
+        } catch (_) {}
+      }
     }
+    return null;
   }
+
+  void invalidateAudio(String videoId, {required bool lowQuality}) =>
+      forgetYouTubeFormat(videoId, lowQuality: lowQuality);
 
   /// Extracts an 11-character YouTube video ID from URLs or direct IDs.
   static String? extractVideoId(String input) {

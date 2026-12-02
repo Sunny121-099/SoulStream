@@ -53,6 +53,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   static const _searchIndex = 4;
   int _lastTab = 0;
   final _searchRequest = ValueNotifier<String?>(null);
+  final _homeNav = GlobalKey<NavigatorState>();
+  final _exploreNav = GlobalKey<NavigatorState>();
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _playbackNotice;
 
   void _browse([String? query]) {
     _searchRequest.value = null;
@@ -79,9 +82,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final error = _playerManager.playbackError;
     if (error != null && mounted) {
       final song = _playerManager.currentSong;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
+      final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+      final notice = messenger.showSnackBar(SnackBar(
           content: Text(error),
           action: song?.isYouTubeMusic == true
               ? SnackBarAction(
@@ -93,7 +95,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 )
               : null,
         ));
+      _playbackNotice = notice;
+      notice.closed.then((_) {
+        if (identical(_playbackNotice, notice)) _playbackNotice = null;
+      });
       _playerManager.clearError();
+    } else if (mounted && _playbackNotice != null && _playerManager.isLoadingTrack) {
+      _playbackNotice = null;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
     }
   }
 
@@ -119,8 +128,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         body: IndexedStack(
           index: _currentIndex,
           children: [
-            IndiaMusicScreen(onSearch: _browse),
-            const IndiaExploreScreen(),
+            _tabNavigator(0, _homeNav, IndiaMusicScreen(onSearch: _browse)),
+            _tabNavigator(1, _exploreNav, const IndiaExploreScreen()),
             const LibraryScreen(),
             const SettingsScreen(),
             YouTubeScreen(
@@ -142,6 +151,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           ? _lastTab
                           : _currentIndex,
                       onSelected: (index) {
+                        if (index == _currentIndex) {
+                          final nav = index == 0 ? _homeNav
+                              : index == 1 ? _exploreNav : null;
+                          nav?.currentState?.popUntil((route) => route.isFirst);
+                        }
                         setState(() {
                           _currentIndex = index;
                         });
@@ -150,6 +164,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   ],
                 ),
               ),
+      ),
+    );
+  }
+
+  Widget _tabNavigator(int index, GlobalKey<NavigatorState> key, Widget root) {
+    return NavigatorPopHandler<Object?>(
+      enabled: _currentIndex == index,
+      onPopWithResult: (result) => key.currentState?.maybePop(result),
+      child: Navigator(
+        key: key,
+        onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => root),
       ),
     );
   }

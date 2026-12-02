@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
+import '../services/audio_sources.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_music_auth.dart';
+import '../widgets/audio_quality_tile.dart';
 import 'youtube_music_signin_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -14,6 +16,7 @@ class SettingsScreen extends StatelessWidget {
     final player = PlayerManager();
     final ytmAuth = YouTubeMusicAuth();
     final haptics = AppHaptics();
+    final audioSources = AudioSources.instance;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -28,7 +31,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([player, ytmAuth, haptics]),
+        listenable: Listenable.merge([player, ytmAuth, haptics, audioSources]),
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
           children: [
@@ -64,14 +67,8 @@ class SettingsScreen extends StatelessWidget {
               ),
             ]),
             _section(context, 'STREAMING', [
-              const ListTile(
-                leading:
-                    Icon(Icons.high_quality_outlined, color: Colors.white),
-                title: Text('Audio quality',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('Best available from the source',
-                    style: TextStyle(color: Colors.white54)),
-              ),
+              const AudioQualityTile(),
+              const AudioQualityTile(forDownloads: true),
               SwitchListTile(
                 secondary: const Icon(Icons.data_saver_on_outlined,
                     color: Colors.white),
@@ -82,6 +79,20 @@ class SettingsScreen extends StatelessWidget {
                 value: player.dataSaverMode,
                 onChanged: (_) => player.toggleDataSaverMode(),
               ),
+            ]),
+            _section(context, 'AUDIO SOURCES', [
+              for (final type in AudioEndpoint.values)
+                ListTile(
+                  leading: const Icon(Icons.dns_outlined, color: Colors.white),
+                  title: Text(type.label,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(audioSources.endpoint(type)?.host ??
+                      'Add a server to enable this source',
+                      style: const TextStyle(color: Colors.white54)),
+                  trailing: const Icon(Icons.chevron_right_rounded,
+                      color: Colors.white54),
+                  onTap: () => _editAudioEndpoint(context, audioSources, type),
+                ),
             ]),
             _section(context, 'PLAYBACK', [
               ListTile(
@@ -243,6 +254,51 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _editAudioEndpoint(
+      BuildContext context, AudioSources sources, AudioEndpoint type) async {
+    final form = GlobalKey<FormState>();
+    var input = sources.endpoint(type)?.toString() ?? '';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(type.label),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: input,
+            decoration: const InputDecoration(
+              labelText: 'Server URL',
+              helperText: 'Leave blank to disable this source.',
+            ),
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: (value) => input = value,
+            validator: (value) {
+              final address = value?.trim() ?? '';
+              if (address.isEmpty || AudioSources.parseEndpoint(address) != null) {
+                return null;
+              }
+              return 'Enter an HTTPS URL or localhost address.';
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.of(context).pop(true);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) await sources.setEndpoint(type, AudioSources.parseEndpoint(input));
   }
 
   Widget _section(BuildContext context, String title, List<Widget> controls) {

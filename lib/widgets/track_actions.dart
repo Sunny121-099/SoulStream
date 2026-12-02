@@ -1,0 +1,77 @@
+import 'package:flutter/material.dart';
+
+import '../models/song.dart';
+import '../services/download_service.dart';
+import '../services/player_manager.dart';
+import 'playlist_picker.dart';
+import 'track_download_button.dart';
+
+enum _TrackAction { download, favorite, playlist, queue, mix }
+
+class TrackActions extends StatelessWidget {
+  const TrackActions({super.key, required this.song});
+
+  final Song song;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = PlayerManager();
+    final downloads = DownloadService();
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (context, _) {
+        final active = downloads.isDownloading(song);
+        final saved = downloads.isDownloaded(song);
+        return PopupMenuButton<_TrackAction>(
+          tooltip: 'More options for ${song.title}',
+          icon: active
+              ? SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(
+                      value: downloads.progress(song), strokeWidth: 2),
+                )
+              : const Icon(Icons.more_vert_rounded),
+          itemBuilder: (context) => [
+            if (downloads.canSaveTrack(song) || saved)
+              PopupMenuItem(
+                value: _TrackAction.download,
+                enabled: !active && !saved,
+                child: Text(saved
+                    ? 'Saved offline'
+                    : active
+                        ? 'Downloading…'
+                        : 'Download'),
+              ),
+            PopupMenuItem(
+              value: _TrackAction.favorite,
+              child: Text(player.isFavorite(song)
+                  ? 'Remove from Favorites'
+                  : 'Add to Favorites'),
+            ),
+            const PopupMenuItem(
+                value: _TrackAction.playlist, child: Text('Add to playlist')),
+            const PopupMenuItem(
+                value: _TrackAction.queue, child: Text('Add to queue')),
+            if (song.isYouTubeMusic)
+              const PopupMenuItem(
+                  value: _TrackAction.mix, child: Text('Start song mix')),
+          ],
+          onSelected: (action) {
+            switch (action) {
+              case _TrackAction.download:
+                downloadTrack(context, song);
+              case _TrackAction.favorite:
+                player.toggleFavorite(song);
+              case _TrackAction.playlist:
+                showPlaylistPicker(context, player, song);
+              case _TrackAction.queue:
+                player.addToQueue(song);
+              case _TrackAction.mix:
+                player.playSong(song);
+            }
+          },
+        );
+      },
+    );
+  }
+}

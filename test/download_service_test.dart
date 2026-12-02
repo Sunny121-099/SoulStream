@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
+import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
 
 void main() {
@@ -66,5 +67,73 @@ void main() {
               return http.Response('<html></html>', 200,
                   headers: {'content-type': 'text/html'});
             }));
+  });
+
+  test('Saves provider audio under the YouTube Music song identity', () async {
+    final dir =
+        await Directory.systemTemp.createTemp('soulstream-provider-test');
+    addTearDown(() => dir.delete(recursive: true));
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.soulstream.app/local_audio'),
+      (_) async => dir.path,
+    );
+    final sources = AudioSources.instance;
+    await sources.setEndpoint(
+        AudioEndpoint.spotiflac, Uri.https('addon.example'));
+    const song = Song(
+      id: 'yt_download',
+      title: 'Matched Song',
+      artist: 'Matched Artist',
+      album: '',
+      imageUrl: '',
+      audioUrl: 'https://music.youtube.com/watch?v=12345678901',
+      duration: Duration(seconds: 120),
+      youtubeVideoId: '12345678901',
+    );
+    final validAudio = [0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0];
+    final requests = <String>[];
+    await http.runWithClient(() async {
+      final downloads = DownloadService();
+      expect(await downloads.downloadMusicTrack(song), isTrue);
+      final saved =
+          downloads.downloads.singleWhere((item) => item.id == song.id);
+      expect(saved.sourceName, 'TIDAL');
+      expect(saved.title, song.title);
+      expect(downloads.resolveLocalPath(song), saved.audioUrl);
+      expect(await File(saved.audioUrl).readAsBytes(), validAudio);
+      expect(dir.listSync().length, 1);
+      expect(downloads.active, isEmpty);
+      await downloads.removeDownload(song);
+    },
+        () => MockClient((request) async {
+              final path = request.url.path;
+              requests.add(path);
+              switch (path) {
+                case '/search':
+                  return http.Response('''{"tracks":[
+            {"id":"qobuz:1","title":"Matched Song","artist":"Matched Artist","duration":120},
+            {"id":"tidal:2","title":"Matched Song","artist":"Matched Artist","duration":120}
+          ]}''', 200);
+                case '/stream/qobuz:1':
+                  return http.Response(
+                      '{"url":"https://media.example/invalid.flac","codec":"flac"}',
+                      200);
+                case '/stream/tidal:2':
+                  return http.Response(
+                      '{"url":"https://media.example/valid.flac","codec":"flac"}',
+                      200);
+                case '/valid.flac':
+                  return http.Response.bytes(validAudio, 200,
+                      headers: {'content-type': 'audio/flac'});
+                default:
+                  return http.Response('Not a FLAC file', 200,
+                      headers: {'content-type': 'application/octet-stream'});
+              }
+            }));
+    expect(requests, containsAllInOrder(['/invalid.flac', '/valid.flac']));
   });
 }

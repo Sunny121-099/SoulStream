@@ -88,6 +88,14 @@ Grab the latest Android APK from [**GitHub Releases**](https://github.com/Sunny1
 
 <h2><a id="development"></a>Local Development & Structure</h2>
 
+### Optional lossless audio
+
+YouTube Music supplies search and recommendations. In **Settings → Audio Sources**, enter the server URL for the [SpotiFLAC multi-source add-on](https://github.com/Pavan-Kotian/bitchord-spotiflac-addon) and, optionally, a separate [TIDAL HiFi API](https://github.com/binimum/hifi-api) server. Follow each tool's setup instructions and use accounts and content you are authorized to access. SoulStream ships with both server fields empty. Configured servers receive the song title and artist when looking for a match. For the web preview, the server and media host must allow the browser request. Localhost HTTP is supported for development.
+
+**High** streaming tries Qobuz and TIDAL via the add-on, then the separate TIDAL endpoint, then YouTube Music. **Low** streaming chooses a lower available YouTube Music bitrate. New streaming choices apply the next time a track loads. The player's **Track info** shows the source and any quality details it reports.
+
+On Android, open a track’s three-dot menu in search or a playlist, or tap **Download** in Now Playing. **High** prefers FLAC, ALAC, or WAV when a configured source offers that format. **Low** prefers smaller audio files. If no configured source can supply an in-app download, SoulStream tries a direct YouTube Music audio format at the selected quality. Downloads appear in **Library → Downloads**. The web preview supports streaming.
+
 ```bash
 git clone https://github.com/Sunny121-099/SoulStream.git
 cd SoulStream

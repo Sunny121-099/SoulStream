@@ -1,4 +1,4 @@
-import '../widgets/track_download_button.dart';
+import '../widgets/track_actions.dart';
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -781,7 +781,6 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     final isCurrent =
                                         _playerManager.isCurrentSong(song) ||
                                             _activeVideo?.videoId == item.videoId;
-                                    final isFav = _playerManager.isFavorite(song);
 
                                     return Container(
                                       margin: const EdgeInsets.only(bottom: 6),
@@ -835,32 +834,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                             fontSize: 12,
                                           ),
                                         ),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            TrackDownloadButton(song: song),
-                                            SweetHeartButton(
-                                              compact: true,
-                                              size: 20,
-                                              isFavorite: isFav,
-                                              inactiveColor: Colors.white54,
-                                              onToggle: () =>
-                                                  _playerManager.toggleFavorite(song),
-                                            ),
-                                            IconButton(
-                                              icon: const Icon(
-                                                Icons.playlist_add,
-                                                color: Colors.white70,
-                                                size: 20,
-                                              ),
-                                              onPressed: () => showPlaylistPicker(
-                                                context,
-                                                _playerManager,
-                                                song,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                        trailing: TrackActions(song: song),
                                         onTap: () {
                                           _playerManager.recordSearchPlay(song);
                                           _playerManager.playSong(song);

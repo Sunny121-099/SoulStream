@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
 import 'artwork_palette.dart';
+import 'audio_sources.dart';
 import 'download_service.dart';
 import 'lyrics_service.dart';
 import 'scrobble_service.dart';
@@ -27,6 +28,9 @@ class PlayerManager extends ChangeNotifier {
   final ScrobbleService _scrobbleService = ScrobbleService();
   int? streamBitrate;
   String? streamCodec;
+  String? streamSource;
+  int? streamBitDepth;
+  int? streamSampleRate;
 
   final DownloadService _downloadService = DownloadService();
   final YouTubeApiService _youtube = YouTubeApiService();
@@ -151,6 +155,13 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void _initAudioPlayer() {
+    _audioPlayer.playbackEventStream.listen((_) {}, onError: (Object _) {
+      final song = _currentSong;
+      if (_hasLoadedTrack && song != null) {
+        unawaited(_handlePlaybackFailure(_playbackRequest, song));
+      }
+    });
+
     _audioPlayer.playerStateStream.listen((state) {
       _isPlaying = state.playing;
       UsageTracker().setPlaying(state.playing);
@@ -634,7 +645,14 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> playSong(Song song, {List<Song>? queue}) async {
+  Future<void> playSong(Song song, {List<Song>? queue}) =>
+      _playSong(song, queue: queue);
+
+  Future<void> _playSong(Song song, {
+    List<Song>? queue,
+    bool useMusicProviders = true,
+    Duration? startAt,
+  }) async {
     final request = ++_playbackRequest;
     if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
@@ -661,6 +679,9 @@ class PlayerManager extends ChangeNotifier {
     _currentSong = song;
     streamBitrate = null;
     streamCodec = null;
+    streamSource = null;
+    streamBitDepth = null;
+    streamSampleRate = null;
     _playbackError = null;
     _isLoadingTrack = true;
     _hasLoadedTrack = false;
@@ -669,24 +690,19 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
 
     unawaited(_refreshArtworkAndLyrics(song));
+    if (useMusicProviders && song.isYouTubeMusic &&
+        _queue.length - _currentIndex < 3) {
+      unawaited(_appendUpNextMix(request, song));
+    }
 
     try {
       if (song.isYouTubeMusic && _audioPlayer.playing) {
         await _audioPlayer.pause();
       }
       if (request != _playbackRequest) return;
-      final localOverride = _downloadService.resolveLocalPath(song);
-      final stream = song.isYouTubeMusic && localOverride == null
-          ? await _youtube.getAudioFormat(song.youtubeVideoId, musicCatalog: true)
-          : null;
+      await _downloadService.ready;
       if (request != _playbackRequest) return;
-      final effectiveUrl = localOverride ??
-          (song.isYouTubeMusic ? stream?.uri.toString() : song.audioUrl);
-      streamBitrate = stream?.bitrate;
-      streamCodec = stream?.codec;
-      if (effectiveUrl == null) {
-        throw StateError('YouTube Music did not provide an audio stream');
-      }
+      final localOverride = _downloadService.resolveLocalPath(song);
 
       if (_crossfadeSeconds > 0 && _audioPlayer.playing) {
         for (int step = 4; step >= 1; step--) {
@@ -700,7 +716,7 @@ class PlayerManager extends ChangeNotifier {
       if (request != _playbackRequest) return;
 
       final mediaItem = MediaItem(
-        id: song.id.isNotEmpty ? song.id : effectiveUrl,
+        id: song.id.isNotEmpty ? song.id : song.audioUrl,
         title: song.title,
         artist: song.artist,
         album: song.album.isNotEmpty ? song.album : song.displaySource,
@@ -708,16 +724,90 @@ class PlayerManager extends ChangeNotifier {
         artUri: song.imageUrl.startsWith('http') ? Uri.tryParse(song.imageUrl) : null,
       );
 
-      final AudioSource source;
-      if (song.isAsset && localOverride == null) {
-        source = AudioSource.asset(effectiveUrl, tag: mediaItem);
-      } else if (effectiveUrl.startsWith('/')) {
-        source = AudioSource.file(effectiveUrl, tag: mediaItem);
+      final audioSources = AudioSources.instance;
+      var lowQuality = false;
+      if (song.isYouTubeMusic && localOverride == null) {
+        await audioSources.ready;
+        if (request != _playbackRequest) return;
+        lowQuality = audioSources.streamQuality == AudioQuality.low;
+        if (useMusicProviders && !lowQuality) {
+          await for (final audio in audioSources.candidates(
+            song,
+            AudioQuality.high,
+            lookupTimeout: const Duration(milliseconds: 1800),
+            lookupBudget: const Duration(seconds: 5),
+          )) {
+            if (request != _playbackRequest) return;
+            try {
+              await _audioPlayer.setAudioSource(
+                  AudioSource.uri(audio.uri, tag: mediaItem))
+                  .timeout(const Duration(seconds: 4));
+            } catch (_) {
+              if (request != _playbackRequest) return;
+              continue;
+            }
+            if (request != _playbackRequest) return;
+            streamSource = audio.source;
+            streamCodec = audio.codec;
+            streamBitrate = audio.bitrate;
+            streamBitDepth = audio.bitDepth;
+            streamSampleRate = audio.sampleRate;
+            break;
+          }
+        }
+        if (request != _playbackRequest) return;
+        if (streamSource == null) {
+          var stream = await _youtube.getAudioFormat(song.youtubeVideoId,
+              musicCatalog: true, lowQuality: lowQuality);
+          if (request != _playbackRequest) return;
+          if (stream == null) {
+            throw StateError('YouTube Music did not provide an audio stream');
+          }
+          try {
+            await _audioPlayer
+                .setAudioSource(AudioSource.uri(stream.uri, tag: mediaItem),
+                    initialPosition: startAt)
+                .timeout(const Duration(seconds: 6));
+          } catch (_) {
+            if (request != _playbackRequest) return;
+            if (kIsWeb) rethrow;
+            _youtube.invalidateAudio(song.youtubeVideoId, lowQuality: lowQuality);
+            stream = await _youtube.getAudioFormat(song.youtubeVideoId,
+                musicCatalog: true,
+                lowQuality: lowQuality,
+                catalogFallbackOnly: true);
+            if (request != _playbackRequest) return;
+            if (stream == null) rethrow;
+            await _audioPlayer
+                .setAudioSource(AudioSource.uri(stream.uri, tag: mediaItem),
+                    initialPosition: startAt)
+                .timeout(const Duration(seconds: 6));
+          }
+          if (request != _playbackRequest) return;
+          streamSource = 'YouTube Music';
+          streamBitrate = stream.bitrate;
+          streamCodec = stream.codec;
+        }
       } else {
-        source = AudioSource.uri(Uri.parse(effectiveUrl), tag: mediaItem);
+        final effectiveUrl = localOverride ?? song.audioUrl;
+        final AudioSource source;
+        if (song.isAsset && localOverride == null) {
+          source = AudioSource.asset(effectiveUrl, tag: mediaItem);
+        } else if (localOverride != null || effectiveUrl.startsWith('/')) {
+          source = AudioSource.file(effectiveUrl, tag: mediaItem);
+        } else {
+          source = AudioSource.uri(Uri.parse(effectiveUrl), tag: mediaItem);
+        }
+        await _audioPlayer.setAudioSource(source, initialPosition: startAt);
+        if (request != _playbackRequest) return;
+        if (localOverride != null) {
+          final saved = _downloadService.downloads
+              .where((item) => item.id == song.id).firstOrNull;
+          streamSource = saved?.displaySource;
+          streamCodec = localOverride.split('.').last.toUpperCase();
+        }
       }
 
-      await _audioPlayer.setAudioSource(source);
       if (request != _playbackRequest) return;
       if (!song.isLiveRadio) {
         await _audioPlayer.setSpeed(_playbackSpeed);
@@ -727,18 +817,18 @@ class PlayerManager extends ChangeNotifier {
       if (request != _playbackRequest) return;
       _hasLoadedTrack = true;
       _isLoadingTrack = false;
-      _recordHistory(song);
-      unawaited(_scrobbleService.submitListen(song));
+      if (useMusicProviders) {
+        _recordHistory(song);
+        unawaited(_scrobbleService.submitListen(song));
+      }
       notifyListeners();
       unawaited(_startPlayback(request, song));
-      if (song.isYouTubeMusic && (queue == null || queue.length <= 1)) {
-        unawaited(_appendUpNextMix(request, song));
-      }
       final nextIndex = _currentIndex + 1;
       if (!_dataSaverMode && !_isShuffling && nextIndex < _queue.length) {
         final next = _queue[nextIndex];
         if (next.isYouTubeMusic) {
-          unawaited(_youtube.warmPreviewStream(next.youtubeVideoId));
+          unawaited(_youtube.warmPreviewStream(next.youtubeVideoId,
+              lowQuality: audioSources.streamQuality == AudioQuality.low));
         }
       }
       if (_crossfadeSeconds > 0) {
@@ -761,7 +851,18 @@ class PlayerManager extends ChangeNotifier {
     try {
       await _audioPlayer.play();
     } catch (_) {
-      if (request == _playbackRequest) _reportPlaybackError(song);
+      await _handlePlaybackFailure(request, song);
+    }
+  }
+
+  Future<void> _handlePlaybackFailure(int request, Song song) async {
+    if (request != _playbackRequest || !_hasLoadedTrack) return;
+    if (song.isYouTubeMusic && (streamSource == 'TIDAL' || streamSource == 'Qobuz') &&
+        _downloadService.resolveLocalPath(song) == null) {
+      await _playSong(song, queue: _queue, useMusicProviders: false,
+          startAt: _audioPlayer.position);
+    } else {
+      _reportPlaybackError(song);
     }
   }
 
@@ -779,7 +880,15 @@ class PlayerManager extends ChangeNotifier {
         added = true;
       }
     }
-    if (added) notifyListeners();
+    if (added) {
+      notifyListeners();
+      final next = _queue.elementAtOrNull(_currentIndex + 1);
+      if (!_dataSaverMode && !_isShuffling && _hasLoadedTrack &&
+          next?.isYouTubeMusic == true) {
+        unawaited(_youtube.warmPreviewStream(next!.youtubeVideoId,
+            lowQuality: AudioSources.instance.streamQuality == AudioQuality.low));
+      }
+    }
   }
 
   void _reportPlaybackError(Song song) {
@@ -830,6 +939,20 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> seek(Duration position) async {
     await _audioPlayer.seek(position);
+  }
+
+  Future<void> stopPlayback() async {
+    final request = ++_playbackRequest;
+    _hasLoadedTrack = false;
+    _isLoadingTrack = false;
+    _requestedYouTubeSong = null;
+    _currentSong = null;
+    _queue = [];
+    _currentIndex = -1;
+    _playbackError = null;
+    cancelSleepTimer();
+    await _audioPlayer.stop();
+    if (request == _playbackRequest) notifyListeners();
   }
 
   Future<void> playNext() async {

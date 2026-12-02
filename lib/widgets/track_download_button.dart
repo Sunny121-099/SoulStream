@@ -1,8 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/song.dart';
 import '../services/download_service.dart';
+
+Future<void> downloadTrack(BuildContext context, Song song) async {
+  final downloads = DownloadService();
+  if (!downloads.canSaveTrack(song) ||
+      downloads.isDownloading(song) ||
+      downloads.isDownloaded(song)) {
+    return;
+  }
+  final saved = await downloads.downloadSong(song);
+  if (!context.mounted || downloads.isDownloading(song)) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text(saved
+        ? 'Saved to Downloads'
+        : 'This track missed the download. Tap again to retry.'),
+  ));
+}
 
 class TrackDownloadButton extends StatelessWidget {
   const TrackDownloadButton({super.key, required this.song});
@@ -11,9 +26,7 @@ class TrackDownloadButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final downloads = DownloadService();
-    if (!song.isYouTubeMusic &&
-        !downloads.canDownload(song) &&
-        !downloads.isDownloaded(song)) {
+    if (!downloads.canSaveTrack(song) && !downloads.isDownloaded(song)) {
       return const SizedBox.shrink();
     }
     return ListenableBuilder(
@@ -21,49 +34,47 @@ class TrackDownloadButton extends StatelessWidget {
       builder: (context, _) {
         final active = downloads.isDownloading(song);
         final saved = downloads.isDownloaded(song);
-        return IconButton(
-          tooltip: saved ? 'Saved offline' : 'Download',
-          icon: active
-              ? SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                      value: downloads.progress(song), strokeWidth: 2),
-                )
-              : Icon(saved ? Icons.download_done : Icons.download_outlined,
-                  size: 21),
-          onPressed: active || saved
-              ? null
-              : () async {
-                  if (song.isYouTubeMusic) {
-                    final open = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Download in YouTube Music'),
-                        content: const Text(
-                            'Open this song in YouTube Music and use its Download button if it’s available for your account.'),
-                        actions: [
-                          TextButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('Cancel')),
-                          FilledButton(
-                              onPressed: () => Navigator.pop(context, true),
-                              child: const Text('Open YouTube Music')),
-                        ],
-                      ),
-                    );
-                    if (open != true || !context.mounted) return;
-                    if (!await launchUrl(Uri.parse(song.audioUrl),
-                            mode: LaunchMode.externalApplication) &&
-                        context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('Could not open YouTube Music.')));
-                    }
-                  } else if (!await downloads.downloadSong(song) &&
-                      context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Audio download failed.')));
-                  }
-                },
+        final label = saved ? 'Saved' : (active ? 'Saving' : 'Save');
+        final color =
+            saved ? Colors.greenAccent : Colors.white.withValues(alpha: 0.85);
+        return Tooltip(
+          message: saved ? 'Saved offline' : 'Download',
+          child: InkWell(
+            onTap: active || saved ? null : () => downloadTrack(context, song),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  active
+                      ? SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(
+                            value: downloads.progress(song),
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Icon(
+                          saved
+                              ? Icons.download_done
+                              : Icons.download_outlined,
+                          color: color,
+                          size: 20,
+                        ),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );

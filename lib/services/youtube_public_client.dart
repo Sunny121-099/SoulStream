@@ -4,7 +4,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-import 'youtube_music_auth.dart';
+import 'youtube_catalog_auth_stub.dart'
+    if (dart.library.ui) 'youtube_music_auth.dart';
 
 String? _catalogVisitor;
 
@@ -39,8 +40,7 @@ Future<http.Response> getYouTubeMusicNextMix(String videoId) =>
 
 Future<http.Response> _catalogRequest(
     String endpoint, Map<String, Object?> fields) async {
-  final auth = YouTubeMusicAuth();
-  await auth.ensureLoaded();
+  final catalogHeaders = await youtubeMusicCatalogHeaders();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http
       .post(
@@ -48,7 +48,7 @@ Future<http.Response> _catalogRequest(
         headers: {
           'Content-Type': 'application/json',
           'Origin': 'https://music.youtube.com',
-          ...auth.authHeaders(),
+          ...catalogHeaders,
         },
         body: jsonEncode({
           'context': {
@@ -80,13 +80,54 @@ typedef ResolvedAudio = ({Uri uri, int? bitrate, String? codec});
 Future<Uri> resolveYouTubeAudio(String videoId) async =>
     (await resolveYouTubeFormat(videoId)).uri;
 
-Future<ResolvedAudio> resolveYouTubeFormat(String videoId) async {
+typedef _AudioCacheEntry = ({DateTime created, Future<ResolvedAudio> result});
+
+final _directAudio = <(String, bool), _AudioCacheEntry>{};
+final _catalogAudio = <(String, bool), _AudioCacheEntry>{};
+
+void forgetYouTubeFormat(String videoId, {required bool lowQuality}) {
+  _directAudio.remove((videoId, lowQuality));
+  _catalogAudio.remove((videoId, lowQuality));
+}
+
+Future<ResolvedAudio> _cachedAudio(
+  Map<(String, bool), _AudioCacheEntry> cache,
+  String videoId,
+  bool lowQuality,
+  Future<ResolvedAudio> Function() resolve,
+) {
+  final key = (videoId, lowQuality);
+  final now = DateTime.now();
+  final cached = cache[key];
+  if (cached != null &&
+      now.difference(cached.created) < const Duration(minutes: 3)) {
+    return cached.result;
+  }
+  if (cache.length >= 16) cache.remove(cache.keys.first);
+  final result = resolve();
+  cache[key] = (created: now, result: result);
+  unawaited(result.then<void>((_) {}, onError: (Object _) {
+    if (identical(cache[key]?.result, result)) cache.remove(key);
+  }));
+  return result;
+}
+
+Future<ResolvedAudio> resolveYouTubeFormat(String videoId,
+        {bool lowQuality = false}) =>
+    _cachedAudio(_directAudio, videoId, lowQuality,
+        () => _resolveDirectAudio(videoId, lowQuality: lowQuality));
+
+Future<ResolvedAudio> _resolveDirectAudio(String videoId,
+    {required bool lowQuality}) async {
   final youtube = YoutubeExplode();
   try {
     final manifest = await youtube.videos.streamsClient
         .getManifest(videoId, requireWatchPage: false)
-        .timeout(const Duration(seconds: 20));
-    final audio = manifest.audioOnly.withHighestBitrate();
+        .timeout(const Duration(seconds: 8));
+    final audio = lowQuality
+        ? manifest.audioOnly.reduce((a, b) =>
+            a.bitrate.bitsPerSecond <= b.bitrate.bitsPerSecond ? a : b)
+        : manifest.audioOnly.withHighestBitrate();
     return (
       uri: audio.url,
       bitrate: audio.bitrate.bitsPerSecond,
@@ -111,7 +152,13 @@ Future<http.Response> _readPlaylist(http.Client client, Uri uri) async {
 
 /// Resolves a public catalog track using the same player client as the web
 /// preview's yt-dlp fallback. The catalog supplies the anonymous visitor ID.
-Future<ResolvedAudio> resolveCatalogAudio(String videoId) async {
+Future<ResolvedAudio> resolveCatalogAudio(String videoId,
+        {bool lowQuality = false}) =>
+    _cachedAudio(_catalogAudio, videoId, lowQuality,
+        () => _fetchCatalogAudio(videoId, lowQuality: lowQuality));
+
+Future<ResolvedAudio> _fetchCatalogAudio(String videoId,
+    {bool lowQuality = false}) async {
   const userAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
       '(KHTML, like Gecko) Version/26.0 Safari/605.1.15';
@@ -219,6 +266,10 @@ Future<ResolvedAudio> resolveCatalogAudio(String videoId) async {
           ));
         }
         candidates.sort((a, b) {
+          if (lowQuality) {
+            return (a.audio.bitrate ?? 1 << 30)
+                .compareTo(b.audio.bitrate ?? 1 << 30);
+          }
           if (a.preferred != b.preferred) return a.preferred ? -1 : 1;
           return (b.audio.bitrate ?? 0).compareTo(a.audio.bitrate ?? 0);
         });

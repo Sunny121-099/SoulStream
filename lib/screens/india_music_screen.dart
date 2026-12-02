@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/song.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
@@ -86,28 +90,51 @@ class IndiaMusicScreen extends StatefulWidget {
   State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
 }
 
+typedef _HomeShelves = ({
+  List<YouTubeHomeShelf> ytmHome,
+  List<YouTubeVideoItem> trendingForYou,
+  List<YouTubeVideoItem> forgottenFavorites,
+  List<YouTubePlaylist> songMixes,
+  List<YouTubeVideoItem> quickPicks,
+  List<YouTubeVideoItem> personal,
+});
+
 class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _catalog = YouTubeApiService();
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
-  late Future<
-      ({
-        List<YouTubeHomeShelf> ytmHome,
-        List<YouTubeVideoItem> trendingForYou,
-        List<YouTubeVideoItem> forgottenFavorites,
-        List<YouTubePlaylist> songMixes,
-        List<YouTubeVideoItem> quickPicks,
-        List<YouTubeVideoItem> personal
-      })> _shelves;
+  static const _cacheKey = 'home_shelves_cache_v2';
+  static const _cacheFreshness = Duration(minutes: 15);
+  static const _cacheMaxAge = Duration(hours: 24);
+  static _HomeShelves? _memoryShelves;
+  static bool? _memorySignedIn;
+  static DateTime? _memorySavedAt;
+
+  late Future<_HomeShelves> _shelves;
+  _HomeShelves? _lastShelves;
   List<String> _artists = const [];
   var _time = _ListeningTime.now();
   late final Timer _clock;
+  Timer? _recommendationRefresh;
+  var _request = 0;
+  var _signedIn = false;
+  var _refreshCount = 0;
 
   @override
   void initState() {
     super.initState();
     _artists = _recommendationArtists();
-    _shelves = _loadShelves();
+    _signedIn = _auth.isSignedIn;
+    final cached = _memoryShelves;
+    final savedAt = _memorySavedAt;
+    final matchesAuth = _memorySignedIn == _signedIn && _hasMusic(cached);
+    final isFresh = matchesAuth &&
+        savedAt != null &&
+        DateTime.now().difference(savedAt) < _cacheFreshness;
+    if (matchesAuth) {
+      _lastShelves = cached;
+    }
+    _shelves = isFresh ? Future.value(cached!) : _loadInitialShelves();
     _player.addListener(_updateRecommendations);
     _auth.addListener(_onAuthChanged);
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -122,27 +149,28 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   @override
   void dispose() {
     _clock.cancel();
+    _recommendationRefresh?.cancel();
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
     super.dispose();
   }
 
   void _onAuthChanged() {
-    if (!mounted) return;
+    if (!mounted || _signedIn == _auth.isSignedIn) return;
     setState(() {
-      _shelves = _loadShelves();
+      _signedIn = _auth.isSignedIn;
+      _lastShelves = null;
+      _memoryShelves = null;
+      _memorySignedIn = null;
+      _memorySavedAt = null;
+      _shelves = _loadInitialShelves();
     });
   }
 
   Future<void> _openSignIn() async {
-    final signedIn = await Navigator.of(context).push<bool>(
+    await Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute<bool>(builder: (_) => const YouTubeMusicSignInScreen()),
     );
-    if (signedIn == true && mounted) {
-      setState(() {
-        _shelves = _loadShelves();
-      });
-    }
   }
 
   List<String> _recommendationArtists() {
@@ -166,41 +194,194 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   void _updateRecommendations() {
     final artists = _recommendationArtists();
     if (listEquals(artists, _artists)) return;
-    setState(() {
-      _artists = artists;
-      _shelves = _loadShelves();
+    _artists = artists;
+    _recommendationRefresh?.cancel();
+    _recommendationRefresh = Timer(const Duration(seconds: 12), () {
+      if (mounted) unawaited(_refresh());
     });
   }
 
-  Future<
-      ({
-        List<YouTubeHomeShelf> ytmHome,
-        List<YouTubeVideoItem> trendingForYou,
-        List<YouTubeVideoItem> forgottenFavorites,
-        List<YouTubePlaylist> songMixes,
-        List<YouTubeVideoItem> quickPicks,
-        List<YouTubeVideoItem> personal
-      })> _loadShelves() async {
-    // YouTube Music signed-in home feed + YouTube Music mixes, trending & forgotten favorites.
-    final ytmHomeFuture = _auth.isSignedIn
-        ? _catalog.fetchSignedInHomeShelves()
-        : Future.value(const <YouTubeHomeShelf>[]);
+  Future<void> _refresh({bool rotate = false}) async {
+    if (rotate) _refreshCount++;
+    setState(() => _shelves = _fetchShelves());
+    await _shelves;
+  }
+
+  bool _hasMusic(_HomeShelves? shelves) => shelves != null &&
+      (shelves.ytmHome.isNotEmpty || shelves.trendingForYou.isNotEmpty ||
+          shelves.forgottenFavorites.isNotEmpty || shelves.songMixes.isNotEmpty ||
+          shelves.quickPicks.isNotEmpty || shelves.personal.isNotEmpty);
+
+  void _rememberShelves(_HomeShelves shelves,
+      {required bool signedIn, required DateTime savedAt}) {
+    _memoryShelves = shelves;
+    _memorySignedIn = signedIn;
+    _memorySavedAt = savedAt;
+  }
+
+  List<Map<String, dynamic>> _encodeTracks(List<YouTubeVideoItem> tracks) =>
+      tracks.map((track) => track.toSong().toJson()).toList();
+
+  List<YouTubeVideoItem> _decodeTracks(Object? raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) => YouTubeVideoItem.fromSong(
+            Song.fromJson(Map<String, dynamic>.from(item))))
+        .toList(growable: false);
+  }
+
+  Future<({_HomeShelves shelves, DateTime savedAt})?> _readCachedShelves(
+      bool signedIn) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cacheKey);
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      if (data['signedIn'] != signedIn) return null;
+      final savedAt =
+          DateTime.fromMillisecondsSinceEpoch(data['savedAt'] as int);
+      if (DateTime.now().difference(savedAt) > _cacheMaxAge) return null;
+      final ytmRaw = data['ytmHome'] as List? ?? const [];
+      final ytmHome = ytmRaw
+          .whereType<Map>()
+          .map((shelf) => YouTubeHomeShelf(
+                title: (shelf['title'] ?? '').toString(),
+                items: _decodeTracks(shelf['items']),
+              ))
+          .where((shelf) => shelf.title.isNotEmpty && shelf.items.isNotEmpty)
+          .toList(growable: false);
+      final mixesRaw = data['songMixes'] as List? ?? const [];
+      final songMixes = mixesRaw
+          .whereType<Map>()
+          .map<YouTubePlaylist>((mix) => (
+                id: (mix['id'] ?? '').toString(),
+                title: (mix['title'] ?? '').toString(),
+                subtitle: (mix['subtitle'] ?? '').toString(),
+                artwork: (mix['artwork'] ?? '').toString(),
+              ))
+          .where((mix) => mix.id.isNotEmpty && mix.title.isNotEmpty)
+          .toList(growable: false);
+      final shelves = (
+        ytmHome: ytmHome,
+        trendingForYou: _decodeTracks(data['trendingForYou']),
+        forgottenFavorites: _decodeTracks(data['forgottenFavorites']),
+        songMixes: songMixes,
+        quickPicks: _decodeTracks(data['quickPicks']),
+        personal: _decodeTracks(data['personal']),
+      );
+      if (!_hasMusic(shelves)) return null;
+      return (shelves: shelves, savedAt: savedAt);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<_HomeShelves> _loadInitialShelves() async {
+    final request = ++_request;
+    final signedIn = _signedIn;
+    final cached = await _readCachedShelves(signedIn);
+    if (cached != null &&
+        mounted &&
+        request == _request &&
+        signedIn == _signedIn) {
+      _rememberShelves(cached.shelves,
+          signedIn: signedIn, savedAt: cached.savedAt);
+      setState(() => _lastShelves = cached.shelves);
+      if (DateTime.now().difference(cached.savedAt) < _cacheFreshness) {
+        return cached.shelves;
+      }
+    }
+    return _fetchShelves(existingRequest: request);
+  }
+
+  Future<_HomeShelves> _fetchShelves({int? existingRequest}) async {
+    final request = existingRequest ?? ++_request;
+    final signedIn = _signedIn;
+    final result = await _loadShelves();
+    if (mounted && request == _request && _hasMusic(result)) {
+      final now = DateTime.now();
+      _lastShelves = result;
+      _rememberShelves(result, signedIn: signedIn, savedAt: now);
+      unawaited(_saveShelves(result, signedIn: signedIn, savedAt: now));
+    }
+    return result;
+  }
+
+  Future<void> _saveShelves(_HomeShelves shelves,
+      {required bool signedIn, required DateTime savedAt}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cacheKey,
+        jsonEncode({
+          'savedAt': savedAt.millisecondsSinceEpoch,
+          'signedIn': signedIn,
+          'ytmHome': shelves.ytmHome
+              .map((shelf) => {
+                    'title': shelf.title,
+                    'items': _encodeTracks(shelf.items),
+                  })
+              .toList(),
+          'trendingForYou': _encodeTracks(shelves.trendingForYou),
+          'forgottenFavorites': _encodeTracks(shelves.forgottenFavorites),
+          'songMixes': shelves.songMixes
+              .map((mix) => {
+                    'id': mix.id,
+                    'title': mix.title,
+                    'subtitle': mix.subtitle,
+                    'artwork': mix.artwork,
+                  })
+              .toList(),
+          'quickPicks': _encodeTracks(shelves.quickPicks),
+          'personal': _encodeTracks(shelves.personal),
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<_HomeShelves> _loadShelves() async {
+    final artistSeeds = _artists;
+    final rotation = _refreshCount;
+    final ytmHomeFuture = _catalog.fetchHomeShelves();
+    final chartsFuture = _catalog.trendingTracks();
     final mixesFuture = _catalog.explorePlaylists(
       'Song mixes',
       'YouTube Music song mix',
-    );
-    final forgottenQuery = _artists.isNotEmpty
-        ? '${_artists.last} classic hits'
+    ).onError((_, __) => <YouTubePlaylist>[]);
+    final forgottenQuery = artistSeeds.isNotEmpty
+        ? '${artistSeeds.last} classic hits'
         : 'evergreen Bollywood Hindi hits';
+    final now = DateTime.now();
+    const discovery = [
+      'Bollywood latest hits India', 'Punjabi top hits India',
+      'Tamil trending songs India', 'Telugu latest hit songs',
+      'Indian pop trending songs', 'Malayalam trending songs',
+    ];
+    final daily = (now.millisecondsSinceEpoch ~/ const Duration(days: 1).inMilliseconds);
+    final discoveryQuery = discovery[(daily + _time.index + rotation) % discovery.length];
     final results = await Future.wait([
-      _catalog.playlistTracks('VLPL4fGSI1pDJn5oibdgJt8Hy0-dr2B7kSs2'),
+      _catalog.searchCatalog(discoveryQuery),
       _catalog.searchCatalog(forgottenQuery),
       _catalog.searchCatalog('YouTube Music quick picks India'),
-      for (final artist in _artists) _catalog.searchCatalog('$artist songs'),
+      for (final artist in artistSeeds) _catalog.searchCatalog('$artist songs'),
     ]);
     final ytmHome = await ytmHomeFuture;
     final songMixes = await mixesFuture;
-    final trendingForYou = results[0].items;
+    final charts = await chartsFuture;
+    final trendingShelf = ytmHome.where((shelf) =>
+        RegExp(r'trending|chart|top songs|top hits', caseSensitive: false)
+            .hasMatch(shelf.title)).firstOrNull;
+    final recs = [
+      ...(trendingShelf?.items ?? charts.items).take(20),
+      ...results[0].items.take(12),
+    ];
+    final trendingSeen = <String>{};
+    final ranked = recs.where((track) => trendingSeen.add(track.videoId)).toList();
+    if (rotation > 0 && ranked.length > 1) {
+      ranked.shuffle(Random(daily ^ rotation));
+    }
+    final trendingForYou = ranked.take(10).toList(growable: false);
     final used =
         trendingForYou.take(10).map((track) => track.videoId).toSet();
 
@@ -240,7 +421,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       }
     }
     return (
-      ytmHome: ytmHome,
+      ytmHome: ytmHome.where((shelf) => shelf != trendingShelf).take(8).toList(),
       trendingForYou: trendingForYou,
       forgottenFavorites: forgottenFavorites,
       songMixes: songMixes,
@@ -258,16 +439,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         child: RefreshIndicator(
           color: Colors.white,
           backgroundColor: const Color(0xFF18181D),
-          onRefresh: () async {
-            setState(() => _shelves = _loadShelves());
-            await _shelves;
-          },
+          onRefresh: () => _refresh(rotate: true),
           child: FutureBuilder(
             future: _shelves,
             builder: (context, snapshot) {
-              final shelves = snapshot.connectionState == ConnectionState.done
-                  ? snapshot.data
-                  : null;
+              final shelves = _lastShelves;
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
@@ -350,7 +526,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     ),
                     const SizedBox(height: 22),
                   ],
-                  if (snapshot.connectionState == ConnectionState.waiting)
+                  if (shelves == null && snapshot.connectionState == ConnectionState.waiting)
                     const LinearProgressIndicator()
                   else if (shelves == null ||
                       (shelves.ytmHome.isEmpty &&
@@ -361,9 +537,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           shelves.personal.isEmpty))
                     ListTile(
                       title: const Text(
-                          'YouTube Music recommendations are unavailable'),
+                          'The DJ dropped the Wi-Fi. Tap for an encore.'),
                       trailing: const Icon(Icons.refresh),
-                      onTap: () => setState(() => _shelves = _loadShelves()),
+                      onTap: () => _refresh(rotate: true),
                     )
                   else ...[
                     for (var i = 0; i < shelves.ytmHome.length; i++)

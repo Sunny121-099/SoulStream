@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
-import '../widgets/track_download_button.dart';
+import '../widgets/track_actions.dart';
 import 'player_screen.dart';
 
 class ExplorePlaylistsScreen extends StatefulWidget {
@@ -49,7 +49,7 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
             );
           }
           return GridView.builder(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 175),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 225,
               crossAxisSpacing: 12,
@@ -145,6 +145,7 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
           }
           final queue = tracks.map((item) => item.toSong()).toList();
           return ListView.builder(
+            padding: const EdgeInsets.only(bottom: 175),
             itemCount: tracks.length,
             itemBuilder: (context, index) {
               final track = tracks[index];
@@ -160,10 +161,10 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(track.channelTitle,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: TrackDownloadButton(song: queue[index]),
+                trailing: TrackActions(song: queue[index]),
                 onTap: () {
                   PlayerManager().playSong(queue[index], queue: queue);
-                  Navigator.of(context).push(
+                  Navigator.of(context, rootNavigator: true).push(
                     MaterialPageRoute<void>(
                         builder: (_) => const PlayerScreen()),
                   );

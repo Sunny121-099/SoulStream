@@ -7,10 +7,17 @@ import 'package:http/http.dart' as http;
 
 import 'package:soulstream/services/youtube_public_client.dart';
 
-const _audioFormat = 'bestaudio[ext=webm]';
+String _audioFormat(bool lowQuality) =>
+    lowQuality ? 'worstaudio[ext=webm]' : 'bestaudio[ext=webm]';
 
-Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
-    String id) async {
+typedef PreviewAudio = ({
+  Uri url,
+  Map<String, String> headers,
+  String subtype,
+});
+
+Future<PreviewAudio> resolvePreviewAudio(
+    String id, {bool lowQuality = false}) async {
   final process = await Process.start('yt-dlp', [
     '--ignore-config',
     '--no-playlist',
@@ -19,7 +26,7 @@ Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
     '--socket-timeout',
     '10',
     '-f',
-    _audioFormat,
+    _audioFormat(lowQuality),
     '--print',
     '%(.{url,http_headers,protocol})j',
     'https://music.youtube.com/watch?v=$id',
@@ -43,7 +50,8 @@ Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
     }
     return (
       url: url,
-      headers: Map<String, String>.from(metadata['http_headers'] as Map)
+      headers: Map<String, String>.from(metadata['http_headers'] as Map),
+      subtype: 'webm',
     );
   } finally {
     timer.cancel();
@@ -53,7 +61,7 @@ Future<({Uri url, Map<String, String> headers})> resolvePreviewAudio(
 
 Future<http.StreamedResponse> openPreviewAudio(
   http.Client client,
-  ({Uri url, Map<String, String> headers}) track,
+  PreviewAudio track,
   String? range,
 ) async {
   final upstream = http.Request('GET', track.url)
@@ -70,7 +78,7 @@ Future<http.StreamedResponse> openPreviewAudio(
   throw HttpException('YouTube stream returned HTTP ${media.statusCode}');
 }
 
-Future<Uint8List> loadAudio(String id) async {
+Future<Uint8List> loadAudio(String id, {bool lowQuality = false}) async {
   const maxBytes = 24 * 1024 * 1024;
   final process = await Process.start('yt-dlp', [
     '--ignore-config',
@@ -84,7 +92,7 @@ Future<Uint8List> loadAudio(String id) async {
     '--max-filesize',
     '24M',
     '-f',
-    _audioFormat,
+    _audioFormat(lowQuality),
     '-o',
     '-',
     'https://music.youtube.com/watch?v=$id',
@@ -138,7 +146,7 @@ void serveAudio(Uint8List audio, HttpRequest request) {
 Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 8765);
   final client = http.Client();
-  final resolved = <String, Future<({Uri url, Map<String, String> headers})>>{};
+  final resolved = <String, Future<PreviewAudio>>{};
   final tracks = <String, Future<Uint8List>>{};
   stdout.writeln('SoulStream web preview API on http://127.0.0.1:8765');
 
@@ -174,10 +182,21 @@ Future<void> main() async {
 
     try {
       switch (request.uri.path) {
+        case '/next':
+          final id = request.uri.queryParameters['id'] ?? '';
+          if (!RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id)) {
+            response.statusCode = HttpStatus.badRequest;
+            break;
+          }
+          final result = await getYouTubeMusicNextMix(id);
+          response.statusCode = result.statusCode;
+          response.headers.contentType = ContentType.json;
+          response.add(result.bodyBytes);
+          break;
         case '/browse':
           final id = request.uri.queryParameters['id'] ?? '';
           final params = request.uri.queryParameters['params'];
-          if (!RegExp(r'^(?:VL[A-Za-z0-9_-]{10,100}|FEmusic_moods_and_genres(?:_category)?)$')
+          if (!RegExp(r'^(?:VL[A-Za-z0-9_-]{10,100}|FEmusic_(?:home|charts|moods_and_genres(?:_category)?))$')
                   .hasMatch(id) ||
               (params != null && params.length > 300)) {
             response.statusCode = HttpStatus.badRequest;
@@ -206,26 +225,47 @@ Future<void> main() async {
             response.statusCode = HttpStatus.badRequest;
             break;
           }
+          final lowQuality = request.uri.queryParameters['quality'] == 'low';
+          final key = lowQuality ? 'low:$id' : id;
           http.StreamedResponse? media;
-          if (!tracks.containsKey(id)) {
-            if (!resolved.containsKey(id) && resolved.length >= 12) {
+          var subtype = 'webm';
+          if (!tracks.containsKey(key)) {
+            if (!resolved.containsKey(key) && resolved.length >= 12) {
               resolved.remove(resolved.keys.first);
             }
-            final resolution =
-                resolved.putIfAbsent(id, () => resolvePreviewAudio(id));
-            try {
-              media = await openPreviewAudio(
-                client,
-                await resolution,
-                request.headers.value(HttpHeaders.rangeHeader),
-              );
-            } catch (_) {
-              if (identical(resolved[id], resolution)) resolved.remove(id);
+            for (final fallback in [false, true]) {
+              final resolution = resolved.putIfAbsent(key, () async {
+                if (!fallback) {
+                  final format = await resolveYouTubeFormat(id, lowQuality: lowQuality);
+                  if (format.uri.scheme != 'https' ||
+                      !format.uri.host.endsWith('.googlevideo.com') ||
+                      format.uri.userInfo.isNotEmpty) {
+                    throw const HttpException('Unexpected audio URL');
+                  }
+                  return (
+                    url: format.uri,
+                    headers: const <String, String>{},
+                    subtype: (format.codec == 'opus' || format.codec == 'vorbis')
+                        ? 'webm'
+                        : 'mp4',
+                  );
+                }
+                return resolvePreviewAudio(id, lowQuality: lowQuality);
+              });
+              try {
+                final track = await resolution;
+                media = await openPreviewAudio(
+                    client, track, request.headers.value(HttpHeaders.rangeHeader));
+                subtype = track.subtype;
+                break;
+              } catch (_) {
+                if (identical(resolved[key], resolution)) resolved.remove(key);
+              }
             }
           }
           if (media != null) {
             response.statusCode = media.statusCode;
-            response.headers.contentType = ContentType('audio', 'webm');
+            response.headers.contentType = ContentType('audio', subtype);
             response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
             final range = media.headers['content-range'];
             if (range != null) {
@@ -237,14 +277,15 @@ Future<void> main() async {
             await response.addStream(media.stream);
             break;
           }
-          if (!tracks.containsKey(id) && tracks.length >= 3) {
+          if (!tracks.containsKey(key) && tracks.length >= 3) {
             tracks.remove(tracks.keys.first);
           }
-          final loading = tracks.putIfAbsent(id, () => loadAudio(id));
+          final loading =
+              tracks.putIfAbsent(key, () => loadAudio(id, lowQuality: lowQuality));
           try {
             serveAudio(await loading, request);
           } catch (_) {
-            if (identical(tracks[id], loading)) tracks.remove(id);
+            if (identical(tracks[key], loading)) tracks.remove(key);
             rethrow;
           }
           break;
