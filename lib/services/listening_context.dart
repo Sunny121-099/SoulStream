@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics.dart';
+import 'recommendation_copy.dart';
 import 'weather_service.dart';
 import 'youtube_api_service.dart';
 
@@ -15,6 +16,7 @@ typedef GeminiExchange = ({
   DateTime startedAt,
   String sent,
   String? prompt,
+  String? copy,
   Object? reply,
   int? statusCode,
 });
@@ -124,6 +126,7 @@ class ListeningContext extends ChangeNotifier {
   String? _rankedInput;
   List<int> _rankedIndices = const [];
   DateTime? _rankedAt;
+  DateTime? _copyRequestedAt;
 
   static Uri? _parseBackend(String value) {
     final uri = Uri.tryParse(value.trim());
@@ -182,6 +185,8 @@ class ListeningContext extends ChangeNotifier {
       _weather = null;
       _weatherAt = null;
       _rankedInput = null;
+      _copyRequestedAt = null;
+      RecommendationCopy.instance.clear();
     }
     notifyListeners();
   }
@@ -328,7 +333,15 @@ class ListeningContext extends ChangeNotifier {
       _rankedAt = context.now;
       _rankedIndices = const [];
       onLocal?.call(shelf(localOrder));
-      final reply = await _requestAi('rank', input);
+      final requestCopy = _copyRequestedAt == null ||
+          context.now.difference(_copyRequestedAt!) >=
+              const Duration(minutes: 30);
+      if (requestCopy) _copyRequestedAt = context.now;
+      final reply = await _requestAi('rank', input, requestCopy: requestCopy);
+      if (enabled && requestCopy && _copyRequestedAt == context.now) {
+        RecommendationCopy.instance
+            .updateFromRanking(reply?['copy'], pool, context.now);
+      }
       final indices = reply?['indices'];
       if (enabled && _rankedInput == input && indices is List) {
         _rankedIndices = indices
@@ -359,14 +372,18 @@ class ListeningContext extends ChangeNotifier {
     return summary is String && summary.trim().isNotEmpty ? summary : null;
   }
 
-  Future<Map<String, dynamic>?> _requestAi(String action, String body) async {
+  Future<Map<String, dynamic>?> _requestAi(String action, String body,
+      {bool requestCopy = false}) async {
     final backend = _backend;
     if (!enabled || backend == null) return null;
     final session = _activitySession;
     final startedAt = DateTime.now();
     final request = http.Request(
       'POST',
-      backend.replace(path: '/v1/auto-moods/$action'),
+      backend.replace(
+        path: '/v1/auto-moods/$action',
+        queryParameters: requestCopy ? {'copy': '1'} : null,
+      ),
     )
       ..followRedirects = false
       ..headers['content-type'] = 'application/json'
@@ -393,12 +410,21 @@ class ListeningContext extends ChangeNotifier {
         final prompt = reply?['prompt'];
         final indices = reply?['indices'];
         final summary = reply?['summary'];
+        final copy = reply?['copy'];
         final exchange = (
           action: action,
           startedAt: startedAt,
           sent: body,
           prompt: prompt is String && prompt.isNotEmpty
               ? String.fromCharCodes(prompt.runes.take(16000))
+              : null,
+          copy: action == 'rank' && copy is Map && copy.isNotEmpty
+              ? String.fromCharCodes(
+                  const JsonEncoder.withIndent('  ')
+                      .convert(copy)
+                      .runes
+                      .take(2400),
+                )
               : null,
           reply: switch ((action, indices, summary)) {
             ('rank', List values, _) =>

@@ -169,7 +169,7 @@ class _WaveTrack extends CustomPainter {
     if (wave && multiWave) {
       for (final layer in _layers) {
         final ribbon = Path()..moveTo(0, center);
-        for (double x = 2; x < end; x += 2.5) {
+        for (double x = 4; x < end; x += 4.0) {
           final envelope = math.min(1.0, math.min(x, end - x) / 14);
           final angle =
               (x / layer.wavelength - phase.value * layer.speed) * 2 * math.pi +
@@ -188,7 +188,7 @@ class _WaveTrack extends CustomPainter {
 
     final visibleTrack = Path()..moveTo(0, center);
     final wash = Path()..moveTo(0, center);
-    for (double x = 2; wave && x < end; x += 2) {
+    for (double x = 4; wave && x < end; x += 4.0) {
       final envelope = math.min(1.0, math.min(x, end - x) / 12);
       final angle = (x / 54 - phase.value) * 2 * math.pi;
       final crest = 5 + 4 * math.sin(angle) + 2 * math.sin(angle * 2.0);
@@ -202,17 +202,16 @@ class _WaveTrack extends CustomPainter {
       wash
         ..lineTo(end, center)
         ..close();
-      canvas.drawPath(
-          wash,
-          Paint()
-            ..shader = LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                accent.withValues(alpha: multiWave ? 0.72 : 0.8),
-                accent.withValues(alpha: 0.05)
-              ],
-            ).createShader(Rect.fromLTRB(0, center - 12, end, center)));
+      final washPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            accent.withValues(alpha: multiWave ? 0.72 : 0.8),
+            accent.withValues(alpha: 0.05)
+          ],
+        ).createShader(Rect.fromLTRB(0, center - 12, end, center));
+      canvas.drawPath(wash, washPaint);
     }
     visibleTrack.lineTo(end, center);
     canvas.drawPath(

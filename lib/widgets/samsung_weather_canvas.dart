@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import '../services/recommendation_copy.dart';
 
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
@@ -137,7 +138,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     }
 
     return ListenableBuilder(
-      listenable: atmosphere,
+      listenable: Listenable.merge([atmosphere, RecommendationCopy.instance]),
       builder: (context, _) {
         final clock = atmosphere.effectiveClock();
         final weather = atmosphere.effectiveWeather();
@@ -291,7 +292,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        atmosphere.greetingHeadline(),
+                        RecommendationCopy.instance.headline(clock),
                         style: Theme.of(context).textTheme.displaySmall?.copyWith(
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.9,
@@ -307,7 +308,10 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        atmosphere.greetingSubtitle(),
+                        RecommendationCopy.instance.greeting(
+                          clock,
+                          sky: weather == null ? null : effect,
+                        ),
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.84),
                           fontSize: 13.5,
@@ -401,18 +405,24 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
   @override
   Widget build(BuildContext context) {
     final atmosphere = WeatherAtmosphere.instance;
-    final reducedMotion =
-        MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
-    if (reducedMotion && _controller.isAnimating) {
-      _controller.stop();
-    } else if (!reducedMotion && !_controller.isAnimating) {
-      _controller.repeat();
-    }
-
     return ListenableBuilder(
-      listenable: atmosphere,
+      listenable: Listenable.merge([
+        atmosphere,
+        atmosphere.surfaceFullNotifier,
+        atmosphere.pauseOverlayNotifier,
+      ]),
       builder: (context, _) {
         final userIntensity = atmosphere.effectIntensity;
+        final reducedMotion =
+            MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+        final paused = reducedMotion ||
+            userIntensity <= 0.01 ||
+            atmosphere.pauseOverlayNotifier.value;
+        if (paused && _controller.isAnimating) {
+          _controller.stop();
+        } else if (!paused && !_controller.isAnimating) {
+          _controller.repeat();
+        }
         if (userIntensity <= 0.01) return widget.child;
         final full = atmosphere.onHomeTab;
         final intensity = (full ? 1.0 : 0.4) * userIntensity;
@@ -420,6 +430,10 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
         final clock = atmosphere.effectiveClock();
         final isDay = atmosphere.isDaytime();
         final progress = atmosphere.celestialProgress();
+        final washTint = _atmosphericGlowTint(effect, clock);
+        final washAlpha = effect == WeatherEffectType.hotSun
+            ? (0.09 * intensity)
+            : (0.055 * intensity);
 
         return Stack(
           fit: StackFit.expand,
@@ -427,28 +441,63 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
             widget.child,
             Positioned.fill(
               child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, _) => CustomPaint(
-                      painter: _ForegroundWeatherPainter(
-                        phase: _controller.value,
-                        effect: effect,
-                        intensity: intensity,
-                        isDay: isDay,
-                        celestialProgress: progress,
-                        clock: clock,
-                      ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        washTint.withValues(alpha: washAlpha),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.42],
                     ),
                   ),
                 ),
               ),
             ),
+            if (!atmosphere.pauseOverlayNotifier.value)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: AnimatedBuilder(
+                      animation: _controller,
+                      builder: (context, _) => CustomPaint(
+                        painter: _ForegroundWeatherPainter(
+                          phase: _controller.value,
+                          effect: effect,
+                          intensity: intensity,
+                          isDay: isDay,
+                          celestialProgress: progress,
+                          clock: clock,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         );
       },
     );
   }
+}
+
+Color _atmosphericGlowTint(WeatherEffectType effect, DateTime clock) {
+  return switch (effect) {
+    WeatherEffectType.hotSun => const Color(0xFFFFBA52),
+    WeatherEffectType.clearDay =>
+      (clock.hour >= 17 || clock.hour < 8)
+          ? const Color(0xFFFF8C52)
+          : const Color(0xFF4CA8FF),
+    WeatherEffectType.snow => const Color(0xFF9AD4FF),
+    WeatherEffectType.coldFrost => const Color(0xFF6BC1FF),
+    WeatherEffectType.rain => const Color(0xFF4A7BB8),
+    WeatherEffectType.thunderstorm => const Color(0xFF7B6AFF),
+    WeatherEffectType.fog => const Color(0xFFAAB8C5),
+    WeatherEffectType.partlyCloudy => const Color(0xFF6C92B8),
+    WeatherEffectType.clearNight => const Color(0xFF4D6CC8),
+  };
 }
 
 /// Wraps UI cards / MiniPlayer / nav dock so snow accumulates or rain beads
@@ -470,35 +519,36 @@ class WeatherSurfaceFrost extends StatelessWidget {
     final atmosphere = WeatherAtmosphere.instance;
     return ListenableBuilder(
       listenable: atmosphere,
-      builder: (context, _) {
+      builder: (context, builtChild) {
         final effStrength = strength * atmosphere.effectIntensity;
-        if (effStrength <= 0.01) return child;
         final effect = atmosphere.activeEffect();
-        final showRim = effect == WeatherEffectType.snow ||
-            effect == WeatherEffectType.rain ||
-            effect == WeatherEffectType.thunderstorm ||
-            effect == WeatherEffectType.coldFrost ||
-            effect == WeatherEffectType.fog ||
-            effect == WeatherEffectType.hotSun;
-        if (!showRim) return child;
+        final showRim = effStrength > 0.01 &&
+            (effect == WeatherEffectType.snow ||
+                effect == WeatherEffectType.rain ||
+                effect == WeatherEffectType.thunderstorm ||
+                effect == WeatherEffectType.coldFrost ||
+                effect == WeatherEffectType.fog ||
+                effect == WeatherEffectType.hotSun);
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            child,
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _ElementWeatherRimPainter(
-                    effect: effect,
-                    borderRadius: borderRadius,
-                    strength: effStrength,
+            builtChild!,
+            if (showRim)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ElementWeatherRimPainter(
+                      effect: effect,
+                      borderRadius: borderRadius,
+                      strength: effStrength,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         );
       },
+      child: child,
     );
   }
 }
@@ -751,16 +801,17 @@ class _SamsungSkyPainter extends CustomPainter {
   void _paintStars(Canvas canvas, Size size) {
     final starAlpha =
         effect == WeatherEffectType.clearNight ? 0.85 : 0.25;
+    final starPaint = Paint();
     for (var i = 0; i < _starSeeds.length; i++) {
       final seed = _starSeeds[i];
       final x = seed.x * size.width;
       final y = seed.y * size.height * 0.72;
       final twinkle = 0.35 + 0.65 * sin(phase * pi * 4 + i * 1.7).abs();
+      starPaint.color = Colors.white.withValues(alpha: twinkle * starAlpha);
       canvas.drawCircle(
         Offset(x, y),
         seed.r,
-        Paint()
-          ..color = Colors.white.withValues(alpha: twinkle * starAlpha),
+        starPaint,
       );
     }
 
@@ -903,9 +954,6 @@ class _ForegroundWeatherPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Subtle full-app atmospheric wash so Lite screens also mirror live weather/time.
-    _paintAtmosphericGlow(canvas, size);
-
     switch (effect) {
       case WeatherEffectType.snow:
         _paintSnowfall(canvas, size);
@@ -925,39 +973,6 @@ class _ForegroundWeatherPainter extends CustomPainter {
       case WeatherEffectType.partlyCloudy:
         if (!isDay) _paintNightSparkles(canvas, size);
     }
-  }
-
-  void _paintAtmosphericGlow(Canvas canvas, Size size) {
-    final tint = switch (effect) {
-      WeatherEffectType.hotSun => const Color(0xFFFFBA52),
-      WeatherEffectType.clearDay =>
-        (clock.hour >= 17 || clock.hour < 8)
-            ? const Color(0xFFFF8C52)
-            : const Color(0xFF4CA8FF),
-      WeatherEffectType.snow => const Color(0xFF9AD4FF),
-      WeatherEffectType.coldFrost => const Color(0xFF6BC1FF),
-      WeatherEffectType.rain => const Color(0xFF4A7BB8),
-      WeatherEffectType.thunderstorm => const Color(0xFF7B6AFF),
-      WeatherEffectType.fog => const Color(0xFFAAB8C5),
-      WeatherEffectType.partlyCloudy => const Color(0xFF6C92B8),
-      WeatherEffectType.clearNight => const Color(0xFF4D6CC8),
-    };
-    final washAlpha = effect == WeatherEffectType.hotSun
-        ? (0.09 * intensity)
-        : (0.055 * intensity);
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            tint.withValues(alpha: washAlpha),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.42],
-        ).createShader(Offset.zero & size),
-    );
   }
 
   static final _snowSeeds = List.generate(60, (i) {
@@ -1189,6 +1204,48 @@ class _ForegroundWeatherPainter extends CustomPainter {
       old.effect != effect ||
       old.intensity != intensity ||
       old.isDay != isDay;
+}
+
+/// Lightweight overlay-only frost/rain rim that can sit as a Stack sibling
+/// without wrapping or reparenting its target widget.
+class WeatherRimOverlay extends StatelessWidget {
+  const WeatherRimOverlay({
+    super.key,
+    this.borderRadius = 24,
+    this.strength = 1.0,
+  });
+
+  final double borderRadius;
+  final double strength;
+
+  @override
+  Widget build(BuildContext context) {
+    final atmosphere = WeatherAtmosphere.instance;
+    return ListenableBuilder(
+      listenable: atmosphere,
+      builder: (context, _) {
+        final effStrength = strength * atmosphere.effectIntensity;
+        final effect = atmosphere.activeEffect();
+        final showRim = effStrength > 0.01 &&
+            (effect == WeatherEffectType.snow ||
+                effect == WeatherEffectType.rain ||
+                effect == WeatherEffectType.thunderstorm ||
+                effect == WeatherEffectType.coldFrost ||
+                effect == WeatherEffectType.fog ||
+                effect == WeatherEffectType.hotSun);
+        if (!showRim) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: CustomPaint(
+            painter: _ElementWeatherRimPainter(
+              effect: effect,
+              borderRadius: borderRadius,
+              strength: effStrength,
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ElementWeatherRimPainter extends CustomPainter {

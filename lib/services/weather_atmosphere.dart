@@ -60,7 +60,8 @@ class WeatherAtmosphere extends ChangeNotifier {
   WeatherScenePreset _preset = WeatherScenePreset.live;
   bool _locationActive = false;
   bool _loading = false;
-  bool _onHomeTab = true;
+  final ValueNotifier<bool> surfaceFullNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> pauseOverlayNotifier = ValueNotifier<bool>(false);
   DateTime? _lastFetch;
   double _effectIntensity = 1.0;
   bool _shimmerEnabled = true;
@@ -71,16 +72,20 @@ class WeatherAtmosphere extends ChangeNotifier {
   WeatherScenePreset get preset => _preset;
   bool get locationActive => _locationActive;
   bool get loading => _loading;
-  bool get onHomeTab => _onHomeTab;
+  bool get onHomeTab => surfaceFullNotifier.value;
   double get effectIntensity => _effectIntensity;
   bool get shimmerEnabled => _shimmerEnabled;
   bool get multiWaveSlider => _multiWaveSlider;
   bool get funnyErrors => _funnyErrors;
 
   void setOnHomeTab(bool value) {
-    if (_onHomeTab == value) return;
-    _onHomeTab = value;
-    notifyListeners();
+    if (surfaceFullNotifier.value == value) return;
+    surfaceFullNotifier.value = value;
+  }
+
+  void setOverlayPaused(bool value) {
+    if (pauseOverlayNotifier.value == value) return;
+    pauseOverlayNotifier.value = value;
   }
 
   void setPreset(WeatherScenePreset value) {
@@ -383,6 +388,8 @@ class WeatherAtmosphere extends ChangeNotifier {
   void dispose() {
     _clock?.cancel();
     _clock = null;
+    surfaceFullNotifier.dispose();
+    pauseOverlayNotifier.dispose();
     super.dispose();
   }
 }

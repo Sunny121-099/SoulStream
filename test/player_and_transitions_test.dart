@@ -9,7 +9,9 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/app.dart';
 import 'package:soulstream/models/song.dart';
+import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
+import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
@@ -23,7 +25,9 @@ void main() {
 
   const localAudioChannel = MethodChannel('com.soulstream.app/local_audio');
   const audioServiceChannel = MethodChannel('com.ryanheise.audio_service.methods');
+  const audioSessionChannel = MethodChannel('com.ryanheise.audio_session');
   const justAudioChannel = MethodChannel('com.ryanheise.just_audio.methods');
+  var failJustAudioLoad = false;
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -37,13 +41,53 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(audioServiceChannel, (_) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(audioSessionChannel, (call) async {
+      if (call.method == 'setActive') return true;
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(justAudioChannel, (call) async {
       if (call.method == 'init') {
         final id = (call.arguments as Map)['id'] as String;
+        MockStreamHandler? eventHandler;
+        MockStreamHandlerEventSink? events;
+        eventHandler = MockStreamHandler.inline(
+          onListen: (_, sink) {
+            events = sink;
+          },
+          onCancel: (_) {
+            events = null;
+          },
+        );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+                EventChannel('com.ryanheise.just_audio.events.$id'),
+                eventHandler);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+                EventChannel('com.ryanheise.just_audio.data.$id'),
+                MockStreamHandler.inline(onListen: (_, __) {}));
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(
                 MethodChannel('com.ryanheise.just_audio.methods.$id'),
-                (inner) async => <String, dynamic>{});
+                (inner) async {
+          if (inner.method == 'load') {
+            if (failJustAudioLoad) {
+              throw PlatformException(code: 'abort', message: 'Network failed');
+            }
+            events?.success(<String, dynamic>{
+              'processingState': 3,
+              'updateTime': 0,
+              'updatePosition': 0,
+              'bufferedPosition': 0,
+              'duration': 12000000,
+              'icyMetadata': null,
+              'currentIndex': 0,
+              'androidAudioSessionId': 0,
+            });
+          }
+          return <String, dynamic>{};
+        });
       }
       return <String, dynamic>{};
     });
@@ -53,6 +97,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
     PlayerManager();
+    await DownloadService().ready;
     await WeatherAtmosphere.instance.ready;
     await YouTubeMusicAuth().ensureLoaded();
     await AudioSources.instance.ready;
@@ -168,6 +213,26 @@ void main() {
       expect(find.byTooltip('Minimize player'), findsOneWidget);
       expect(find.text('Lyrics'), findsOneWidget);
 
+      // Toggle Lyrics inside expanded player and confirm lyrics panel actually mounts
+      await tester.tap(find.text('Lyrics'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('No lyrics available for this track.'), findsOneWidget);
+
+      // Perform a small downward drag (~4%) that snaps back to 1.0:
+      // Lyrics state MUST remain intact (no mid-morph parent/Stack teardown).
+      await tester.drag(find.byTooltip('Minimize player'), const Offset(0, 28));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(ctrl.value, closeTo(1.0, 0.001));
+      expect(find.text('No lyrics available for this track.'), findsOneWidget);
+
+      // Toggle Lyrics back off
+      await tester.tap(find.text('Lyrics'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('No lyrics available for this track.'), findsNothing);
+
       // Tap minimize button to collapse full -> mini synchronously
       await tester.tap(find.byTooltip('Minimize player'));
       await tester.pump();
@@ -190,30 +255,165 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(ctrl.value, closeTo(0.0, 0.001));
 
-      await player.stopPlayback();
+      await tester.runAsync(() => player.stopPlayback());
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
     });
   });
 
   group('MainNavigationScreen dimensional tabs & dock synchronization', () {
-    testWidgets('Switches across tabs with dimensional portal transition without errors',
+    testWidgets(
+        'Switches across adjacent & distant tabs preserving tab state without errors',
         (tester) async {
       await tester.pumpWidget(const SoulStreamApp());
       await tester.pump(const Duration(milliseconds: 200));
 
-      // Switch Home -> Explore -> Soul -> Library -> Account
-      for (final label in ['Explore', 'Soul', 'Library', 'Account', 'Home']) {
+      final homeElementBefore =
+          tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
+
+      // Switch across adjacent and non-adjacent tabs:
+      // Home -> Account -> Explore -> Library -> Soul -> Home
+      for (final label in ['Account', 'Explore', 'Library', 'Soul', 'Home']) {
         await tester.tap(find.byTooltip(label));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 90));
-        await tester.pump(const Duration(milliseconds: 180));
-        await tester.pump(const Duration(milliseconds: 280));
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 300));
         expect(tester.takeException(), isNull);
       }
 
-      // Verify PlayerSheetController attached properly
+      final homeElementAfter =
+          tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
+      expect(identical(homeElementBefore, homeElementAfter), isTrue);
+
+      // Verify PlayerSheetController attached properly and expanding/collapsing
+      // the full player preserves background deck state without reparenting.
       expect(PlayerSheetController.instance.isAttached, isTrue);
+      final player = PlayerManager();
+      const testSong = Song(
+        id: 'test_deck_preserve',
+        title: 'Skyline Drift',
+        artist: 'SoulStream',
+        album: '',
+        imageUrl: '',
+        audioUrl: 'https://example.com/skyline.mp3',
+        duration: Duration(seconds: 20),
+        sourceName: 'Test Stream',
+      );
+      unawaited(player.playSong(testSong, queue: const [testSong]));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      PlayerSheetController.instance.expand();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byTooltip('Minimize player'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Minimize player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      final homeElementAfterMorph =
+          tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
+      expect(identical(homeElementBefore, homeElementAfterMorph), isTrue);
+
+      await tester.runAsync(() => player.stopPlayback());
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+    });
+  });
+
+  group('Global playback error overlay & queue preservation', () {
+    testWidgets(
+        'Displays PlaybackErrorToast without YouTube Music, preserves lastFailedSong & auto-dismisses',
+        (tester) async {
+      await tester.pumpWidget(const SoulStreamApp());
+      await tester.pump(const Duration(milliseconds: 150));
+
+      final player = PlayerManager();
+      const failingSong = Song(
+        id: 'yt_fail_kill_01',
+        title: 'Kill (Kaawaa Kaawaa)',
+        artist: 'Shashwat Sachdev',
+        album: '',
+        imageUrl: '',
+        audioUrl: 'https://example.com/nonexistent_stream.mp3',
+        duration: Duration(minutes: 2, seconds: 50),
+        sourceName: 'Test Stream',
+      );
+      failJustAudioLoad = true;
+      try {
+        unawaited(player.playSong(
+          failingSong,
+          queue: const [failingSong],
+          queueTitle: 'Chill Mix',
+        ));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      } finally {
+        failJustAudioLoad = false;
+      }
+
+      expect(find.byType(PlaybackErrorToast), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(PlaybackErrorToast),
+          matching: find.textContaining('Kill (Kaawaa Kaawaa)'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(PlaybackErrorToast),
+          matching: find.textContaining('YouTube Music'),
+        ),
+        findsNothing,
+      );
+      expect(player.lastFailedSong?.id, 'yt_fail_kill_01');
+      expect(player.queueTitle, 'Chill Mix');
+
+      // Auto-dismisses after 4 seconds (+ 260ms AnimatedSwitcher fade-out)
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(PlaybackErrorToast), findsNothing);
+
+      // Trigger another error and verify tapping Retry clears the toast and
+      // replays the failed song with the original queueTitle intact.
+      failJustAudioLoad = true;
+      try {
+        unawaited(player.playSong(
+          failingSong,
+          queue: const [failingSong],
+          queueTitle: 'Chill Mix',
+        ));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      } finally {
+        failJustAudioLoad = false;
+      }
+      expect(find.byType(PlaybackErrorToast), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(PlaybackErrorToast), findsNothing);
+      expect(player.currentSong?.id, 'yt_fail_kill_01');
+      expect(player.queueTitle, 'Chill Mix');
+
+      await tester.runAsync(() => player.stopPlayback());
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
     });
   });
 
@@ -282,6 +482,53 @@ void main() {
       expect(resolved.uri.host, 'manifest.googlevideo.com');
       expect(resolved.codec, 'mp4a.40.2');
       expect(resolved.bitrate, 129585);
+    });
+
+    test('Falls back to direct adaptiveFormats audio when hlsManifestUrl is absent',
+        () async {
+      final resolved = await http.runWithClient(
+        () => resolveCatalogAudio('directOnly11'),
+        () => MockClient((request) async {
+          if (request.url.path == '/youtubei/v1/browse' ||
+              request.url.path == '/youtubei/v1/search') {
+            return http.Response(
+              jsonEncode({
+                'responseContext': {'visitorData': 'direct_visitor_456'},
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/youtubei/v1/player') {
+            return http.Response(
+              jsonEncode({
+                'playabilityStatus': {'status': 'OK'},
+                'streamingData': {
+                  'adaptiveFormats': [
+                    {
+                      'itag': 139,
+                      'mimeType': 'audio/mp4; codecs="mp4a.40.5"',
+                      'averageBitrate': 48000,
+                      'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=139',
+                    },
+                    {
+                      'itag': 251,
+                      'mimeType': 'audio/webm; codecs="opus"',
+                      'averageBitrate': 160000,
+                      'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=251',
+                    },
+                  ],
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('Not found', 404);
+        }),
+      );
+
+      expect(resolved.uri.host, 'rr1---sn-test.googlevideo.com');
+      expect(resolved.codec, 'opus');
+      expect(resolved.bitrate, 160000);
     });
   });
 }

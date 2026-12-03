@@ -1,8 +1,11 @@
 package com.soulstream.app
 
 import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
 import android.media.AudioAttributes
@@ -25,7 +28,9 @@ import java.security.KeyStore
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
     private val permissionRequestCode = 4109
+    private val adminCredentialRequestCode = 4110
     private var pendingScanResult: MethodChannel.Result? = null
+    private var adminCredentialResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +77,7 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "unlockLocalAdmin" -> unlockLocalAdmin(result)
                     "scanLocalAudio" -> handleScanLocalAudio(result)
                     "getDownloadsDir" -> {
                         val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
@@ -201,6 +207,44 @@ class MainActivity : AudioServiceActivity() {
         } else {
             pendingScanResult = result
             ActivityCompat.requestPermissions(this, arrayOf(permission), permissionRequestCode)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun unlockLocalAdmin(result: MethodChannel.Result) {
+        val debugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debugBuild || adminCredentialResult != null) {
+            result.success(false)
+            return
+        }
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            result.success(false)
+            return
+        }
+        val confirmation = keyguard.createConfirmDeviceCredentialIntent(
+            "SoulStream Admin", "Unlock with your device credentials"
+        )
+        if (confirmation == null) {
+            result.success(false)
+            return
+        }
+        adminCredentialResult = result
+        try {
+            startActivityForResult(confirmation, adminCredentialRequestCode)
+        } catch (_: Exception) {
+            adminCredentialResult = null
+            result.success(false)
+        }
+    }
+
+    @Deprecated("Uses Android's system credential confirmation.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == adminCredentialRequestCode) {
+            val result = adminCredentialResult
+            adminCredentialResult = null
+            result?.success(resultCode == Activity.RESULT_OK)
         }
     }
 

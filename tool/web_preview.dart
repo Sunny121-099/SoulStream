@@ -198,7 +198,14 @@ Future<void> main() async {
         final activity = request.headers.value('x-soulstream-activity');
         final outbound = http.Request(
           'POST',
-          Uri.https('soulstream-auto-moods-api.onrender.com', request.uri.path),
+          Uri.https(
+            'soulstream-auto-moods-api.onrender.com',
+            request.uri.path,
+            request.uri.path.endsWith('/rank') &&
+                    request.uri.queryParameters['copy'] == '1'
+                ? {'copy': '1'}
+                : null,
+          ),
         )
           ..followRedirects = false
           ..headers.addAll({

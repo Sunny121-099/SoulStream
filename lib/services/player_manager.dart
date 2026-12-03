@@ -35,6 +35,8 @@ class PlayerManager extends ChangeNotifier {
   int? streamSampleRate;
 
   final DownloadService _downloadService = DownloadService();
+  bool _downloadsReady = false;
+  bool _audioSourcesReady = false;
   final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
 
@@ -170,6 +172,8 @@ class PlayerManager extends ChangeNotifier {
   static const int maxRecentSearchPlays = 10;
 
   PlayerManager._internal() {
+    _downloadService.ready.whenComplete(() => _downloadsReady = true);
+    AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _initAudioPlayer();
     _loadLibraryData();
     YouTubeMusicAuth().addListener(_onYouTubeAuthChanged);
@@ -674,6 +678,12 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears the visible banner error without erasing [lastFailedSong] or
+  /// firing a re-entrant [notifyListeners] during listener callbacks.
+  void acknowledgeError() {
+    _playbackError = null;
+  }
+
   void clearError() {
     if (_playbackError != null || _lastFailedSong != null) {
       _playbackError = null;
@@ -706,7 +716,7 @@ class PlayerManager extends ChangeNotifier {
   Future<void> warmHomeTrack(String videoId) async {
     if (_dataSaverMode || kIsWeb) return;
     final sources = AudioSources.instance;
-    await sources.ready;
+    if (!_audioSourcesReady) await sources.ready;
     if (_dataSaverMode) return;
     await _youtube.warmPreviewStream(videoId,
         lowQuality: sources.streamQuality == AudioQuality.low);
@@ -775,7 +785,9 @@ class PlayerManager extends ChangeNotifier {
         await _audioPlayer.pause();
       }
       if (request != _playbackRequest) return;
-      await _downloadService.ready;
+      if (!_downloadsReady) {
+        await _downloadService.ready;
+      }
       if (request != _playbackRequest) return;
       final localOverride = _downloadService.resolveLocalPath(song);
 
@@ -802,7 +814,7 @@ class PlayerManager extends ChangeNotifier {
       final audioSources = AudioSources.instance;
       var lowQuality = false;
       if (song.isYouTubeMusic && localOverride == null) {
-        await audioSources.ready;
+        if (!_audioSourcesReady) await audioSources.ready;
         if (request != _playbackRequest) return;
         lowQuality = audioSources.streamQuality == AudioQuality.low;
         if (useMusicProviders && !lowQuality) {
@@ -942,7 +954,7 @@ class PlayerManager extends ChangeNotifier {
         _downloadService.resolveLocalPath(song) == null) {
       _allowPlaybackRetry = false;
       final sources = AudioSources.instance;
-      await sources.ready;
+      if (!_audioSourcesReady) await sources.ready;
       final lowQuality = sources.streamQuality == AudioQuality.low;
       _youtube.invalidateAudio(song.youtubeVideoId, lowQuality: lowQuality);
       await _playSong(

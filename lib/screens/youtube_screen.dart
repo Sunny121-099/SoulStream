@@ -8,6 +8,7 @@ import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
+import '../widgets/design_effects.dart';
 import '../widgets/soulstream_logo.dart';
 import '../widgets/sweet_buttons.dart';
 import '../widgets/timed_lyric_text.dart';
@@ -37,6 +38,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   int _searchVersion = 0;
   bool _showLyrics = false;
   bool _isLoadingLyrics = false;
+  bool _hasSearchError = false;
   String? _statusMessage;
   Timer? _searchDebounce;
   YouTubeVideoItem? _activeVideo;
@@ -150,6 +152,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         _querySuggestions = [];
         _trackSuggestions = [];
         _results = [];
+        _hasSearchError = false;
         _statusMessage = null;
       });
       return;
@@ -160,6 +163,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _showSuggestions = true;
       _showLyrics = false;
       _isSearching = _results.isEmpty;
+      _hasSearchError = false;
       _statusMessage = null;
     });
 
@@ -176,7 +180,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         _querySuggestions = suggestions.queries;
         _trackSuggestions = suggestions.tracks;
         _results = searchResult.items;
-        _statusMessage = searchResult.items.isEmpty ? searchResult.error : null;
+        _hasSearchError =
+            searchResult.items.isEmpty && searchResult.error != null;
+        _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
       });
     });
   }
@@ -192,6 +198,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _isSearching = true;
       _showSuggestions = false;
       _showLyrics = false;
+      _hasSearchError = false;
       _statusMessage = null;
     });
 
@@ -201,8 +208,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     setState(() {
       _isSearching = false;
       _results = searchResult.items;
-      _statusMessage = searchResult.error ??
-          (searchResult.items.isEmpty ? 'No YouTube music results found.' : null);
+      _hasSearchError =
+          searchResult.items.isEmpty && searchResult.error != null;
+      _statusMessage = _hasSearchError
+          ? ErrorHumor.nextFeedLine()
+          : (searchResult.items.isEmpty ? 'No matching songs found.' : null);
     });
   }
 
@@ -432,6 +442,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     _querySuggestions = [];
                                     _trackSuggestions = [];
                                     _statusMessage = null;
+                                    _hasSearchError = false;
                                     _results = [];
                                   });
                                 },
@@ -546,7 +557,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                   ),
                 )
               else ...[
-                if (_statusMessage != null)
+                if (_statusMessage != null && !_hasSearchError)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                     child: Row(
@@ -570,7 +581,13 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       : (_results.isEmpty &&
                               _querySuggestions.isEmpty &&
                               _trackSuggestions.isEmpty)
-                          ? (_playerManager.recentSearchPlays.isEmpty
+                          ? (_hasSearchError && _statusMessage != null
+                              ? SoulStreamErrorState(
+                                  message: _statusMessage!,
+                                  onRetry: () =>
+                                      _handleSubmit(_inputController.text),
+                                )
+                              : _playerManager.recentSearchPlays.isEmpty
                               ? Center(
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -608,7 +625,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                 )
                               : ListView(
                                   padding:
-                                      const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 100),
                                   children: [
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(
@@ -741,6 +758,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                             ],
                                           ),
                                           onTap: () {
+                                            FocusManager.instance.primaryFocus
+                                                ?.unfocus();
                                             _playerManager
                                                 .recordSearchPlay(song);
                                             _playerManager.playSong(song);
@@ -750,7 +769,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                   ],
                                 ))
                           : ListView(
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 100),
                               children: [
                                 if (_showSuggestions && _querySuggestions.isNotEmpty) ...[
                                   for (final suggestion in _querySuggestions.take(5))
@@ -848,6 +867,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                         ),
                                         trailing: TrackActions(song: song),
                                         onTap: () {
+                                          FocusManager.instance.primaryFocus
+                                              ?.unfocus();
                                           _playerManager.recordSearchPlay(song);
                                           _playerManager.playSong(song);
                                         },

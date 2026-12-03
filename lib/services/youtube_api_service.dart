@@ -812,20 +812,25 @@ class YouTubeApiService {
         codec: null
       );
     }
-    if (musicCatalog && !kIsWeb && !catalogFallbackOnly) {
-      try {
-        return await resolveCatalogAudio(videoId, lowQuality: lowQuality);
-      } catch (_) {}
+    if (!kIsWeb && !catalogFallbackOnly) {
+      final catalogFuture =
+          resolveCatalogAudio(videoId, lowQuality: lowQuality)
+              .timeout(const Duration(seconds: 12))
+              .then<ResolvedAudio?>((v) => v, onError: (_) => null);
+      if (musicCatalog) {
+        final directFuture =
+            resolveYouTubeFormat(videoId, lowQuality: lowQuality)
+                .then<ResolvedAudio?>((v) => v, onError: (_) => null);
+        return (await catalogFuture) ?? (await directFuture);
+      }
+      final directFuture =
+          resolveYouTubeFormat(videoId, lowQuality: lowQuality)
+              .then<ResolvedAudio?>((v) => v, onError: (_) => null);
+      return (await directFuture) ?? (await catalogFuture);
     }
     try {
       return await resolveYouTubeFormat(videoId, lowQuality: lowQuality);
-    } catch (_) {
-      if (!kIsWeb && !catalogFallbackOnly && !musicCatalog) {
-        try {
-          return await resolveCatalogAudio(videoId, lowQuality: lowQuality);
-        } catch (_) {}
-      }
-    }
+    } catch (_) {}
     return null;
   }
 

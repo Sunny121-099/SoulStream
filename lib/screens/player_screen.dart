@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
 import '../services/download_service.dart';
+import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
@@ -17,6 +18,7 @@ class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
     this.embedded = false,
+    this.lyricsNotifier,
     this.onCollapse,
     this.onLyricsModeChanged,
     this.onHeaderDragStart,
@@ -25,6 +27,7 @@ class PlayerScreen extends StatefulWidget {
   });
 
   final bool embedded;
+  final ValueNotifier<bool>? lyricsNotifier;
   final VoidCallback? onCollapse;
   final ValueChanged<bool>? onLyricsModeChanged;
   final GestureDragStartCallback? onHeaderDragStart;
@@ -38,6 +41,7 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen>
     with SingleTickerProviderStateMixin {
   final ScrollController _lyricsScrollController = ScrollController();
+  final _activeLyricKey = GlobalKey();
   late final AnimationController _snapBackController;
   Animation<double>? _snapAnimation;
   bool _showLyrics = false;
@@ -47,6 +51,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void initState() {
     super.initState();
+    _showLyrics = widget.lyricsNotifier?.value ?? false;
+    widget.lyricsNotifier?.addListener(_onExternalLyricsChanged);
     _snapBackController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 260),
@@ -58,7 +64,25 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   @override
+  void didUpdateWidget(covariant PlayerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lyricsNotifier != widget.lyricsNotifier) {
+      oldWidget.lyricsNotifier?.removeListener(_onExternalLyricsChanged);
+      widget.lyricsNotifier?.addListener(_onExternalLyricsChanged);
+      _showLyrics = widget.lyricsNotifier?.value ?? _showLyrics;
+    }
+  }
+
+  void _onExternalLyricsChanged() {
+    final next = widget.lyricsNotifier?.value;
+    if (next != null && next != _showLyrics && mounted) {
+      setState(() => _showLyrics = next);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.lyricsNotifier?.removeListener(_onExternalLyricsChanged);
     _snapBackController.dispose();
     _lyricsScrollController.dispose();
     super.dispose();
@@ -97,12 +121,23 @@ class _PlayerScreenState extends State<PlayerScreen>
     return '$minutes:$seconds';
   }
 
-  void _syncLyricsScroll(int activeIndex) {
+  void _syncLyricsScroll(int activeIndex, LyricsStyle style) {
     if (activeIndex < 0 || activeIndex == _lastScrolledLine) return;
     _lastScrolledLine = activeIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_lyricsScrollController.hasClients) return;
-      final target = (activeIndex * 46.0 - 90.0).clamp(
+      final activeLine = _activeLyricKey.currentContext;
+      if (activeLine != null) {
+        Scrollable.ensureVisible(activeLine,
+            duration: const Duration(milliseconds: 350), alignment: 0.32);
+        return;
+      }
+      final lineHeight = switch (style) {
+        LyricsStyle.flow => 56.0,
+        LyricsStyle.focus => 42.0,
+        LyricsStyle.classic => 46.0,
+      };
+      final target = (activeIndex * lineHeight - 90.0).clamp(
         0.0,
         _lyricsScrollController.position.maxScrollExtent,
       );
@@ -316,7 +351,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     final playerManager = PlayerManager();
 
     return ListenableBuilder(
-      listenable: Listenable.merge([playerManager, DownloadService()]),
+      listenable: Listenable.merge([
+        playerManager,
+        DownloadService(),
+        LyricsAppearance.instance,
+      ]),
       builder: (context, _) {
         final song = playerManager.currentSong;
         final colors = playerManager.artworkColors;
@@ -465,7 +504,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                           IconButton(
                             tooltip: 'Minimize player',
                             style: IconButton.styleFrom(
-                              backgroundColor: Colors.black.withValues(alpha: 0.24),
+                              backgroundColor: Colors.black.withValues(alpha: 0.38),
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.14),
+                              ),
                             ),
                             onPressed: () {
                               AppHaptics().tabTap();
@@ -772,35 +814,32 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
                 const SizedBox(height: 14),
                 RepaintBoundary(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.12)),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceAround,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _UtilityButton(
+                          icon: Icons.chat_bubble_outline_rounded,
+                          label: 'Lyrics',
+                          active: _showLyrics,
+                          accent: Colors.white,
+                          onTap: () {
+                            AppHaptics().tabTap();
+                            final next = !_showLyrics;
+                            setState(() => _showLyrics = next);
+                            widget.lyricsNotifier?.value = next;
+                            widget.onLyricsModeChanged?.call(next);
+                          },
                         ),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceAround,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            _UtilityButton(
-                              icon: Icons.chat_bubble_outline_rounded,
-                              label: 'Lyrics',
-                              active: _showLyrics,
-                              accent: Colors.white,
-                              onTap: () {
-                                AppHaptics().tabTap();
-                                final next = !_showLyrics;
-                                setState(() => _showLyrics = next);
-                                widget.onLyricsModeChanged?.call(next);
-                              },
-                            ),
                             TrackDownloadButton(song: song),
                             if (song.isYouTubeMusic)
                               _UtilityButton(
@@ -849,8 +888,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                       ),
                     ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -860,6 +897,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _buildLyricsView(PlayerManager playerManager) {
+    final appearance = LyricsAppearance.instance.value;
     if (playerManager.isLoadingLyrics) {
       return const Center(
         key: ValueKey('lyrics_loading'),
@@ -895,25 +933,40 @@ class _PlayerScreenState extends State<PlayerScreen>
               valueListenable: playerManager.positionListenable,
               builder: (context, position, _) {
                 final activeIndex = LyricsService.activeLineIndex(lyrics.syncedLines, position);
-                _syncLyricsScroll(activeIndex);
+                _syncLyricsScroll(activeIndex, appearance);
                 return ListView.builder(
               controller: _lyricsScrollController,
               itemCount: lyrics.syncedLines.length,
               itemBuilder: (context, index) {
                 final line = lyrics.syncedLines[index];
                 final isActive = index == activeIndex;
+                final flow = appearance == LyricsStyle.flow;
+                final focus = appearance == LyricsStyle.focus;
+                final highlight = focus
+                    ? Color.lerp(playerManager.artworkColors.primary,
+                        Colors.white, 0.65)!
+                    : Colors.white;
                 return GestureDetector(
+                  key: isActive ? _activeLyricKey : null,
                   onTap: () => playerManager.seek(line.timestamp),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: EdgeInsets.symmetric(
+                        vertical: flow ? 11 : 8, horizontal: focus ? 10 : 0),
+                    decoration: BoxDecoration(
+                      color: focus && isActive
+                          ? highlight.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     child: AnimatedDefaultTextStyle(
                       duration: const Duration(milliseconds: 220),
                       style: TextStyle(
                         color: isActive
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.42),
-                        fontSize: isActive ? 21 : 17,
-                        fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                            ? highlight
+                            : Colors.white.withValues(alpha: flow ? 0.38 : 0.52),
+                        fontSize: flow ? (isActive ? 29 : 23) : (isActive ? 21 : 17),
+                        fontWeight: isActive || flow ? FontWeight.bold : FontWeight.w500,
                         height: 1.35,
                       ),
                       child: isActive
@@ -938,7 +991,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         lyrics.plainLyrics,
         style: TextStyle(
           color: Colors.white.withValues(alpha: 0.85),
-          fontSize: 16,
+          fontSize: appearance == LyricsStyle.flow ? 23 : 16,
           height: 1.6,
         ),
       ),
@@ -1073,8 +1126,9 @@ class _QueueHeadingState extends State<_QueueHeading>
     return TextButton(
       onPressed: widget.onTap,
       style: TextButton.styleFrom(
-        foregroundColor: Colors.white.withValues(alpha: 0.72),
-        backgroundColor: Colors.black.withValues(alpha: 0.14),
+        foregroundColor: Colors.white.withValues(alpha: 0.88),
+        backgroundColor: Colors.black.withValues(alpha: 0.36),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       ),
       child: Semantics(

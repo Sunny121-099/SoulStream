@@ -45,6 +45,28 @@ class AutoMoodsSecurityTest(unittest.TestCase):
             response = self.client.post("/v1/auto-moods/rank", json=self.ranking)
         self.assertEqual(response.json(), {"indices": [0]})
 
+    def test_rank_can_include_copy_in_the_same_gemini_call(self):
+        reply = """{
+          "indices": [0],
+          "headline": "  Morning light ",
+          "captions": [
+            {"index": 2, "line": "Out of range"},
+            {"index": 0, "line": "A lighter start"},
+            {"index": 0, "line": "Same track again"}
+          ]
+        }"""
+        with patch.object(auto_moods, "ask_gemini", return_value=reply) as upstream:
+            response = self.client.post("/v1/auto-moods/rank?copy=1", json=self.ranking)
+        self.assertEqual(response.json(), {
+            "indices": [0],
+            "copy": {
+                "headline": "Morning light",
+                "captions": [{"index": 0, "line": "A lighter start"}],
+            },
+        })
+        upstream.assert_awaited_once()
+        self.assertTrue(upstream.call_args.kwargs["include_copy"])
+
     def test_activity_returns_exact_prompt_only_when_requested(self):
         with patch.object(auto_moods, "ask_gemini", return_value="[0]") as upstream:
             response = self.client.post(

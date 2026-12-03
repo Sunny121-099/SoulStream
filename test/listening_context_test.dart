@@ -8,10 +8,47 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/screens/gemini_activity_screen.dart';
 import 'package:soulstream/services/listening_context.dart';
+import 'package:soulstream/services/recommendation_copy.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+      'Recommendation copy uses unique captions and expires with the time slot',
+      () {
+    final copy = RecommendationCopy.instance;
+    addTearDown(copy.clear);
+    const first = YouTubeVideoItem(
+      videoId: 'first',
+      title: 'First song',
+      channelTitle: 'Example',
+      thumbnailUrl: '',
+    );
+    const second = YouTubeVideoItem(
+      videoId: 'second',
+      title: 'Second song',
+      channelTitle: 'Example',
+      thumbnailUrl: '',
+    );
+    final morning = DateTime(2026, 12, 3, 10);
+    final afternoon = DateTime(2026, 12, 3, 14);
+    copy.updateFromRanking({
+      'headline': 'A quieter morning',
+      'captions': [
+        {'index': 0, 'line': 'A familiar melody'},
+        {'index': 1, 'line': 'A familiar melody'},
+      ],
+    }, const [
+      first,
+      second
+    ], morning);
+    expect(copy.headline(morning), 'A quieter morning');
+    expect(copy.track(first, 0, now: morning), 'A familiar melody');
+    expect(copy.track(second, 1, now: morning), isNot('A familiar melody'));
+    expect(copy.headline(afternoon), isNot('A quieter morning'));
+    expect(copy.track(first, 0, now: afternoon), isNot('A familiar melody'));
+  });
 
   test('the default mobile build connects to Soul and saves chosen artists',
       () async {

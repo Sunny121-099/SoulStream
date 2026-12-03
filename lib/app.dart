@@ -5,7 +5,9 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/india_music_screen.dart';
@@ -70,9 +72,19 @@ class SoulStreamApp extends StatelessWidget {
       title: 'SoulStream',
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_rootNavObserver],
-      builder: (_, child) => _PlaybackErrorOverlay(
-        child: WeatherAtmosphereOverlay(
-          child: child ?? const SizedBox.shrink(),
+      builder: (_, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarDividerColor: Colors.transparent,
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarContrastEnforced: false,
+        ),
+        child: _PlaybackErrorOverlay(
+          child: WeatherAtmosphereOverlay(
+            child: child ?? const SizedBox.shrink(),
+          ),
         ),
       ),
       theme: ThemeData.dark(useMaterial3: true).copyWith(
@@ -124,6 +136,10 @@ class _PlaybackErrorOverlay extends StatefulWidget {
 class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
   final PlayerManager _playerManager = PlayerManager();
   String? _visibleError;
+  int _errorSeq = 0;
+  Song? _failedSong;
+  List<Song> _failedQueue = const [];
+  String? _failedQueueTitle;
   Timer? _dismissTimer;
 
   @override
@@ -143,11 +159,15 @@ class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
     final error = _playerManager.playbackError;
     if (error != null && mounted) {
       _dismissTimer?.cancel();
+      _failedSong = _playerManager.lastFailedSong ?? _playerManager.currentSong;
+      _failedQueue = List<Song>.from(_playerManager.queue);
+      _failedQueueTitle = _playerManager.queueTitle;
+      _errorSeq++;
       setState(() => _visibleError = error);
       _dismissTimer = Timer(const Duration(seconds: 4), () {
         if (mounted) setState(() => _visibleError = null);
       });
-      _playerManager.clearError();
+      _playerManager.acknowledgeError();
     } else if (mounted &&
         _visibleError != null &&
         (_playerManager.isLoadingTrack || _playerManager.isPlaying)) {
@@ -164,10 +184,18 @@ class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
   }
 
   void _retry() {
-    final failed = _playerManager.lastFailedSong ?? _playerManager.currentSong;
+    final failed =
+        _failedSong ?? _playerManager.lastFailedSong ?? _playerManager.currentSong;
+    final queue =
+        _failedQueue.isNotEmpty ? _failedQueue : _playerManager.queue;
+    final queueTitle = _failedQueueTitle ?? _playerManager.queueTitle;
     _dismiss();
     if (failed != null) {
-      unawaited(_playerManager.playSong(failed, queue: _playerManager.queue));
+      unawaited(_playerManager.playSong(
+        failed,
+        queue: queue,
+        queueTitle: queueTitle,
+      ));
     } else {
       unawaited(_playerManager.togglePlayPause());
     }
@@ -198,7 +226,7 @@ class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
             child: _visibleError == null
                 ? const SizedBox.shrink()
                 : PlaybackErrorToast(
-                    key: ValueKey(_visibleError),
+                    key: ValueKey('err_${_errorSeq}_$_visibleError'),
                     message: _visibleError!,
                     onRetry: _retry,
                     onDismiss: _dismiss,
@@ -241,11 +269,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   late final AnimationController _tabPortalCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 460),
+    duration: const Duration(milliseconds: 520),
   )..addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
         setState(() => _previousIndex = null);
       }
+      _syncAtmosphereSurface();
     });
 
   late final AnimationController _searchPortalCtrl = AnimationController(
@@ -255,8 +284,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   late final AnimationController _playerExpandCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 420),
-  )..addListener(_onPlayerExpandTick);
+    duration: const Duration(milliseconds: 440),
+  )
+    ..addListener(_onPlayerExpandTick)
+    ..addStatusListener((_) => _syncAtmosphereSurface());
 
   bool _checkedOfflineLaunch = false;
   bool _playerExpanded = false;
@@ -278,7 +309,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
     _playerExpandCtrl.animateTo(
       1.0,
-      duration: Duration(milliseconds: reduced ? 140 : 420),
+      duration: Duration(milliseconds: reduced ? 140 : 440),
       curve: Curves.easeOutExpo,
     );
   }
@@ -300,7 +331,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         !_playerExpanded &&
         _homePageDepth <= 1 &&
         _rootPageDepth.value <= 1;
-    WeatherAtmosphere.instance.setOnHomeTab(full);
+    final atmosphere = WeatherAtmosphere.instance;
+    atmosphere.setOnHomeTab(full);
+    atmosphere.setOverlayPaused(
+      _tabPortalCtrl.isAnimating ||
+          _playerExpandCtrl.isAnimating ||
+          _playerExpanded ||
+          _searchOpen,
+    );
     PlayerSheetController.instance.canExpandInPlace = _rootPageDepth.value <= 1;
   }
 
@@ -527,80 +565,97 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // Dimensional 3D Tab Deck + Background depth scale during Player morph
+            // Dimensional 3D Tab Deck + Lazy Search wrapped in Background depth scale during Player morph
             AnimatedBuilder(
               animation: _playerExpandCtrl,
-              child: _DimensionalTabDeck(
-                currentIndex: _currentIndex,
-                previousIndex: _previousIndex,
-                animation: _tabPortalCtrl,
-                accentColor: accentColor,
-                paused: _playerExpanded || _searchOpen,
-                children: tabChildren,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _DimensionalTabDeck(
+                    currentIndex: _currentIndex,
+                    previousIndex: _previousIndex,
+                    animation: _tabPortalCtrl,
+                    accentColor: accentColor,
+                    paused: _playerExpanded || _searchOpen,
+                    children: tabChildren,
+                  ),
+                  if (_searchMounted)
+                    AnimatedBuilder(
+                      animation: _searchPortalCtrl,
+                      child: RepaintBoundary(
+                        child: YouTubeScreen(
+                          searchRequest: _searchRequest,
+                          onBack: _closeSearch,
+                        ),
+                      ),
+                      builder: (context, searchChild) {
+                        final v = _searchPortalCtrl.value;
+                        final visible = v > 0.001;
+                        final curved = Curves.easeOutQuart.transform(v);
+                        final scale = lerpDouble(0.88, 1.0, curved)!;
+                        return Offstage(
+                          offstage: !visible,
+                          child: TickerMode(
+                            enabled: visible,
+                            child: IgnorePointer(
+                              ignoring: !_searchOpen,
+                              child: Opacity(
+                                opacity: curved,
+                                child: Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.identity()
+                                    ..setEntry(3, 2, 0.0014)
+                                    ..multiply(Matrix4.diagonal3Values(
+                                        scale, scale, 1.0)),
+                                  child: searchChild,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
               ),
               builder: (context, deckChild) {
                 final t = _playerExpandCtrl.value;
-                if (t <= 0.001) return deckChild!;
-                final bgScale = lerpDouble(1.0, 0.92, t)!;
-                final bgRadius = lerpDouble(0.0, 26.0, t)!;
-                final bgDim = (t * 0.78).clamp(0.0, 0.78);
+                final morphing = t > 0.001;
+                final bgScale = morphing ? lerpDouble(1.0, 0.91, t)! : 1.0;
+                final bgRadius = morphing ? lerpDouble(0.0, 26.0, t)! : 0.0;
+                final bgDim = morphing ? (t * 0.88).clamp(0.0, 0.88) : 0.0;
                 return Stack(
                   fit: StackFit.expand,
                   children: [
                     Transform.scale(
                       scale: bgScale,
                       child: ClipRRect(
+                        clipBehavior:
+                            morphing ? Clip.antiAlias : Clip.none,
                         borderRadius: BorderRadius.circular(bgRadius),
                         child: deckChild,
                       ),
                     ),
-                    IgnorePointer(
-                      child: ColoredBox(
-                        color: Colors.black.withValues(alpha: bgDim),
+                    if (bgDim > 0.005)
+                      IgnorePointer(
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: bgDim),
+                        ),
                       ),
-                    ),
                   ],
                 );
               },
             ),
 
-            // Lazy Dimensional Search Overlay
-            if (_searchMounted)
-              AnimatedBuilder(
-                animation: _searchPortalCtrl,
-                child: YouTubeScreen(
-                  searchRequest: _searchRequest,
-                  onBack: _closeSearch,
+            // Bottom Floating Glass Nav Dock (slides/fades out symmetrically as player expands or search opens)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: MediaQuery.paddingOf(context).bottom + 10,
+              child: AnimatedBuilder(
+                animation: Listenable.merge(
+                  [_playerExpandCtrl, _searchPortalCtrl],
                 ),
-                builder: (context, searchChild) {
-                  final v = _searchPortalCtrl.value;
-                  if (v <= 0.001) return const SizedBox.shrink();
-                  final curved = Curves.easeOutQuart.transform(v);
-                  final scale = lerpDouble(0.92, 1.0, curved)!;
-                  return IgnorePointer(
-                    ignoring: !_searchOpen,
-                    child: Opacity(
-                      opacity: curved,
-                      child: Transform(
-                        alignment: Alignment.center,
-                        transform: Matrix4.identity()
-                          ..setEntry(3, 2, 0.0012)
-                          ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0)),
-                        child: searchChild,
-                      ),
-                    ),
-                  );
-                },
-              ),
-
-            // Bottom Floating Glass Nav Dock (slides/fades out symmetrically as player expands)
-            if (!_searchOpen)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: MediaQuery.paddingOf(context).bottom + 10,
-                child: AnimatedBuilder(
-                  animation: _playerExpandCtrl,
+                child: RepaintBoundary(
                   child: WeatherSurfaceFrost(
                     borderRadius: 999,
                     strength: 0.75,
@@ -609,15 +664,20 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                       onSelected: _selectTab,
                     ),
                   ),
-                  builder: (context, dockChild) {
-                    final t = _playerExpandCtrl.value;
-                    final dockOpacity = (1.0 - t * 2.4).clamp(0.0, 1.0);
-                    if (dockOpacity <= 0.005) return const SizedBox.shrink();
-                    final dockShift = t * 92.0;
-                    final dockScale =
-                        lerpDouble(1.0, 0.92, (t * 1.8).clamp(0.0, 1.0))!;
-                    return IgnorePointer(
-                      ignoring: t > 0.12,
+                ),
+                builder: (context, dockChild) {
+                  final t = math.max(
+                    _playerExpandCtrl.value,
+                    _searchPortalCtrl.value,
+                  );
+                  final dockOpacity = (1.0 - t * 2.6).clamp(0.0, 1.0);
+                  final dockShift = t * 92.0;
+                  final dockScale =
+                      lerpDouble(1.0, 0.92, (t * 1.8).clamp(0.0, 1.0))!;
+                  return Offstage(
+                    offstage: dockOpacity <= 0.005,
+                    child: IgnorePointer(
+                      ignoring: t > 0.12 || _searchOpen,
                       child: Opacity(
                         opacity: dockOpacity,
                         child: Transform.translate(
@@ -628,19 +688,29 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                           ),
                         ),
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
+            ),
 
             // Synchronized Morphing Mini <-> Full-Screen Music Player
-            if (!_searchOpen)
-              ExpandableMusicPlayer(
-                playerManager: _playerManager,
-                controller: _playerExpandCtrl,
-                onExpand: _expandPlayer,
-                onCollapse: _collapsePlayer,
-              ),
+            AnimatedBuilder(
+              animation: _searchPortalCtrl,
+              builder: (context, _) {
+                final searchT =
+                    Curves.easeOutQuart.transform(_searchPortalCtrl.value);
+                return ExpandableMusicPlayer(
+                  playerManager: _playerManager,
+                  controller: _playerExpandCtrl,
+                  onExpand: _expandPlayer,
+                  onCollapse: _collapsePlayer,
+                  bottomOffset: lerpDouble(80.0, 12.0, searchT)!,
+                  hidden:
+                      _searchOpen && MediaQuery.viewInsetsOf(context).bottom > 0,
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -661,8 +731,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 }
 
-/// Renders tabs with a 3D multi-plane dimensional portal transition while
-/// keeping offscreen tabs paused via [TickerMode] & [Offstage].
+/// Renders tabs with a 3D multi-plane dimensional portal transition using an
+/// invariant wrapper tree so tab navigators, scroll positions, and routes
+/// NEVER reparent or reset while offscreen tabs pause via [TickerMode] & [Offstage].
 class _DimensionalTabDeck extends StatelessWidget {
   const _DimensionalTabDeck({
     required this.currentIndex,
@@ -687,15 +758,19 @@ class _DimensionalTabDeck extends StatelessWidget {
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final transitioning =
-            previousIndex != null && previousIndex != currentIndex && animation.isAnimating;
+        final transitioning = previousIndex != null &&
+            previousIndex != currentIndex &&
+            animation.isAnimating;
         final rawT = transitioning ? animation.value : 1.0;
-        final t = Curves.easeOutQuart.transform(rawT);
+        final ease = Curves.easeOutQuart.transform(rawT);
+        final dist = transitioning
+            ? (currentIndex - previousIndex!).abs().clamp(1, 4)
+            : 1;
         final dir = transitioning
             ? (currentIndex - previousIndex!).sign.toDouble()
             : 1.0;
         final veilAlpha =
-            transitioning ? math.sin(rawT * math.pi) * 0.16 : 0.0;
+            transitioning ? math.sin(rawT * math.pi) * 0.24 : 0.0;
 
         return Stack(
           fit: StackFit.expand,
@@ -704,8 +779,9 @@ class _DimensionalTabDeck extends StatelessWidget {
               _buildLayer(
                 index: i,
                 transitioning: transitioning,
-                t: t,
+                ease: ease,
                 dir: dir,
+                dist: dist,
                 screenW: screenW,
               ),
             if (veilAlpha > 0.005)
@@ -713,13 +789,16 @@ class _DimensionalTabDeck extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
-                      center: Alignment(dir * (1.0 - t * 2.0), -0.15),
-                      radius: 1.15,
+                      center: Alignment(dir * (1.0 - ease * 2.0), -0.1),
+                      radius: 1.3,
                       colors: [
-                        Color.lerp(accentColor, const Color(0xFF7B8BFF), 0.45)!
+                        Color.lerp(accentColor, const Color(0xFF7B8BFF), 0.5)!
                             .withValues(alpha: veilAlpha),
+                        const Color(0xFF4CC9F0)
+                            .withValues(alpha: veilAlpha * 0.45),
                         Colors.transparent,
                       ],
+                      stops: const [0.0, 0.42, 1.0],
                     ),
                   ),
                 ),
@@ -733,66 +812,68 @@ class _DimensionalTabDeck extends StatelessWidget {
   Widget _buildLayer({
     required int index,
     required bool transitioning,
-    required double t,
+    required double ease,
     required double dir,
+    required int dist,
     required double screenW,
   }) {
     final isIncoming = index == currentIndex;
     final isOutgoing = transitioning && index == previousIndex;
     final visible = isIncoming || isOutgoing;
+    final interactive = isIncoming && !paused;
 
-    Widget content = RepaintBoundary(
-      child: TickerMode(
-        enabled: visible && !paused,
-        child: children[index],
-      ),
-    );
-
-    if (!visible) {
-      return Offstage(offstage: true, child: content);
-    }
+    Matrix4 matrix = Matrix4.identity();
+    double opacity = visible ? 1.0 : 0.0;
 
     if (transitioning) {
+      final rotAmp = 0.28 + dist * 0.045;
       if (isOutgoing) {
-        final scale = lerpDouble(1.0, 0.84, t)!;
-        final tx = -dir * screenW * 0.22 * t;
-        final rotY = -dir * 0.20 * t;
-        final opacity = (1.0 - t * 1.15).clamp(0.0, 1.0);
-        content = IgnorePointer(
-          child: Opacity(
-            opacity: opacity,
-            child: Transform(
-              alignment: Alignment.center,
-              transform: Matrix4.identity()
-                ..setEntry(3, 2, 0.0014)
-                ..multiply(Matrix4.translationValues(tx, 0.0, 0.0))
-                ..rotateY(rotY)
-                ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0)),
-              child: content,
-            ),
-          ),
-        );
+        final scale = lerpDouble(1.0, 0.76, ease)!;
+        final tx = -dir * screenW * 0.28 * ease;
+        final rotY = -dir * rotAmp * ease;
+        final rotX = 0.045 * ease;
+        opacity = (1.0 - ease * 1.3).clamp(0.0, 1.0);
+        matrix = Matrix4.identity()
+          ..setEntry(3, 2, 0.0018)
+          ..multiply(Matrix4.translationValues(tx, 0.0, 0.0))
+          ..rotateY(rotY)
+          ..rotateX(rotX)
+          ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0));
       } else if (isIncoming) {
-        final scale = lerpDouble(1.12, 1.0, t)!;
-        final tx = dir * screenW * 0.24 * (1.0 - t);
-        final rotY = dir * 0.20 * (1.0 - t);
-        final opacity = (t * 1.3).clamp(0.0, 1.0);
-        content = Opacity(
-          opacity: opacity,
-          child: Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.0014)
-              ..multiply(Matrix4.translationValues(tx, 0.0, 0.0))
-              ..rotateY(rotY)
-              ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0)),
-            child: content,
-          ),
-        );
+        final scale = lerpDouble(0.82, 1.0, ease)!;
+        final tx = dir * screenW * 0.32 * (1.0 - ease);
+        final rotY = dir * (rotAmp + 0.04) * (1.0 - ease);
+        final rotX = -0.03 * (1.0 - ease);
+        opacity = (ease * 1.45).clamp(0.0, 1.0);
+        matrix = Matrix4.identity()
+          ..setEntry(3, 2, 0.0018)
+          ..multiply(Matrix4.translationValues(tx, 0.0, 0.0))
+          ..rotateY(rotY)
+          ..rotateX(rotX)
+          ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0));
       }
     }
 
-    return content;
+    return Offstage(
+      key: ValueKey('tab_layer_$index'),
+      offstage: !visible,
+      child: IgnorePointer(
+        ignoring: !interactive,
+        child: Transform(
+          alignment: Alignment.center,
+          transform: matrix,
+          child: Opacity(
+            opacity: opacity,
+            child: RepaintBoundary(
+              child: TickerMode(
+                enabled: visible && !paused,
+                child: children[index],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -840,7 +921,7 @@ class _GlassNavDock extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             height: 60,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),

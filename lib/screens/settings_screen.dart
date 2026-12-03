@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import '../services/lyrics_appearance.dart';
+import 'local_admin_screen.dart';
+import 'spotify_account_stub.dart'
+    if (dart.library.io) 'spotify_account_screen.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
@@ -46,6 +50,7 @@ class SettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
           children: [
             _section(context, 'ACCOUNT & INTEGRATIONS', [
+              const SpotifyAccountTile(),
               ListTile(
                 leading: const Icon(Icons.account_circle_outlined,
                     color: Colors.white),
@@ -105,6 +110,22 @@ class SettingsScreen extends StatelessWidget {
                 ),
             ]),
             _section(context, 'PLAYBACK', [
+              ValueListenableBuilder<LyricsStyle>(
+                valueListenable: LyricsAppearance.instance,
+                builder: (context, style, _) => ListTile(
+                  title: const Text('Lyrics style'),
+                  trailing: DropdownButton<LyricsStyle>(
+                    value: style,
+                    items: [
+                      for (final option in LyricsStyle.values)
+                        DropdownMenuItem(value: option, child: Text(option.label)),
+                    ],
+                    onChanged: (option) {
+                      if (option != null) LyricsAppearance.instance.setStyle(option);
+                    },
+                  ),
+                ),
+              ),
               ListTile(
                 leading: const Icon(Icons.tune_rounded, color: Colors.white),
                 title: const Text('Playback tweaks',
@@ -260,6 +281,7 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: player.setPersonalizedRecommendations,
               ),
               const ListeningContextSettings(),
+              if (LocalAdminTile.available) const LocalAdminTile(),
             ]),
             _section(context, 'APPEARANCE & WEATHER', [
               ListTile(

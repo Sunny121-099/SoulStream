@@ -8,6 +8,7 @@ import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/listening_context.dart';
 import '../services/player_manager.dart';
+import '../services/recommendation_copy.dart';
 import '../services/soul_ai_service.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_api_service.dart';
@@ -51,6 +52,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
     super.initState();
     _atmosphere.addListener(_onEnvironmentChanged);
     _soulAi.addListener(_onEnvironmentChanged);
+    RecommendationCopy.instance.addListener(_onEnvironmentChanged);
     widget.activationTrigger?.addListener(_onActivated);
     unawaited(_curateAll(promptPermission: false));
   }
@@ -69,6 +71,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
     widget.activationTrigger?.removeListener(_onActivated);
     _atmosphere.removeListener(_onEnvironmentChanged);
     _soulAi.removeListener(_onEnvironmentChanged);
+    RecommendationCopy.instance.removeListener(_onEnvironmentChanged);
     super.dispose();
   }
 
@@ -226,15 +229,6 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
   Widget build(BuildContext context) {
     final clock = _atmosphere.effectiveClock();
     final weather = _resolvedWeather();
-    final effect = weather.effectType(clock);
-    final plan = _plan ??
-        _soulAi.buildContextualPlan(
-          weather: weather,
-          clock: clock,
-          effect: effect,
-          favoriteArtists: const [],
-          topTrackTitles: const [],
-        );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -250,7 +244,6 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
               _SoulHeroHeader(
                 weather: weather,
                 clock: clock,
-                plan: plan,
                 permissionMissing: _permissionMissing,
                 loading: _loading,
                 onRefresh: () {
@@ -258,22 +251,6 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   unawaited(_curateAll(promptPermission: true));
                 },
               ),
-              if (weather.metrics.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final metric in WeatherMetric.values)
-                      if (weather.metrics[metric] case final value?)
-                        Chip(label: Text('${metric.label} · ${metric.format(value)}')),
-                  ],
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text('Weather by Open-Meteo. Air quality by CAMS.'),
-                ),
-              ],
               const SizedBox(height: 16),
               if (_loadError != null && _sections.values.every((v) => v.isEmpty))
                 Padding(
@@ -286,10 +263,10 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
               else ...[
                 _SoulSectionCard(
                   sectionKey: 'mix',
-                  badge: 'AI BLEND • 3 IN 1',
+                  badge: 'SOUL MIX',
                   icon: Icons.auto_awesome_rounded,
                   accent: Colors.purpleAccent,
-                  plan: plan.blendedMix,
+                  clock: clock,
                   tracks: _sections['mix'] ?? const [],
                   loading: _loading && (_sections['mix']?.isEmpty ?? true),
                   player: _player,
@@ -298,12 +275,12 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                 const SizedBox(height: 16),
                 _SoulSectionCard(
                   sectionKey: 'time',
-                  badge: 'TIME • ${WeatherData.fineTimeSlot(clock).toUpperCase()}',
+                  badge: 'TIME',
                   icon: weather.isDaytimeAt(clock)
                       ? Icons.wb_sunny_rounded
                       : Icons.nightlight_round,
                   accent: Colors.amberAccent,
-                  plan: plan.timeSection,
+                  clock: clock,
                   tracks: _sections['time'] ?? const [],
                   loading: _loading && (_sections['time']?.isEmpty ?? true),
                   player: _player,
@@ -312,10 +289,10 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                 const SizedBox(height: 16),
                 _SoulSectionCard(
                   sectionKey: 'location',
-                  badge: 'LOCATION • ${weather.placeType.label.toUpperCase()}',
+                  badge: 'LOCATION',
                   icon: Icons.place_rounded,
                   accent: Colors.tealAccent,
-                  plan: plan.locationSection,
+                  clock: clock,
                   tracks: _sections['location'] ?? const [],
                   loading: _loading && (_sections['location']?.isEmpty ?? true),
                   player: _player,
@@ -324,11 +301,10 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                 const SizedBox(height: 16),
                 _SoulSectionCard(
                   sectionKey: 'weather',
-                  badge:
-                      'WEATHER × ${weather.isDaytimeAt(clock) ? 'DAY' : 'NIGHT'}',
+                  badge: 'WEATHER',
                   icon: Icons.cloud_queue_rounded,
                   accent: weather.accentColor,
-                  plan: plan.weatherTimeSection,
+                  clock: clock,
                   tracks: _sections['weather'] ?? const [],
                   loading: _loading && (_sections['weather']?.isEmpty ?? true),
                   player: _player,
@@ -347,7 +323,6 @@ class _SoulHeroHeader extends StatelessWidget {
   const _SoulHeroHeader({
     required this.weather,
     required this.clock,
-    required this.plan,
     required this.permissionMissing,
     required this.loading,
     required this.onRefresh,
@@ -355,17 +330,12 @@ class _SoulHeroHeader extends StatelessWidget {
 
   final WeatherData weather;
   final DateTime clock;
-  final SoulAiRecommendationPlan plan;
   final bool permissionMissing;
   final bool loading;
   final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
-    final slot = WeatherData.fineTimeSlot(clock);
-    final city = weather.cityName.isNotEmpty && weather.cityName != 'Local Area'
-        ? weather.cityName
-        : 'Current area';
     return WeatherSurfaceFrost(
       borderRadius: 24,
       strength: 0.9,
@@ -409,7 +379,7 @@ class _SoulHeroHeader extends StatelessWidget {
                 IconButton(
                   tooltip: permissionMissing
                       ? 'Allow location for Soul'
-                      : 'Refresh Soul AI context',
+                      : 'Refresh Soul',
                   onPressed: onRefresh,
                   style: IconButton.styleFrom(
                     backgroundColor: permissionMissing
@@ -429,27 +399,8 @@ class _SoulHeroHeader extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.34),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-              ),
-              child: Text(
-                '${plan.aiSource} • $slot • ${weather.placeType.label} in $city',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
             Text(
-              plan.promptSummary,
+              RecommendationCopy.instance.soulGreeting(clock),
               style: const TextStyle(
                 color: Colors.white60,
                 fontSize: 12.5,
@@ -486,7 +437,7 @@ class _SoulSectionCard extends StatelessWidget {
     required this.badge,
     required this.icon,
     required this.accent,
-    required this.plan,
+    required this.clock,
     required this.tracks,
     required this.loading,
     required this.player,
@@ -497,7 +448,7 @@ class _SoulSectionCard extends StatelessWidget {
   final String badge;
   final IconData icon;
   final Color accent;
-  final SoulSectionPlan plan;
+  final DateTime clock;
   final List<YouTubeVideoItem> tracks;
   final bool loading;
   final PlayerManager player;
@@ -567,7 +518,7 @@ class _SoulSectionCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              plan.title,
+              RecommendationCopy.instance.sectionTitle(sectionKey, clock),
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 18,
@@ -575,18 +526,9 @@ class _SoulSectionCard extends StatelessWidget {
                 letterSpacing: -0.3,
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              plan.subtitle,
-              style: const TextStyle(
-                color: Colors.white54,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
             const SizedBox(height: 6),
             Text(
-              plan.reason,
+              RecommendationCopy.instance.section(sectionKey, clock),
               style: const TextStyle(
                 color: Colors.white70,
                 fontSize: 12.5,
@@ -601,12 +543,12 @@ class _SoulSectionCard extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: onRetry,
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Ask Soul AI again'),
+                  label: const Text('Refresh picks'),
                 ),
               )
             else
               SizedBox(
-                height: 172,
+                height: 202,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: tracks.length,
@@ -673,6 +615,21 @@ class _SoulSectionCard extends StatelessWidget {
                               style: const TextStyle(
                                 color: Colors.white54,
                                 fontSize: 11.5,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              RecommendationCopy.instance.track(
+                                track,
+                                index,
+                                now: clock,
+                                shelf: sectionKey,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 11,
                               ),
                             ),
                           ],

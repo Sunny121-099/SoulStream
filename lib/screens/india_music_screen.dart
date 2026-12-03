@@ -11,6 +11,7 @@ import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/listening_context.dart';
 import '../services/local_audio_service.dart';
+import '../services/recommendation_copy.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
@@ -145,7 +146,7 @@ class IndiaMusicScreen extends StatefulWidget {
   State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
 }
 
-typedef _DiscoverPick = ({YouTubeVideoItem track, String reason});
+typedef _DiscoverPick = ({YouTubeVideoItem track, String seedTitle});
 
 typedef _HomeShelves = ({
   List<YouTubeHomeShelf> ytmHome,
@@ -181,6 +182,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   late Future<_HomeShelves> _shelves;
   _HomeShelves? _lastShelves;
   List<String> _artists = const [];
+  (bool, int, String?, int)? _lastRecSig;
   var _time = _ListeningTime.now();
   late final Timer _clock;
   Timer? _recommendationRefresh;
@@ -207,6 +209,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _player.addListener(_updateRecommendations);
     _auth.addListener(_onAuthChanged);
     _listeningContext.addListener(_contextChanged);
+    RecommendationCopy.instance.addListener(_copyChanged);
     _lifecycle = AppLifecycleListener(onResume: () {
       _contextChanged();
       unawaited(WeatherAtmosphere.instance.refresh());
@@ -234,9 +237,14 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _recommendationRefresh?.cancel();
     _lifecycle.dispose();
     _listeningContext.removeListener(_contextChanged);
+    RecommendationCopy.instance.removeListener(_copyChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
     super.dispose();
+  }
+
+  void _copyChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onAuthChanged() {
@@ -282,7 +290,18 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   void _updateRecommendations() {
+    final sig = (
+      _player.personalizedRecommendations,
+      _player.history.length,
+      _player.history.firstOrNull?.id,
+      _player.favorites.length,
+    );
+    if (_lastRecSig == sig) return;
+    _lastRecSig = sig;
     final artists = _recommendationArtists();
+    if (!_player.personalizedRecommendations) {
+      RecommendationCopy.instance.clear();
+    }
     if (_contextSeedKey?.$2 != null &&
         _contextSeedKey?.$2 != _player.personalizedRecommendations) {
       _contextSeedTime = null;
@@ -403,7 +422,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           .map<_DiscoverPick>((entry) => (
                 track: YouTubeVideoItem.fromSong(Song.fromJson(
                     Map<String, dynamic>.from(entry['track'] as Map))),
-                reason: (entry['reason'] ?? '').toString(),
+                seedTitle: (entry['seedTitle'] ?? '').toString(),
               ))
           .where((d) => d.track.videoId.isNotEmpty)
           .toList(growable: false);
@@ -617,7 +636,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           'discover': shelves.discover
               .map((d) => {
                     'track': d.track.toSong().toJson(),
-                    'reason': d.reason,
+                    'seedTitle': d.seedTitle,
                   })
               .toList(),
         }),
@@ -733,7 +752,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       personal.addAll(ranked.skip(4).take(8));
     }
 
-    // Discover: similar tracks seeded from songs the user loves with "You like this because...".
+    // Keep the song that sourced each discovery for its caption.
     final loveSeeds = <YouTubeVideoItem>[
       for (final song in [..._player.favorites, ..._player.mostPlayedLovedSongs])
         if (song.isYouTubeMusic) YouTubeVideoItem.fromSong(song),
@@ -763,12 +782,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           if (cand.videoId == seed.videoId || !discoverSeen.add(cand.videoId)) {
             continue;
           }
-          final titleShort = seed.title.length > 26
-              ? '${seed.title.substring(0, 26)}…'
-              : seed.title;
           discover.add((
             track: cand,
-            reason: 'You like this because you love $titleShort',
+            seedTitle: seed.title,
           ));
           picked++;
           if (picked >= 4) break;
@@ -893,8 +909,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                         ),
                         _shelf(context, 'Quick picks', shelves.quickPicks),
                         _discoverShelf(context, shelves.discover),
-                        if (_contextShelf case final contextShelf?)
-                          _shelf(context, contextShelf.title, contextShelf.items),
                         for (var i = 0; i < shelves.ytmHome.length; i++)
                           _shelf(
                             context,
@@ -946,7 +960,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: featured ? height : height + 50,
+            height: featured ? height : height + 78,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: tracks.length.clamp(0, 10),
@@ -1020,6 +1034,18 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                         fontSize: 12.5,
                                       ),
                                     ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      RecommendationCopy.instance.track(
+                                        track,
+                                        index,
+                                        shelf: title,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: Colors.white70, fontSize: 11),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1081,6 +1107,17 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                             color: Colors.white54,
                             fontSize: 12,
                           ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          RecommendationCopy.instance.track(
+                            track,
+                            index,
+                            shelf: title,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white60, fontSize: 11),
                         ),
                       ],
                     ),
@@ -1253,7 +1290,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                               color: Colors.white54, fontSize: 11.5),
                         ),
                         Text(
-                          pick.reason,
+                          RecommendationCopy.instance.track(
+                            pick.track,
+                            index,
+                            shelf: 'Discover',
+                            seed: _player.personalizedRecommendations ? pick.seedTitle : '',
+                          ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

@@ -306,6 +306,36 @@ Future<ResolvedAudio> _fetchCatalogAudio(String videoId,
         }
       }
     }
+    final formats = player['streamingData']?['adaptiveFormats'];
+    if (formats is List) {
+      final direct = <ResolvedAudio>[];
+      for (final format in formats.whereType<Map>()) {
+        final mime = format['mimeType'];
+        final rawUrl = format['url'];
+        if (mime is! String ||
+            !mime.startsWith('audio/') ||
+            rawUrl is! String) {
+          continue;
+        }
+        final uri = Uri.tryParse(rawUrl);
+        if (uri == null ||
+            uri.scheme != 'https' ||
+            !uri.host.endsWith('.googlevideo.com')) {
+          continue;
+        }
+        direct.add((
+          uri: uri,
+          bitrate: (format['averageBitrate'] ?? format['bitrate']) as int?,
+          codec: RegExp(r'codecs="([^"]+)"').firstMatch(mime)?.group(1),
+        ));
+      }
+      if (direct.isNotEmpty) {
+        direct.sort((a, b) => lowQuality
+            ? (a.bitrate ?? 1 << 30).compareTo(b.bitrate ?? 1 << 30)
+            : (b.bitrate ?? 0).compareTo(a.bitrate ?? 0));
+        return direct.first;
+      }
+    }
     throw StateError('YouTube did not provide a reachable audio format');
   } finally {
     client.close();

@@ -23,21 +23,56 @@ class ExpandableMusicPlayer extends StatefulWidget {
     required this.controller,
     required this.onExpand,
     required this.onCollapse,
+    this.bottomOffset = 80.0,
+    this.hidden = false,
   });
 
   final PlayerManager playerManager;
   final AnimationController controller;
   final VoidCallback onExpand;
   final VoidCallback onCollapse;
+  final double bottomOffset;
+  final bool hidden;
 
   @override
   State<ExpandableMusicPlayer> createState() => _ExpandableMusicPlayerState();
 }
 
 class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
-  bool _lyricsMode = false;
+  final ValueNotifier<bool> _lyricsNotifier = ValueNotifier<bool>(false);
+  late final Listenable _morphListenable =
+      Listenable.merge([widget.controller, _lyricsNotifier]);
+  String? _lastSongId;
   double _dragStartValue = 0.0;
   double _dragDeltaY = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addStatusListener(_onControllerStatus);
+  }
+
+  @override
+  void didUpdateWidget(covariant ExpandableMusicPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeStatusListener(_onControllerStatus);
+      widget.controller.addStatusListener(_onControllerStatus);
+    }
+  }
+
+  void _onControllerStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && _lyricsNotifier.value) {
+      _lyricsNotifier.value = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeStatusListener(_onControllerStatus);
+    _lyricsNotifier.dispose();
+    super.dispose();
+  }
 
   void _onDragStart(DragStartDetails details) {
     widget.controller.stop();
@@ -56,14 +91,14 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
     final vy = details.primaryVelocity ?? 0.0;
     final v = widget.controller.value;
     if (_dragStartValue < 0.5) {
-      if (vy < -360 || v > 0.24) {
+      if (vy < -320 || v > 0.24) {
         AppHaptics().tabTap();
         widget.onExpand();
       } else {
         widget.onCollapse();
       }
     } else {
-      if (vy > 420 || v < 0.74) {
+      if (vy > 360 || v < 0.74) {
         AppHaptics().tabTap();
         widget.onCollapse();
       } else {
@@ -74,11 +109,18 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.hidden && widget.controller.value < 0.02) {
+      return const SizedBox.shrink();
+    }
     return ListenableBuilder(
       listenable: Listenable.merge([widget.playerManager, DownloadService()]),
       builder: (context, _) {
         final song = widget.playerManager.currentSong;
         if (song == null) {
+          _lastSongId = null;
+          if (_lyricsNotifier.value) {
+            _lyricsNotifier.value = false;
+          }
           if (widget.controller.value > 0) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && widget.playerManager.currentSong == null) {
@@ -88,6 +130,11 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
           }
           return const SizedBox.shrink();
         }
+
+        if (_lastSongId != null && _lastSongId != song.id) {
+          if (_lyricsNotifier.value) _lyricsNotifier.value = false;
+        }
+        _lastSongId = song.id;
 
         final colors = widget.playerManager.artworkColors;
         final isPlaying = widget.playerManager.isPlaying;
@@ -104,15 +151,16 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
             final dpr = MediaQuery.devicePixelRatioOf(context);
 
             const miniHeight = 64.0;
-            final miniBottom = bottomPad + 80.0;
-            final miniTop = (screenH - miniBottom - miniHeight).clamp(0.0, screenH);
+            final miniBottom = bottomPad + widget.bottomOffset;
+            final miniTop =
+                (screenH - miniBottom - miniHeight).clamp(0.0, screenH);
             final dragSpan = math.max(220.0, screenH - miniBottom - miniHeight);
 
             final miniTopColor = Color.alphaBlend(
-              colors.primary.withValues(alpha: 0.16),
-              const Color(0xD416161C),
+              colors.primary.withValues(alpha: 0.18),
+              const Color(0xDC16161D),
             );
-            const miniBottomColor = Color(0xDC101015);
+            const miniBottomColor = Color(0xE2101016);
             final fullTopTint =
                 Color.lerp(colors.primary, const Color(0xFF0D0D10), 0.72)!;
             final fullMidTint =
@@ -125,23 +173,22 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
               ),
             );
 
-            final miniBarContent = _MiniBarContent(
-              song: song,
-              playerManager: widget.playerManager,
-              isPlaying: isPlaying,
-              isFav: isFav,
-              duration: duration,
+            final miniBarContent = RepaintBoundary(
+              child: _MiniBarContent(
+                song: song,
+                playerManager: widget.playerManager,
+                isPlaying: isPlaying,
+                isFav: isFav,
+                duration: duration,
+              ),
             );
 
             final fullBodyContent = RepaintBoundary(
               child: PlayerScreen(
+                key: const ValueKey('embedded_player_screen'),
                 embedded: true,
+                lyricsNotifier: _lyricsNotifier,
                 onCollapse: widget.onCollapse,
-                onLyricsModeChanged: (value) {
-                  if (_lyricsMode != value) {
-                    setState(() => _lyricsMode = value);
-                  }
-                },
                 onHeaderDragStart: _onDragStart,
                 onHeaderDragUpdate: (d) => _onDragUpdate(d, dragSpan),
                 onHeaderDragEnd: _onDragEnd,
@@ -149,13 +196,22 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
             );
 
             final hasHttpArt = song.imageUrl.startsWith('http');
-            final fallbackTargetSize = math.min(236.0, screenW * 0.62);
+            final headerH = topPad + 74.0;
+            final controlsH = bottomPad + 292.0;
+            final availH = math.max(120.0, screenH - headerH - controlsH);
+            final fallbackTargetSize = math
+                .min(236.0, math.min(screenW * 0.62, availH - 20.0))
+                .clamp(96.0, 236.0);
+            final fallbackTop = headerH + (availH - fallbackTargetSize) / 2;
 
             return AnimatedBuilder(
-              animation: widget.controller,
+              animation: _morphListenable,
               builder: (context, _) {
                 final t = widget.controller.value.clamp(0.0, 1.0);
                 final radiusT = Curves.easeInCubic.transform(t);
+                final artCurve = Curves.easeOutCubic.transform(t);
+                final opaqueT = (t / 0.22).clamp(0.0, 1.0);
+                final lyricsMode = _lyricsNotifier.value;
 
                 final left = lerpDouble(16.0, 0.0, t)!;
                 final top = lerpDouble(miniTop, 0.0, t)!;
@@ -163,10 +219,11 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final height = lerpDouble(miniHeight, screenH, t)!;
                 final radius = lerpDouble(32.0, 0.0, radiusT)!;
 
-                final surfaceTop = Color.lerp(miniTopColor, fullTopTint, t)!;
-                final surfaceMid = Color.lerp(miniBottomColor, fullMidTint, t)!;
+                final surfaceTop = Color.lerp(miniTopColor, fullTopTint, opaqueT)!;
+                final surfaceMid =
+                    Color.lerp(miniBottomColor, fullMidTint, opaqueT)!;
                 final surfaceBottom =
-                    Color.lerp(miniBottomColor, Colors.black, t)!;
+                    Color.lerp(miniBottomColor, Colors.black, opaqueT)!;
 
                 final double artLeft;
                 final double artTop;
@@ -174,184 +231,34 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final double artH;
                 final double artRadius;
                 if (hasHttpArt) {
-                  artLeft = lerpDouble(11.0, 0.0, t)!;
-                  artTop = lerpDouble(11.0, 0.0, t)!;
-                  artW = lerpDouble(42.0, screenW, t)!;
-                  artH = lerpDouble(42.0, screenH * 0.54, t)!;
+                  artLeft = lerpDouble(11.0, 0.0, artCurve)!;
+                  artTop = lerpDouble(11.0, 0.0, artCurve)!;
+                  artW = lerpDouble(42.0, screenW, artCurve)!;
+                  artH = lerpDouble(42.0, screenH * 0.54, artCurve)!;
                   artRadius = lerpDouble(10.0, 0.0, radiusT)!;
                 } else {
                   artLeft = lerpDouble(
-                      11.0, (screenW - fallbackTargetSize) / 2, t)!;
-                  artTop = lerpDouble(11.0, topPad + 96.0, t)!;
-                  artW = lerpDouble(42.0, fallbackTargetSize, t)!;
-                  artH = lerpDouble(42.0, fallbackTargetSize, t)!;
-                  artRadius = lerpDouble(10.0, 24.0, t)!;
+                      11.0, (screenW - fallbackTargetSize) / 2, artCurve)!;
+                  artTop = lerpDouble(11.0, fallbackTop, artCurve)!;
+                  artW = lerpDouble(42.0, fallbackTargetSize, artCurve)!;
+                  artH = lerpDouble(42.0, fallbackTargetSize, artCurve)!;
+                  artRadius = lerpDouble(10.0, 24.0, artCurve)!;
                 }
 
-                final artOpacity = _lyricsMode
+                final artOpacity = lyricsMode
                     ? (1.0 - ((t - 0.35) / 0.35).clamp(0.0, 1.0))
                     : 1.0;
-                final artMaskAlpha = ((t - 0.22) / 0.78).clamp(0.0, 1.0);
-                final miniOpacity = (1.0 - t / 0.28).clamp(0.0, 1.0);
-                final fullOpacity = ((t - 0.16) / 0.56).clamp(0.0, 1.0);
-                final fullScale =
-                    lerpDouble(0.92, 1.0, Curves.easeOutCubic.transform(t))!;
-                final fullShiftY = (1.0 - t) * 44.0;
-                final borderAlpha = 0.14 * (1.0 - t);
+                final artMaskAlpha = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
+                final miniOpacity = (1.0 - t / 0.18).clamp(0.0, 1.0);
+                final fullOpacity = ((t - 0.22) / 0.48).clamp(0.0, 1.0);
+                final fullScale = lerpDouble(0.95, 1.0, artCurve)!;
+                final fullShiftY = (1.0 - artCurve) * 22.0;
+                final borderAlpha = 0.14 * (1.0 - opaqueT);
                 final shadowAlpha = 0.45 * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
 
-                Widget shell = Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [surfaceTop, surfaceMid, surfaceBottom],
-                      stops: const [0.0, 0.58, 1.0],
-                    ),
-                    borderRadius: BorderRadius.circular(radius),
-                    border: borderAlpha > 0.005
-                        ? Border.all(
-                            color: Colors.white.withValues(alpha: borderAlpha),
-                          )
-                        : null,
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      // Morphing Artwork (continuous 42x42 -> full hero / card)
-                      if (artOpacity > 0.01)
-                        Positioned(
-                          left: artLeft,
-                          top: artTop,
-                          width: artW,
-                          height: artH,
-                          child: Opacity(
-                            opacity: artOpacity,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(artRadius),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Transform.scale(
-                                    scale: (!isPlaying && t > 0.5 && hasHttpArt)
-                                        ? 1.04
-                                        : 1.0,
-                                    child: heroArtWidget,
-                                  ),
-                                  if (hasHttpArt && artMaskAlpha > 0.01)
-                                    Opacity(
-                                      opacity: artMaskAlpha,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [
-                                              Colors.transparent,
-                                              surfaceTop.withValues(alpha: 0.45),
-                                              surfaceMid,
-                                            ],
-                                            stops: const [0.42, 0.74, 1.0],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-
-                      // Mini Player row & hairline progress bar
-                      if (miniOpacity > 0.01)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: 0,
-                          height: miniHeight,
-                          child: IgnorePointer(
-                            ignoring: t > 0.15,
-                            child: Opacity(
-                              opacity: miniOpacity,
-                              child: Transform.translate(
-                                offset: Offset(0, -t * 16.0),
-                                child: miniBarContent,
-                              ),
-                            ),
-                          ),
-                        ),
-
-                      // Full-Screen Player controls & lyrics
-                      if (t > 0.02)
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            ignoring: t < 0.82,
-                            child: OverflowBox(
-                              minWidth: screenW,
-                              maxWidth: screenW,
-                              minHeight: screenH,
-                              maxHeight: screenH,
-                              alignment: Alignment.topCenter,
-                              child: Opacity(
-                                opacity: fullOpacity,
-                                child: Transform.translate(
-                                  offset: Offset(0, fullShiftY),
-                                  child: Transform.scale(
-                                    scale: fullScale,
-                                    alignment: Alignment.center,
-                                    child: fullBodyContent,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-
-                // Apply real glass blur only while settled in Mini mode
-                // to keep the 120fps morph completely stall-free.
-                if (t < 0.02) {
-                  shell = ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: shell,
-                    ),
-                  );
-                } else {
-                  shell = ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
-                    child: shell,
-                  );
-                }
-
-                if (shadowAlpha > 0.01) {
-                  shell = DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(radius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: shadowAlpha),
-                          blurRadius: 20 * (1.0 - t),
-                          offset: Offset(0, 8 * (1.0 - t)),
-                        ),
-                      ],
-                    ),
-                    child: shell,
-                  );
-                }
-
-                if (frostStrength > 0.02) {
-                  shell = WeatherSurfaceFrost(
-                    borderRadius: radius,
-                    strength: frostStrength,
-                    child: shell,
-                  );
-                }
-
+                // Invariant element hierarchy across all t in [0.0, 1.0] so
+                // PlayerScreen and Artwork NEVER unmount or reset state mid-morph.
                 return Stack(
                   fit: StackFit.expand,
                   clipBehavior: Clip.none,
@@ -377,13 +284,207 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                               }
                             : null,
                         onVerticalDragStart:
-                            (t >= 0.5 && _lyricsMode) ? null : _onDragStart,
-                        onVerticalDragUpdate: (t >= 0.5 && _lyricsMode)
+                            (t >= 0.5 && lyricsMode) ? null : _onDragStart,
+                        onVerticalDragUpdate: (t >= 0.5 && lyricsMode)
                             ? null
                             : (d) => _onDragUpdate(d, dragSpan),
                         onVerticalDragEnd:
-                            (t >= 0.5 && _lyricsMode) ? null : _onDragEnd,
-                        child: shell,
+                            (t >= 0.5 && lyricsMode) ? null : _onDragEnd,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(radius),
+                            boxShadow: shadowAlpha > 0.005
+                                ? [
+                                    BoxShadow(
+                                      color: Colors.black
+                                          .withValues(alpha: shadowAlpha),
+                                      blurRadius: 20 * (1.0 - t),
+                                      offset: Offset(0, 8 * (1.0 - t)),
+                                    ),
+                                  ]
+                                : const [],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(radius),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                // Glass blur only while settled in Mini mode
+                                Positioned.fill(
+                                  key: const ValueKey('mini_frost_bg'),
+                                  child: Offstage(
+                                    offstage: t >= 0.02,
+                                    child: BackdropFilter(
+                                      filter: ImageFilter.blur(
+                                          sigmaX: 12, sigmaY: 12),
+                                      child: const SizedBox.expand(),
+                                    ),
+                                  ),
+                                ),
+
+                                // Adaptive gradient shell (ramps opaque by t=0.22)
+                                Positioned.fill(
+                                  key: const ValueKey('player_bg_fill'),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          surfaceTop,
+                                          surfaceMid,
+                                          surfaceBottom,
+                                        ],
+                                        stops: const [0.0, 0.58, 1.0],
+                                      ),
+                                      borderRadius:
+                                          BorderRadius.circular(radius),
+                                      border: borderAlpha > 0.005
+                                          ? Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: borderAlpha),
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+
+                                // Continuous Morphing Artwork (42x42 -> full hero / card)
+                                Positioned(
+                                  key: const ValueKey('morph_art'),
+                                  left: artLeft,
+                                  top: artTop,
+                                  width: artW,
+                                  height: artH,
+                                  child: Offstage(
+                                    offstage: artOpacity <= 0.01,
+                                    child: Opacity(
+                                      opacity: artOpacity,
+                                      child: ClipRRect(
+                                        borderRadius:
+                                            BorderRadius.circular(artRadius),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            Transform.scale(
+                                              scale: (!isPlaying && hasHttpArt)
+                                                  ? lerpDouble(
+                                                      1.0,
+                                                      1.04,
+                                                      ((t - 0.35) / 0.65)
+                                                          .clamp(0.0, 1.0),
+                                                    )!
+                                                  : 1.0,
+                                              child: heroArtWidget,
+                                            ),
+                                            if (hasHttpArt &&
+                                                artMaskAlpha > 0.01)
+                                              Opacity(
+                                                opacity: artMaskAlpha,
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin:
+                                                          Alignment.topCenter,
+                                                      end: Alignment
+                                                          .bottomCenter,
+                                                      colors: [
+                                                        Colors.black
+                                                            .withValues(
+                                                                alpha: 0.42),
+                                                        Colors.transparent,
+                                                        Colors.transparent,
+                                                        surfaceTop.withValues(
+                                                            alpha: 0.45),
+                                                        surfaceMid,
+                                                      ],
+                                                      stops: const [
+                                                        0.0,
+                                                        0.24,
+                                                        0.44,
+                                                        0.74,
+                                                        1.0,
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                                // Mini Player row & hairline progress bar
+                                Positioned(
+                                  key: const ValueKey('morph_mini'),
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  height: miniHeight,
+                                  child: Offstage(
+                                    offstage: miniOpacity <= 0.01,
+                                    child: IgnorePointer(
+                                      ignoring: t > 0.12,
+                                      child: Opacity(
+                                        opacity: miniOpacity,
+                                        child: Transform.translate(
+                                          offset: Offset(0, -t * 14.0),
+                                          child: miniBarContent,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                                // Full-Screen Player controls & lyrics (always mounted, gated via Offstage+TickerMode)
+                                Positioned.fill(
+                                  key: const ValueKey('morph_full'),
+                                  child: Offstage(
+                                    offstage: t <= 0.002,
+                                    child: TickerMode(
+                                      enabled: t > 0.002,
+                                      child: IgnorePointer(
+                                        ignoring: t < 0.80,
+                                        child: OverflowBox(
+                                          minWidth: screenW,
+                                          maxWidth: screenW,
+                                          minHeight: screenH,
+                                          maxHeight: screenH,
+                                          alignment: Alignment.topCenter,
+                                          child: Opacity(
+                                            opacity: fullOpacity,
+                                            child: Transform.translate(
+                                              offset: Offset(0, fullShiftY),
+                                              child: Transform.scale(
+                                                scale: fullScale,
+                                                alignment: Alignment.center,
+                                                child: fullBodyContent,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                                // Mini frost rim sibling (fades smoothly without reparenting shell)
+                                Positioned.fill(
+                                  key: const ValueKey('mini_weather_rim'),
+                                  child: Offstage(
+                                    offstage: frostStrength <= 0.01,
+                                    child: WeatherRimOverlay(
+                                      borderRadius: radius,
+                                      strength: frostStrength,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],

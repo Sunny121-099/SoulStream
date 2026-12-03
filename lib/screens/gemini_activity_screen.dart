@@ -95,6 +95,8 @@ class _ExchangeTile extends StatelessWidget {
             _ => 'No result returned.',
           },
         ),
+        if (exchange.copy case final copy?)
+          _detail(context, 'Recommendation copy', copy),
       ],
     );
   }

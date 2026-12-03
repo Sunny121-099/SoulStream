@@ -50,6 +50,7 @@ class ArtworkThumb extends StatelessWidget {
     final networkArtwork = song.imageUrl.startsWith('http')
         ? Image.network(song.imageUrl, width: size, height: size,
             cacheWidth: cachePx, cacheHeight: cachePx,
+            gaplessPlayback: true,
             fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback)
         : fallback;
     return ClipRRect(
@@ -62,6 +63,7 @@ class ArtworkThumb extends StatelessWidget {
                 return cover == null ? networkArtwork
                     : Image.memory(cover, width: size, height: size,
                         cacheWidth: cachePx, cacheHeight: cachePx,
+                        gaplessPlayback: true,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => networkArtwork);
               }),
