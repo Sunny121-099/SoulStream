@@ -12,6 +12,7 @@ class TrackSlider extends StatefulWidget {
     required this.playing,
     required this.enabled,
     required this.onSeek,
+    this.accentColor = const Color(0xFFFF526D),
   });
 
   final double position;
@@ -19,6 +20,7 @@ class TrackSlider extends StatefulWidget {
   final bool playing;
   final bool enabled;
   final ValueChanged<double> onSeek;
+  final Color accentColor;
 
   @override
   State<TrackSlider> createState() => _TrackSliderState();
@@ -28,7 +30,7 @@ class _TrackSliderState extends State<TrackSlider>
     with SingleTickerProviderStateMixin {
   late final _phase = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1250),
+    duration: const Duration(milliseconds: 1800),
   );
   double? _dragPosition;
 
@@ -36,6 +38,17 @@ class _TrackSliderState extends State<TrackSlider>
   void dispose() {
     _phase.dispose();
     super.dispose();
+  }
+
+  Color _vibrantAccent() {
+    final hsl = HSLColor.fromColor(widget.accentColor);
+    if (hsl.saturation < 0.2) {
+      return const Color(0xFFFF5E7E);
+    }
+    return hsl
+        .withSaturation(hsl.saturation.clamp(0.55, 0.92))
+        .withLightness(hsl.lightness.clamp(0.56, 0.68))
+        .toColor();
   }
 
   @override
@@ -50,13 +63,16 @@ class _TrackSliderState extends State<TrackSlider>
     final position = _dragPosition ?? widget.position;
     final direction = Directionality.of(context);
     final multiWave = WeatherAtmosphere.instance.multiWaveSlider;
+    final accent = _vibrantAccent();
+
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         activeTrackColor: Colors.transparent,
         inactiveTrackColor: Colors.transparent,
+        overlayColor: accent.withValues(alpha: 0.16),
         trackHeight: 4,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        thumbShape: _SamsungWaveThumbShape(accentColor: accent),
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -72,6 +88,7 @@ class _TrackSliderState extends State<TrackSlider>
                     wave,
                     direction,
                     _phase,
+                    accent: accent,
                     multiWave: multiWave,
                   ),
                 ),
@@ -81,7 +98,7 @@ class _TrackSliderState extends State<TrackSlider>
           Slider(
             value: position.clamp(0, widget.maximum),
             max: widget.maximum,
-            thumbColor: const Color(0xFFFF526D),
+            thumbColor: accent,
             semanticFormatterCallback: (value) {
               final seconds = (value / 1000).round();
               return '${seconds ~/ 60} minutes ${seconds % 60} seconds';
@@ -111,43 +128,70 @@ class _TrackSliderState extends State<TrackSlider>
   }
 }
 
+class _SamsungWaveThumbShape extends SliderComponentShape {
+  const _SamsungWaveThumbShape({required this.accentColor});
+
+  final Color accentColor;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(18, 18);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final r = 7.4 + activationAnimation.value * 1.6;
+    canvas.drawCircle(
+      center,
+      r + 3.0,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.28)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawCircle(
+      center,
+      r,
+      Paint()..color = accentColor,
+    );
+    canvas.drawCircle(
+      center,
+      r,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6,
+    );
+  }
+}
+
 class _WaveTrack extends CustomPainter {
-  _WaveTrack(this.progress, this.wave, this.direction, this.phase,
-      {this.multiWave = true})
-      : super(repaint: phase);
+  _WaveTrack(
+    this.progress,
+    this.wave,
+    this.direction,
+    this.phase, {
+    required this.accent,
+    this.multiWave = true,
+  }) : super(repaint: phase);
 
   final double progress;
   final bool wave;
   final TextDirection direction;
   final Animation<double> phase;
+  final Color accent;
   final bool multiWave;
-
-  static const _layers = [
-    (
-      wavelength: 66.0,
-      speed: 1.0,
-      amp: 6.2,
-      stroke: 1.8,
-      color: Color(0x52FF8FA3),
-      phaseOffset: 0.4,
-    ),
-    (
-      wavelength: 44.0,
-      speed: 2.0,
-      amp: 4.4,
-      stroke: 1.6,
-      color: Color(0x47FFFFFF),
-      phaseOffset: 1.9,
-    ),
-    (
-      wavelength: 82.0,
-      speed: 1.0,
-      amp: 5.0,
-      stroke: 1.5,
-      color: Color(0x40FFC2CC),
-      phaseOffset: 3.4,
-    ),
-  ];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -156,69 +200,81 @@ class _WaveTrack extends CustomPainter {
       canvas.scale(-1, 1);
     }
     final center = size.height / 2;
-    final end = size.width * progress.clamp(0.0, 1.0);
-    final paint = Paint()
-      ..color = Colors.white24
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(end, center), Offset(size.width, center), paint);
-    if (end <= 0) return;
+    final clampedProgress = progress.clamp(0.0, 1.0);
+    final end = size.width * clampedProgress;
 
-    const accent = Color(0xFFFF526D);
-    if (wave && multiWave) {
-      for (final layer in _layers) {
-        final ribbon = Path()..moveTo(0, center);
-        for (double x = 4; x < end; x += 4.0) {
-          final envelope = math.min(1.0, math.min(x, end - x) / 14);
-          final angle =
-              (x / layer.wavelength - phase.value * layer.speed) * 2 * math.pi +
-                  layer.phaseOffset;
-          ribbon.lineTo(x, center + envelope * layer.amp * math.sin(angle));
-        }
-        ribbon.lineTo(end, center);
-        canvas.drawPath(
-          ribbon,
-          paint
-            ..color = layer.color
-            ..strokeWidth = layer.stroke,
-        );
+    // Inactive track + soft translucent mountain shadow ridge on unplayed section
+    if (size.width - end > 8) {
+      final unplayedStart = end;
+      final unplayedHill = Path()..moveTo(unplayedStart, center);
+      for (double x = unplayedStart; x <= size.width; x += 5.0) {
+        final rel = (x - unplayedStart) / math.max(1.0, size.width - unplayedStart);
+        final env = math.sin(rel * math.pi);
+        final h = 4.2 *
+            env *
+            (0.6 + 0.4 * math.sin((x / 52.0 - phase.value * 0.5) * math.pi * 2));
+        unplayedHill.lineTo(x, center - h.abs());
       }
-    }
-
-    final visibleTrack = Path()..moveTo(0, center);
-    final wash = Path()..moveTo(0, center);
-    for (double x = 4; wave && x < end; x += 4.0) {
-      final envelope = math.min(1.0, math.min(x, end - x) / 12);
-      final angle = (x / 54 - phase.value) * 2 * math.pi;
-      final crest = 5 + 4 * math.sin(angle) + 2 * math.sin(angle * 2.0);
-      wash.lineTo(x, center - envelope * crest);
-      visibleTrack.lineTo(
-        x,
-        center + (multiWave ? 2.2 : 1.4) * envelope * math.sin(angle),
+      unplayedHill
+        ..lineTo(size.width, center)
+        ..close();
+      canvas.drawPath(
+        unplayedHill,
+        Paint()..color = Colors.white.withValues(alpha: 0.14),
       );
     }
-    if (wave) {
-      wash
-        ..lineTo(end, center)
-        ..close();
-      final washPaint = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            accent.withValues(alpha: multiWave ? 0.72 : 0.8),
-            accent.withValues(alpha: 0.05)
-          ],
-        ).createShader(Rect.fromLTRB(0, center - 12, end, center));
-      canvas.drawPath(wash, washPaint);
+
+    final linePaint = Paint()
+      ..color = Colors.white24
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(end, center), Offset(size.width, center), linePaint);
+    if (end <= 0) return;
+
+    // Samsung Music layered overlapping translucent mountain ribbon waves
+    final softLight = Color.lerp(accent, Colors.white, 0.42)!;
+    final pastelPeak = Color.lerp(accent, const Color(0xFFFFD6DE), 0.55)!;
+    final ampScale = wave ? 1.0 : 0.35;
+
+    final ribbonSpecs = multiWave
+        ? [
+            (wl: 86.0, sp: 1.0, amp: 10.5 * ampScale, phaseOff: 0.2, color: pastelPeak.withValues(alpha: 0.36)),
+            (wl: 62.0, sp: 1.5, amp: 8.6 * ampScale, phaseOff: 1.9, color: softLight.withValues(alpha: 0.48)),
+            (wl: 48.0, sp: 2.0, amp: 7.2 * ampScale, phaseOff: 3.6, color: accent.withValues(alpha: 0.62)),
+          ]
+        : [
+            (wl: 56.0, sp: 1.0, amp: 7.5 * ampScale, phaseOff: 0.0, color: accent.withValues(alpha: 0.56)),
+          ];
+
+    for (final layer in ribbonSpecs) {
+      final path = Path()..moveTo(0, center);
+      for (double x = 0; x <= end; x += 4.0) {
+        final env = math.min(1.0, math.min(x, end - x) / 14.0).clamp(0.0, 1.0);
+        final angle = (x / layer.wl - phase.value * layer.sp) * 2 * math.pi +
+            layer.phaseOff;
+        final ridge = 0.55 + 0.45 * math.sin(angle);
+        path.lineTo(x, center - env * layer.amp * ridge);
+      }
+      for (double x = end; x >= 0; x -= 4.0) {
+        final env = math.min(1.0, math.min(x, end - x) / 14.0).clamp(0.0, 1.0);
+        final angle = (x / layer.wl - phase.value * layer.sp) * 2 * math.pi +
+            layer.phaseOff +
+            0.9;
+        final dip = 0.35 + 0.35 * math.cos(angle);
+        path.lineTo(x, center + env * (layer.amp * 0.45) * dip);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = layer.color);
     }
-    visibleTrack.lineTo(end, center);
-    canvas.drawPath(
-      visibleTrack,
-      paint
+
+    // Bright active progress bar
+    canvas.drawLine(
+      Offset(0, center),
+      Offset(end, center),
+      linePaint
         ..color = accent
-        ..strokeWidth = 3.2,
+        ..strokeWidth = 3.6,
     );
   }
 
@@ -227,5 +283,6 @@ class _WaveTrack extends CustomPainter {
       oldDelegate.progress != progress ||
       oldDelegate.wave != wave ||
       oldDelegate.direction != direction ||
+      oldDelegate.accent != accent ||
       oldDelegate.multiWave != multiWave;
 }

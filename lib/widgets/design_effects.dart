@@ -783,8 +783,48 @@ class _RelaxSoulPainter extends CustomPainter {
       );
     }
 
-    // Head.
-    canvas.drawCircle(Offset(w * 0.5, h * 0.22), w * 0.115, stroke);
+    // Head + studio headphones headband & earcups.
+    canvas.drawArc(
+      Rect.fromCenter(
+        center: Offset(w * 0.5, h * 0.24),
+        width: w * 0.36,
+        height: h * 0.28,
+      ),
+      math.pi,
+      math.pi,
+      false,
+      Paint()
+        ..color = color.withValues(alpha: active ? 0.92 : 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(Offset(w * 0.5, h * 0.24), w * 0.125, stroke);
+    final cupPaint = Paint()
+      ..color = active ? const Color(0xFF4ECDC4) : color.withValues(alpha: 0.75)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.32, h * 0.25),
+          width: w * 0.085,
+          height: h * 0.145,
+        ),
+        const Radius.circular(3),
+      ),
+      cupPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(w * 0.68, h * 0.25),
+          width: w * 0.085,
+          height: h * 0.145,
+        ),
+        const Radius.circular(3),
+      ),
+      cupPaint..color = active ? const Color(0xFFFF6B8B) : color.withValues(alpha: 0.75),
+    );
 
     // Serene floating silhouette / torso + relaxed arms.
     final body = Path()

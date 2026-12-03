@@ -13,9 +13,8 @@ import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
 
 /// Unified, continuously morphing Mini <-> Full-Screen music player overlay.
-/// Expanding scales and transforms the mini capsule, artwork, background, and
-/// controls synchronously into the full-screen player; collapsing reverses it
-/// smoothly back into the mini capsule above the navigation dock.
+/// Expanding smoothly transforms the circular thumbnail and layered wave
+/// capsule into the centered rounded-square album card & wave full player.
 class ExpandableMusicPlayer extends StatefulWidget {
   const ExpandableMusicPlayer({
     super.key,
@@ -150,21 +149,34 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
             final bottomPad = mediaPadding.bottom;
             final dpr = MediaQuery.devicePixelRatioOf(context);
 
-            const miniHeight = 64.0;
+            const miniHeight = 70.0;
             final miniBottom = bottomPad + widget.bottomOffset;
             final miniTop =
                 (screenH - miniBottom - miniHeight).clamp(0.0, screenH);
             final dragSpan = math.max(220.0, screenH - miniBottom - miniHeight);
 
+            final rawHsl = HSLColor.fromColor(colors.primary);
+            final waveAccent = rawHsl.saturation < 0.2
+                ? const Color(0xFFFF5E7E)
+                : rawHsl
+                    .withSaturation(rawHsl.saturation.clamp(0.55, 0.92))
+                    .withLightness(rawHsl.lightness.clamp(0.56, 0.68))
+                    .toColor();
+
             final miniTopColor = Color.alphaBlend(
-              colors.primary.withValues(alpha: 0.18),
-              const Color(0xDC16161D),
+              colors.primary.withValues(alpha: 0.28),
+              const Color(0xDE1B1316),
             );
-            const miniBottomColor = Color(0xE2101016);
+            final miniBottomColor = Color.alphaBlend(
+              colors.primary.withValues(alpha: 0.14),
+              const Color(0xE8130D10),
+            );
             final fullTopTint =
-                Color.lerp(colors.primary, const Color(0xFF0D0D10), 0.72)!;
+                Color.lerp(colors.primary, const Color(0xFF0A090C), 0.54)!;
             final fullMidTint =
-                Color.lerp(colors.secondary, Colors.black, 0.85)!;
+                Color.lerp(colors.secondary, const Color(0xFF070709), 0.72)!;
+            final fullBottomTint =
+                Color.lerp(colors.primary, Colors.black, 0.86)!;
 
             final heroArtWidget = RepaintBoundary(
               child: _MorphingArtwork(
@@ -180,6 +192,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 isPlaying: isPlaying,
                 isFav: isFav,
                 duration: duration,
+                waveAccent: waveAccent,
               ),
             );
 
@@ -195,14 +208,14 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
               ),
             );
 
-            final hasHttpArt = song.imageUrl.startsWith('http');
-            final headerH = topPad + 74.0;
-            final controlsH = bottomPad + 292.0;
-            final availH = math.max(120.0, screenH - headerH - controlsH);
-            final fallbackTargetSize = math
-                .min(236.0, math.min(screenW * 0.62, availH - 20.0))
-                .clamp(96.0, 236.0);
-            final fallbackTop = headerH + (availH - fallbackTargetSize) / 2;
+            final headerH = topPad + 68.0;
+            final controlsH = bottomPad + 296.0;
+            final availH = math.max(140.0, screenH - headerH - controlsH);
+            final cardSize = math
+                .min(screenW - 52.0, availH - 16.0)
+                .clamp(140.0, 340.0);
+            final cardTop = headerH + (availH - cardSize) / 2;
+            final cardLeft = (screenW - cardSize) / 2;
 
             return AnimatedBuilder(
               animation: _morphListenable,
@@ -210,49 +223,35 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final t = widget.controller.value.clamp(0.0, 1.0);
                 final radiusT = Curves.easeInCubic.transform(t);
                 final artCurve = Curves.easeOutCubic.transform(t);
-                final opaqueT = (t / 0.22).clamp(0.0, 1.0);
+                final opaqueT = (t / 0.25).clamp(0.0, 1.0);
                 final lyricsMode = _lyricsNotifier.value;
 
                 final left = lerpDouble(16.0, 0.0, t)!;
                 final top = lerpDouble(miniTop, 0.0, t)!;
                 final width = lerpDouble(screenW - 32.0, screenW, t)!;
                 final height = lerpDouble(miniHeight, screenH, t)!;
-                final radius = lerpDouble(32.0, 0.0, radiusT)!;
+                final radius = lerpDouble(35.0, 0.0, radiusT)!;
 
                 final surfaceTop = Color.lerp(miniTopColor, fullTopTint, opaqueT)!;
                 final surfaceMid =
                     Color.lerp(miniBottomColor, fullMidTint, opaqueT)!;
                 final surfaceBottom =
-                    Color.lerp(miniBottomColor, Colors.black, opaqueT)!;
+                    Color.lerp(miniBottomColor, fullBottomTint, opaqueT)!;
 
-                final double artLeft;
-                final double artTop;
-                final double artW;
-                final double artH;
-                final double artRadius;
-                if (hasHttpArt) {
-                  artLeft = lerpDouble(11.0, 0.0, artCurve)!;
-                  artTop = lerpDouble(11.0, 0.0, artCurve)!;
-                  artW = lerpDouble(42.0, screenW, artCurve)!;
-                  artH = lerpDouble(42.0, screenH * 0.54, artCurve)!;
-                  artRadius = lerpDouble(10.0, 0.0, radiusT)!;
-                } else {
-                  artLeft = lerpDouble(
-                      11.0, (screenW - fallbackTargetSize) / 2, artCurve)!;
-                  artTop = lerpDouble(11.0, fallbackTop, artCurve)!;
-                  artW = lerpDouble(42.0, fallbackTargetSize, artCurve)!;
-                  artH = lerpDouble(42.0, fallbackTargetSize, artCurve)!;
-                  artRadius = lerpDouble(10.0, 24.0, artCurve)!;
-                }
+                final artLeft = lerpDouble(13.0, cardLeft, artCurve)!;
+                final artTop = lerpDouble(13.0, cardTop, artCurve)!;
+                final artW = lerpDouble(44.0, cardSize, artCurve)!;
+                final artH = lerpDouble(44.0, cardSize, artCurve)!;
+                final artRadius = lerpDouble(22.0, 26.0, artCurve)!;
 
                 final artOpacity = lyricsMode
                     ? (1.0 - ((t - 0.35) / 0.35).clamp(0.0, 1.0))
                     : 1.0;
-                final artMaskAlpha = ((t - 0.18) / 0.82).clamp(0.0, 1.0);
+                final artMaskAlpha = ((t - 0.35) / 0.65).clamp(0.0, 1.0);
                 final miniOpacity = (1.0 - t / 0.18).clamp(0.0, 1.0);
                 final fullOpacity = ((t - 0.22) / 0.48).clamp(0.0, 1.0);
                 final fullScale = lerpDouble(0.95, 1.0, artCurve)!;
-                final fullShiftY = (1.0 - artCurve) * 22.0;
+                final fullShiftY = (1.0 - artCurve) * 20.0;
                 final borderAlpha = 0.14 * (1.0 - opaqueT);
                 final shadowAlpha = 0.45 * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
@@ -309,20 +308,20 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                // Glass blur only while settled in Mini mode
+                                // Glass blur while settled in Mini mode
                                 Positioned.fill(
                                   key: const ValueKey('mini_frost_bg'),
                                   child: Offstage(
                                     offstage: t >= 0.02,
                                     child: BackdropFilter(
                                       filter: ImageFilter.blur(
-                                          sigmaX: 12, sigmaY: 12),
+                                          sigmaX: 14, sigmaY: 14),
                                       child: const SizedBox.expand(),
                                     ),
                                   ),
                                 ),
 
-                                // Adaptive gradient shell (ramps opaque by t=0.22)
+                                // Adaptive gradient shell (rich radial/vertical wash matching cover art)
                                 Positioned.fill(
                                   key: const ValueKey('player_bg_fill'),
                                   child: DecoratedBox(
@@ -335,7 +334,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                           surfaceMid,
                                           surfaceBottom,
                                         ],
-                                        stops: const [0.0, 0.58, 1.0],
+                                        stops: const [0.0, 0.55, 1.0],
                                       ),
                                       borderRadius:
                                           BorderRadius.circular(radius),
@@ -349,7 +348,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
-                                // Continuous Morphing Artwork (42x42 -> full hero / card)
+                                // Continuous Morphing Artwork (Circular Mini 44x44 -> Centered Rounded Card)
                                 Positioned(
                                   key: const ValueKey('morph_art'),
                                   left: artLeft,
@@ -360,63 +359,74 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                     offstage: artOpacity <= 0.01,
                                     child: Opacity(
                                       opacity: artOpacity,
-                                      child: ClipRRect(
-                                        borderRadius:
-                                            BorderRadius.circular(artRadius),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            Transform.scale(
-                                              scale: (!isPlaying && hasHttpArt)
-                                                  ? lerpDouble(
-                                                      1.0,
-                                                      1.04,
-                                                      ((t - 0.35) / 0.65)
-                                                          .clamp(0.0, 1.0),
-                                                    )!
-                                                  : 1.0,
-                                              child: heroArtWidget,
-                                            ),
-                                            if (hasHttpArt &&
-                                                artMaskAlpha > 0.01)
-                                              Opacity(
-                                                opacity: artMaskAlpha,
-                                                child: DecoratedBox(
-                                                  decoration: BoxDecoration(
-                                                    gradient: LinearGradient(
-                                                      begin:
-                                                          Alignment.topCenter,
-                                                      end: Alignment
-                                                          .bottomCenter,
-                                                      colors: [
-                                                        Colors.black
-                                                            .withValues(
-                                                                alpha: 0.42),
-                                                        Colors.transparent,
-                                                        Colors.transparent,
-                                                        surfaceTop.withValues(
-                                                            alpha: 0.45),
-                                                        surfaceMid,
-                                                      ],
-                                                      stops: const [
-                                                        0.0,
-                                                        0.24,
-                                                        0.44,
-                                                        0.74,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(artRadius),
+                                          boxShadow: t > 0.25
+                                              ? [
+                                                  BoxShadow(
+                                                    color: colors.primary
+                                                        .withValues(
+                                                            alpha: 0.34 * t),
+                                                    blurRadius: 32 * t,
+                                                    offset: Offset(0, 14 * t),
+                                                  ),
+                                                ]
+                                              : const [],
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(artRadius),
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Transform.scale(
+                                                scale: !isPlaying
+                                                    ? lerpDouble(
                                                         1.0,
-                                                      ],
+                                                        1.03,
+                                                        ((t - 0.35) / 0.65)
+                                                            .clamp(0.0, 1.0),
+                                                      )!
+                                                    : 1.0,
+                                                child: heroArtWidget,
+                                              ),
+                                              if (artMaskAlpha > 0.01)
+                                                Opacity(
+                                                  opacity: artMaskAlpha,
+                                                  child: DecoratedBox(
+                                                    decoration: BoxDecoration(
+                                                      gradient: LinearGradient(
+                                                        begin:
+                                                            Alignment.topCenter,
+                                                        end: Alignment
+                                                            .bottomCenter,
+                                                        colors: [
+                                                          Colors.transparent,
+                                                          Colors.transparent,
+                                                          Colors.black
+                                                              .withValues(
+                                                                  alpha: 0.45),
+                                                        ],
+                                                        stops: const [
+                                                          0.0,
+                                                          0.62,
+                                                          1.0,
+                                                        ],
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
 
-                                // Mini Player row & hairline progress bar
+                                // Mini Player row & Samsung layered bottom wave ribbon
                                 Positioned(
                                   key: const ValueKey('morph_mini'),
                                   left: 0,
@@ -438,7 +448,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
-                                // Full-Screen Player controls & lyrics (always mounted, gated via Offstage+TickerMode)
+                                // Full-Screen Player controls & lyrics (invariant tree)
                                 Positioned.fill(
                                   key: const ValueKey('morph_full'),
                                   child: Offstage(
@@ -470,7 +480,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
-                                // Mini frost rim sibling (fades smoothly without reparenting shell)
+                                // Mini frost rim sibling
                                 Positioned.fill(
                                   key: const ValueKey('mini_weather_rim'),
                                   child: Offstage(
@@ -568,6 +578,7 @@ class _MiniBarContent extends StatelessWidget {
     required this.isPlaying,
     required this.isFav,
     required this.duration,
+    required this.waveAccent,
   });
 
   final Song song;
@@ -575,121 +586,252 @@ class _MiniBarContent extends StatelessWidget {
   final bool isPlaying;
   final bool isFav;
   final Duration duration;
+  final Color waveAccent;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Stack(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(64, 7, 6, 5),
-          child: Row(
-            children: [
-              Expanded(
-                child: ShaderMask(
-                  shaderCallback: (bounds) => const LinearGradient(
-                    colors: [Colors.white, Colors.white, Colors.transparent],
-                    stops: [0.0, 0.86, 1.0],
-                  ).createShader(bounds),
-                  blendMode: BlendMode.dstIn,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        song.title,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.clip,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      Text(
-                        song.artist,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.clip,
-                        style: const TextStyle(
-                          color: Colors.white60,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+        // Bottom glowing mountain-ribbon audio wave (matching reference UI)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 15,
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: ValueListenableBuilder<Duration>(
+                valueListenable: playerManager.positionListenable,
+                builder: (_, position, __) {
+                  final prog = duration > Duration.zero
+                      ? (position.inMilliseconds / duration.inMilliseconds)
+                          .clamp(0.0, 1.0)
+                      : 0.0;
+                  return _MiniSamsungWaveRibbon(
+                    progress: prog,
+                    playing: isPlaying,
+                    accentColor: waveAccent,
+                  );
+                },
               ),
-              SweetHeartButton(
-                compact: true,
-                size: 20,
-                isFavorite: isFav,
-                inactiveColor: Colors.white60,
-                onToggle: () => playerManager.toggleFavorite(song),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: playerManager.isLoadingTrack
-                    ? 'Loading track'
-                    : isPlaying
-                        ? 'Pause'
-                        : 'Play',
-                icon: playerManager.isLoadingTrack
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Icon(
-                        isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 28,
-                      ),
-                onPressed: playerManager.isLoadingTrack
-                    ? null
-                    : () {
-                        AppHaptics().transport();
-                        playerManager.togglePlayPause();
-                      },
-              ),
-              BounceTransportButton(
-                compact: true,
-                direction: 1,
-                icon: Icons.fast_forward_rounded,
-                size: 24,
-                color: Colors.white,
-                tooltip: 'Next',
-                onPressed:
-                    playerManager.queue.length > 1 ? playerManager.playNext : null,
-              ),
-            ],
+            ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 22),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: ValueListenableBuilder<Duration>(
-              valueListenable: playerManager.positionListenable,
-              builder: (context, position, _) => LinearProgressIndicator(
-                value: duration > Duration.zero
-                    ? (position.inMilliseconds / duration.inMilliseconds)
-                        .clamp(0.0, 1.0)
-                    : 0,
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
-                valueColor: const AlwaysStoppedAnimation<Color>(Colors.white70),
-                minHeight: 1.5,
+          padding: const EdgeInsets.fromLTRB(66, 4, 10, 5),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  colors: [Colors.white, Colors.white, Colors.transparent],
+                  stops: [0.0, 0.88, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: Text(
+                  song.artist.isNotEmpty
+                      ? '${song.title} • ${song.artist}'
+                      : song.title,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.clip,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    height: 1.12,
+                    letterSpacing: -0.1,
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(height: 1),
+              SizedBox(
+                height: 34,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        BounceTransportButton(
+                          compact: true,
+                          direction: -1,
+                          icon: Icons.skip_previous_rounded,
+                          size: 25,
+                          color: Colors.white,
+                          tooltip: 'Previous',
+                          onPressed: playerManager.playPrevious,
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                              width: 34, height: 34),
+                          tooltip: playerManager.isLoadingTrack
+                              ? 'Loading track'
+                              : isPlaying
+                                  ? 'Pause'
+                                  : 'Play',
+                          icon: playerManager.isLoadingTrack
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 28,
+                                ),
+                          onPressed: playerManager.isLoadingTrack
+                              ? null
+                              : () {
+                                  AppHaptics().transport();
+                                  playerManager.togglePlayPause();
+                                },
+                        ),
+                        BounceTransportButton(
+                          compact: true,
+                          direction: 1,
+                          icon: Icons.skip_next_rounded,
+                          size: 25,
+                          color: Colors.white,
+                          tooltip: 'Next',
+                          onPressed: playerManager.queue.length > 1
+                              ? playerManager.playNext
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SweetHeartButton(
+                    compact: true,
+                    size: 18,
+                    isFavorite: isFav,
+                    inactiveColor: Colors.white60,
+                    onToggle: () => playerManager.toggleFavorite(song),
+                  ),
+                ],
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
+}
+
+class _MiniSamsungWaveRibbon extends StatefulWidget {
+  const _MiniSamsungWaveRibbon({
+    required this.progress,
+    required this.playing,
+    required this.accentColor,
+  });
+
+  final double progress;
+  final bool playing;
+  final Color accentColor;
+
+  @override
+  State<_MiniSamsungWaveRibbon> createState() => _MiniSamsungWaveRibbonState();
+}
+
+class _MiniSamsungWaveRibbonState extends State<_MiniSamsungWaveRibbon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _phase = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  );
+
+  @override
+  void dispose() {
+    _phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.playing && !MediaQuery.disableAnimationsOf(context);
+    if (active && !_phase.isAnimating) {
+      _phase.repeat();
+    } else if (!active && _phase.isAnimating) {
+      _phase.stop();
+    }
+    return CustomPaint(
+      painter: _MiniWaveRibbonPainter(
+        progress: widget.progress,
+        playing: active,
+        accent: widget.accentColor,
+        phase: _phase,
+      ),
+    );
+  }
+}
+
+class _MiniWaveRibbonPainter extends CustomPainter {
+  _MiniWaveRibbonPainter({
+    required this.progress,
+    required this.playing,
+    required this.accent,
+    required this.phase,
+  }) : super(repaint: phase);
+
+  final double progress;
+  final bool playing;
+  final Color accent;
+  final Animation<double> phase;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final bottom = size.height;
+    final soft = Color.lerp(accent, const Color(0xFFFFD8E0), 0.52)!;
+    final warm = Color.lerp(accent, const Color(0xFFFFA5B8), 0.32)!;
+    final amp = playing ? 1.0 : 0.45;
+    final layers = [
+      (wl: 112.0, sp: 1.0, height: 11.5 * amp, off: 0.4, color: soft.withValues(alpha: 0.38)),
+      (wl: 82.0, sp: 1.6, height: 9.2 * amp, off: 2.1, color: warm.withValues(alpha: 0.56)),
+      (wl: 64.0, sp: 2.0, height: 7.4 * amp, off: 3.9, color: accent.withValues(alpha: 0.78)),
+    ];
+
+    for (final l in layers) {
+      final path = Path()..moveTo(0, bottom);
+      for (double x = 0; x <= size.width; x += 6.0) {
+        final edgeEnv = math.sin((x / size.width).clamp(0.0, 1.0) * math.pi);
+        final angle = (x / l.wl - phase.value * l.sp) * math.pi * 2 + l.off;
+        final ridge = 0.45 + 0.55 * math.sin(angle).abs();
+        path.lineTo(x, bottom - edgeEnv * l.height * ridge);
+      }
+      path
+        ..lineTo(size.width, bottom)
+        ..close();
+      canvas.drawPath(path, Paint()..color = l.color);
+    }
+
+    if (progress > 0.005) {
+      final endX = size.width * progress.clamp(0.0, 1.0);
+      canvas.drawLine(
+        Offset(20, bottom - 0.8),
+        Offset(endX.clamp(20.0, size.width - 20.0), bottom - 0.8),
+        Paint()
+          ..color = accent.withValues(alpha: 0.92)
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniWaveRibbonPainter old) =>
+      old.progress != progress ||
+      old.playing != playing ||
+      old.accent != accent;
 }

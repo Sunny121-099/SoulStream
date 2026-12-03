@@ -198,11 +198,13 @@ void main() {
 
       // Mini state (t = 0.0)
       expect(ctrl.value, 0.0);
-      expect(find.text('Rainy Window'), findsWidgets);
+      expect(find.textContaining('Rainy Window'), findsWidgets);
+      expect(find.byIcon(Icons.skip_previous_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.skip_next_rounded), findsOneWidget);
       expect(find.byTooltip('Minimize player'), findsNothing);
 
       // Tap mini player to expand -> pump intermediate morph frames (t in (0, 1))
-      await tester.tap(find.text('Rainy Window').first);
+      await tester.tap(find.textContaining('Rainy Window').first);
       await tester.pump();
       for (final ms in [40, 80, 120, 160, 220, 300]) {
         await tester.pump(Duration(milliseconds: ms));
@@ -211,6 +213,7 @@ void main() {
 
       expect(ctrl.value, closeTo(1.0, 0.001));
       expect(find.byTooltip('Minimize player'), findsOneWidget);
+      expect(find.text('This phone'), findsOneWidget);
       expect(find.text('Lyrics'), findsOneWidget);
 
       // Toggle Lyrics inside expanded player and confirm lyrics panel actually mounts
@@ -244,7 +247,10 @@ void main() {
       expect(ctrl.value, closeTo(0.0, 0.001));
 
       // Drag up on mini player -> expands to full
-      await tester.drag(find.text('Rainy Window').first, const Offset(0, -320));
+      await tester.drag(
+        find.textContaining('Rainy Window').first,
+        const Offset(0, -320),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(ctrl.value, closeTo(1.0, 0.001));

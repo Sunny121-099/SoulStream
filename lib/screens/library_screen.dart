@@ -15,6 +15,7 @@ import '../services/youtube_music_auth.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/soul_refresh_stage.dart';
 import 'downloads_screen.dart';
 import 'explore_playlists_screen.dart';
 import 'youtube_music_signin_screen.dart';
@@ -326,9 +327,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               usage: usage,
             );
 
-            return RefreshIndicator(
-              color: Colors.white,
-              backgroundColor: const Color(0xFF1A1A20),
+            return SoulRefreshWrapper(
+              storySubject: 'your Library',
               onRefresh: playerManager.syncYouTubeLibrary,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

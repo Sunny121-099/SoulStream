@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +10,8 @@ import 'package:soulstream/services/soul_ai_service.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
+import 'package:soulstream/widgets/soul_refresh_stage.dart';
+import 'package:soulstream/widgets/soulstream_logo.dart';
 import 'package:soulstream/widgets/track_slider.dart';
 
 void main() {
@@ -256,6 +260,7 @@ void main() {
                     maximum: 180,
                     playing: true,
                     enabled: true,
+                    accentColor: const Color(0xFFE53935),
                     onSeek: (_) {},
                   ),
                 ),
@@ -267,6 +272,130 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byType(HomeSkeletonView), findsOneWidget);
       expect(find.byType(TrackSlider), findsOneWidget);
+    });
+  });
+
+  group('Soul mascot logo, interactive Home mascot & SoulRefreshWrapper', () {
+    testWidgets('SoulStreamLogo renders every mascot mood cleanly',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: Wrap(
+              spacing: 8,
+              children: [
+                for (final mood in SoulMascotMood.values)
+                  SoulStreamLogo(
+                    size: 44,
+                    mood: mood,
+                    phase: 0.35,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(SoulStreamLogo), findsNWidgets(SoulMascotMood.values.length));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'SamsungWeatherBanner renders HomeSoulMascot instead of static location icon',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final refreshController = SoulRefreshController();
+      addTearDown(refreshController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: ListView(
+              children: [
+                SamsungWeatherBanner(
+                  onSearch: () {},
+                  refreshController: refreshController,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+
+      expect(find.byType(HomeSoulMascot), findsOneWidget);
+      expect(find.byIcon(Icons.my_location_rounded), findsNothing);
+      expect(find.byIcon(Icons.location_off_outlined), findsNothing);
+
+      await tester.tap(find.byType(HomeSoulMascot));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.textContaining('Checking your sky'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets(
+        'SoulRefreshWrapper opens story stage on elastic pull, catches orbs & springs closed',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = SoulRefreshController();
+      addTearDown(controller.dispose);
+      final completer = Completer<void>();
+      var refreshed = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: SoulRefreshWrapper(
+              controller: controller,
+              dockMascotOnStart: true,
+              storySubject: 'your Home mix',
+              onRefresh: () {
+                refreshed++;
+                return completer.future;
+              },
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: 8,
+                itemBuilder: (_, i) => SizedBox(
+                  height: 80,
+                  child: Text('Track $i',
+                      style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final gesture = await tester.startGesture(const Offset(200, 120));
+      await gesture.moveBy(const Offset(0, 180));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+
+      expect(find.byKey(const ValueKey('soul-refresh-stage')), findsOneWidget);
+      expect(controller.hideDockedMascot, isTrue);
+
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(refreshed, 1);
+
+      // Tap across Orb 0 trajectory to catch a collectible orb while refreshing.
+      await tester.tapAt(const Offset(132, 64));
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.tapAt(const Offset(164, 64));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.textContaining('♪ +'), findsOneWidget);
+
+      completer.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('soul-refresh-stage')), findsNothing);
+      expect(controller.hideDockedMascot, isFalse);
     });
   });
 }

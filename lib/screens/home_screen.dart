@@ -7,6 +7,7 @@ import '../services/player_manager.dart';
 import '../services/usage_tracker.dart';
 import '../services/weather_service.dart';
 import '../widgets/song_tile.dart';
+import '../widgets/soul_refresh_stage.dart';
 import '../widgets/soulstream_logo.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -147,7 +148,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: RefreshIndicator(
+        child: SoulRefreshWrapper(
+          storySubject: 'weather tunes',
           onRefresh: _loadWeatherAndMusic,
           child: Column(
             children: [
@@ -420,6 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               final playerManager = PlayerManager();
 
                               return ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
                                 itemCount: _songs.length,
                                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 165),
                                 itemBuilder: (context, index) {

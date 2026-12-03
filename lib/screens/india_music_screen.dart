@@ -15,6 +15,7 @@ import '../services/recommendation_copy.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
+import '../widgets/soul_refresh_stage.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
@@ -164,6 +165,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
   final _listeningContext = ListeningContext.instance;
+  final _refreshController = SoulRefreshController();
   late final AppLifecycleListener _lifecycle;
   YouTubeHomeShelf? _contextShelf;
   var _contextRequest = 0;
@@ -240,6 +242,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     RecommendationCopy.instance.removeListener(_copyChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
+    _refreshController.dispose();
     super.dispose();
   }
 
@@ -464,7 +467,21 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Future<_HomeShelves> _fetchShelves({int? existingRequest}) async {
     final request = existingRequest ?? ++_request;
     final signedIn = _signedIn;
-    final result = await _loadShelves();
+    final result = await _loadShelves(onHomeReady: (home) {
+      if (!mounted || request != _request || _hasMusic(_lastShelves)) return;
+      setState(() {
+        _lastShelves = (
+          ytmHome: home,
+          trendingForYou: const [],
+          forgottenFavorites: const [],
+          songMixes: const [],
+          quickPicks: const [],
+          personal: const [],
+          discover: const [],
+          accountTaste: const [],
+        );
+      });
+    });
     if (mounted && request == _request && _hasMusic(result)) {
       final now = DateTime.now();
       _lastShelves = result;
@@ -644,10 +661,15 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     } catch (_) {}
   }
 
-  Future<_HomeShelves> _loadShelves() async {
+  Future<_HomeShelves> _loadShelves({
+    required ValueChanged<List<YouTubeHomeShelf>> onHomeReady,
+  }) async {
     final artistSeeds = _artists;
     final rotation = _refreshCount;
-    final ytmHomeFuture = _catalog.fetchHomeShelves();
+    final ytmHomeFuture = _catalog.fetchHomeShelves().then((home) {
+      if (home.any((shelf) => shelf.items.isNotEmpty)) onHomeReady(home);
+      return home;
+    });
     final chartsFuture = _catalog.trendingTracks();
     final ytmHistoryFuture = _auth.isSignedIn
         ? _catalog.fetchListeningHistory()
@@ -813,9 +835,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: RefreshIndicator(
-        color: Colors.white,
-        backgroundColor: const Color(0xFF18181D),
+      body: SoulRefreshWrapper(
+        controller: _refreshController,
+        dockMascotOnStart: true,
+        storySubject: 'your Home mix',
         onRefresh: () => _refresh(rotate: true),
         child: FutureBuilder(
           future: _shelves,
@@ -825,7 +848,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
               children: [
-                SamsungWeatherBanner(onSearch: widget.onSearch),
+                SamsungWeatherBanner(
+                  onSearch: widget.onSearch,
+                  refreshController: _refreshController,
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
                   child: Column(

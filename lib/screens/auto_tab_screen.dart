@@ -14,6 +14,7 @@ import '../services/weather_atmosphere.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
+import '../widgets/soul_refresh_stage.dart';
 import '../widgets/track_actions.dart';
 
 /// Backward-compatible alias for tests referencing the previous tab name.
@@ -54,7 +55,9 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
     _soulAi.addListener(_onEnvironmentChanged);
     RecommendationCopy.instance.addListener(_onEnvironmentChanged);
     widget.activationTrigger?.addListener(_onActivated);
-    unawaited(_curateAll(promptPermission: false));
+    final activation = widget.activationTrigger?.value ?? 0;
+    _lastActivationCount = activation;
+    unawaited(_curateAll(promptPermission: activation > 0));
   }
 
   @override
@@ -234,11 +237,11 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
-        child: RefreshIndicator(
-          color: Colors.white,
-          backgroundColor: const Color(0xFF1A1A20),
+        child: SoulRefreshWrapper(
+          storySubject: 'Soul picks',
           onRefresh: () => _curateAll(promptPermission: true),
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 178),
             children: [
               _SoulHeroHeader(

@@ -346,6 +346,58 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  void _showAudioTweaks(BuildContext context, PlayerManager playerManager) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: const Color(0xFF12121A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    'Audio & Output',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ListTile(
+                  leading: const Icon(
+                    Icons.speaker_group_outlined,
+                    color: Colors.white70,
+                  ),
+                  title: const Text(
+                    'This phone',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  subtitle: Text(
+                    'Active playback (${playerManager.playbackSpeed}x speed)',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                ),
+                const AudioQualityTile(),
+                const AudioQualityTile(forDownloads: true),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
@@ -441,37 +493,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         : Icons.repeat_rounded;
     final Color loopColor =
         loopMode == LoopModeOption.off ? Colors.white60 : Colors.white;
-    final screenHeight = MediaQuery.sizeOf(context).height;
     final topPad = MediaQuery.paddingOf(context).top;
 
     return Stack(
       children: [
-        if (!widget.embedded && !_showLyrics && song.imageUrl.startsWith('http'))
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: screenHeight * 0.56,
-            child: ShaderMask(
-              shaderCallback: (rect) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.white, Colors.white, Colors.transparent],
-                stops: [0.0, 0.56, 1.0],
-              ).createShader(rect),
-              blendMode: BlendMode.dstIn,
-              child: AnimatedScale(
-                scale: isPlaying ? 1.0 : 1.04,
-                duration: const Duration(milliseconds: 500),
-                curve: Curves.easeOutCubic,
-                child: Image.network(
-                  song.imageUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
         SafeArea(
           top: false,
           child: Padding(
@@ -605,14 +630,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                   Expanded(child: _buildLyricsView(playerManager)),
                 ] else ...[
                   Expanded(
-                    child: (widget.embedded || song.imageUrl.startsWith('http'))
+                    child: widget.embedded
                         ? const SizedBox.shrink()
                         : Center(
-                            child: ArtworkThumb(
-                              song: song,
-                              size: 240,
-                              borderRadius: 24,
-                              iconSize: 88,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(26),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: accent.withValues(alpha: 0.34),
+                                    blurRadius: 34,
+                                    offset: const Offset(0, 14),
+                                  ),
+                                ],
+                              ),
+                              child: ArtworkThumb(
+                                song: song,
+                                size: 280,
+                                borderRadius: 26,
+                                iconSize: 92,
+                              ),
                             ),
                           ),
                   ),
@@ -710,6 +747,39 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   )
                 else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+                    child: Row(
+                      children: [
+                        Text(
+                          playerManager.streamSource?.isNotEmpty == true
+                              ? playerManager.streamSource!
+                              : 'This phone',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            AppHaptics().tabTap();
+                            _showAudioTweaks(context, playerManager);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.speaker_group_outlined,
+                              size: 20,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (context, position, _) => Column(
@@ -720,6 +790,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           maximum: maxSliderValue,
                           playing: isPlaying,
                           enabled: duration > Duration.zero,
+                          accentColor: accent,
                           onSeek: (value) => playerManager.seek(
                             Duration(milliseconds: value.round()),
                           ),
@@ -847,19 +918,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 label: 'Quality',
                                 active: false,
                                 accent: Colors.white,
-                                onTap: () => showModalBottomSheet<void>(
-                                  context: context,
-                                  useRootNavigator: true,
-                                  builder: (context) => const SafeArea(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        AudioQualityTile(),
-                                        AudioQualityTile(forDownloads: true),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                                onTap: () =>
+                                    _showAudioTweaks(context, playerManager),
                               ),
                             _UtilityButton(
                               icon: Icons.tune_rounded,
