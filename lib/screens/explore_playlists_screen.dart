@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../services/player_manager.dart';
+import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
+import '../widgets/design_effects.dart';
+import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/track_actions.dart';
 import 'player_screen.dart';
 
@@ -33,19 +36,16 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
         future: _playlists,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
+            return const GridSkeletonView();
           }
           final playlists = snapshot.data ?? [];
           if (playlists.isEmpty) {
-            return Center(
-              child: TextButton.icon(
-                onPressed: () => setState(() {
-                  _playlists = widget.catalog
-                      .explorePlaylists(widget.title, widget.query);
-                }),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Could not load playlists. Retry'),
-              ),
+            return SoulStreamErrorState(
+              message: ErrorHumor.nextFeedLine(),
+              onRetry: () => setState(() {
+                _playlists = widget.catalog
+                    .explorePlaylists(widget.title, widget.query);
+              }),
             );
           }
           return GridView.builder(
@@ -59,26 +59,30 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
             itemCount: playlists.length,
             itemBuilder: (context, index) {
               final playlist = playlists[index];
-              return Card(
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () =>
-                      Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => PlaylistTracksScreen(
-                      catalog: widget.catalog,
-                      playlist: playlist,
-                    ),
-                  )),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: _PlaylistArt(url: playlist.artwork)),
-                      Padding(
-                        padding: const EdgeInsets.all(9),
-                        child: Text(playlist.title,
-                            maxLines: 2, overflow: TextOverflow.ellipsis),
+              return WeatherSurfaceFrost(
+                borderRadius: 16,
+                strength: 0.55,
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => PlaylistTracksScreen(
+                        catalog: widget.catalog,
+                        playlist: playlist,
                       ),
-                    ],
+                    )),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: _PlaylistArt(url: playlist.artwork)),
+                        Padding(
+                          padding: const EdgeInsets.all(9),
+                          child: Text(playlist.title,
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -97,11 +101,11 @@ class _PlaylistArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const placeholder = Center(child: Icon(Icons.queue_music_rounded));
-    return url.isEmpty
-        ? placeholder
-        : Image.network(url,
-            fit: BoxFit.cover, errorBuilder: (_, __, ___) => placeholder);
+    return ProgressiveArtworkImage(
+      url: url,
+      fallbackIcon: Icons.queue_music_rounded,
+      seed: url,
+    );
   }
 }
 
@@ -130,17 +134,18 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
         future: _tracks,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
+            return const TrackListSkeleton();
           }
           final tracks = snapshot.data?.items ?? [];
           if (tracks.isEmpty) {
-            return Center(
-              child: TextButton.icon(
-                onPressed: () => setState(() => _tracks =
-                    widget.catalog.playlistTracks(widget.playlist.id)),
-                icon: const Icon(Icons.refresh),
-                label: const Text('No playable tracks loaded. Retry'),
-              ),
+            return SoulStreamErrorState(
+              message: ErrorHumor.nextFeedLine(),
+              onRetry: () {
+                final next = widget.catalog.playlistTracks(widget.playlist.id);
+                setState(() {
+                  _tracks = next;
+                });
+              },
             );
           }
           final queue = tracks.map((item) => item.toSong()).toList();
@@ -163,10 +168,11 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: TrackActions(song: queue[index]),
                 onTap: () {
-                  PlayerManager().playSong(queue[index], queue: queue);
-                  Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute<void>(
-                        builder: (_) => const PlayerScreen()),
+                  PlayerManager().playSong(queue[index],
+                      queue: queue, queueTitle: widget.playlist.title);
+                  PlayerSheetController.instance.openOrPush(
+                    context,
+                    (_) => const PlayerScreen(),
                   );
                 },
               );

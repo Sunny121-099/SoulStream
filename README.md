@@ -6,7 +6,7 @@
 
 # SoulStream
 
-### Liquid-Glass OLED Music Client for Android & Web
+### Music discovery shaped by how you listen
 
 <br/>
 
@@ -17,12 +17,24 @@
 
 <br/>
 
-[**Features**](#features) · [**Download**](#download) · [**Development**](#development) · [**Web Preview**](https://sunny121-099.github.io/SoulStream/) · [**Disclaimer**](#disclaimer)
+[**The listening experience**](#the-listening-experience) · [**Features**](#features) · [**Download**](#download) · [**Development**](#development) · [**Web Preview**](https://sunny121-099.github.io/SoulStream/)
 
 </div>
 
 > [!IMPORTANT]
 > **SoulStream** is an independent open-source Flutter client. It is not affiliated with, endorsed by, or connected to YouTube or Google LLC in any way.
+
+---
+
+## The listening experience
+
+I built SoulStream to make music discovery feel personal. The app starts with what you already enjoy. When you connect YouTube Music, SoulStream can use recent listening history to find artists you return to. Plays and favorites in SoulStream can also inform recommendations.
+
+Turn on **Auto Moods** on Home or in Account to let the time of day and your audio output shape the order of those picks. **Include weather** adds local conditions and approximate elevation. If you're spending time in the hills, SoulStream can favor acoustic or folk tracks from artists you already enjoy. Weather and terrain use approximate location through [Open-Meteo](https://open-meteo.com/).
+
+When an Auto Moods server is configured, it sends Gemini a short list of candidate tracks, preferred artists and broad listening context. Location coordinates and account tokens stay out of this request. SoulStream validates the ranking against the YouTube Music candidates and falls back to local ranking when the server is unavailable. Turning Auto Moods off stops ranking and location lookups. [Backend setup](backend/README.md)
+
+**Review an issue report** shows playback, download and Home failure counts for the current app session. You can ask Gemini to summarize the counts, review the result and open a prefilled GitHub issue for submission.
 
 ---
 
@@ -44,7 +56,7 @@
 - **In-App YouTube Music Sign-In** — sign in inside the embedded WebView flow without extra OAuth project setup.
 - **Two-Way Library Sync** — syncs your **Liked** songs and **Playlists** between SoulStream and your YouTube Music account.
 - **ListenBrainz Scrobbling** — optional user-token listen submission right from **Library**.
-- **Offline Fallbacks** — bundled **Offline Vibe Pack** (`assets/audio/`) plus offline file saving for permitted non-YouTube HTTPS audio URLs.
+- **Offline Downloads** — save available tracks on Android and play them from **Library → Downloads**.
 
     </td>
     <td width="50%" valign="top">
@@ -94,7 +106,7 @@ YouTube Music supplies search and recommendations. In **Settings → Audio Sourc
 
 **High** streaming tries Qobuz and TIDAL via the add-on, then the separate TIDAL endpoint, then YouTube Music. **Low** streaming chooses a lower available YouTube Music bitrate. New streaming choices apply the next time a track loads. The player's **Track info** shows the source and any quality details it reports.
 
-On Android, open a track’s three-dot menu in search or a playlist, or tap **Download** in Now Playing. **High** prefers FLAC, ALAC, or WAV when a configured source offers that format. **Low** prefers smaller audio files. If no configured source can supply an in-app download, SoulStream tries a direct YouTube Music audio format at the selected quality. Downloads appear in **Library → Downloads**. The web preview supports streaming.
+On Android, open a track’s three-dot menu in search or a playlist, or tap **Download** in Now Playing. **High** prefers FLAC, ALAC, or WAV when a configured source offers that format. **Low** prefers smaller audio files. SoulStream can also save directly available YouTube Music audio or the AAC audio from a complete, unencrypted playlist when a direct file is unavailable. Find your tracks and cover art in **Library → Downloads** or **My Files → Downloads → SoulStream** on Android 10 and later. In Library, tap **Share** to share the audio with its available cover art and details. The web preview supports streaming.
 
 ```bash
 git clone https://github.com/Sunny121-099/SoulStream.git

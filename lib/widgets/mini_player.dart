@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/player_screen.dart';
 import '../services/app_haptics.dart';
 import '../services/player_manager.dart';
+import '../services/player_sheet_controller.dart';
 import 'song_tile.dart';
 import 'sweet_buttons.dart';
 
@@ -23,14 +24,8 @@ class MiniPlayer extends StatelessWidget {
 
         final isPlaying = playerManager.isPlaying;
         final isFav = playerManager.isFavorite(currentSong);
-        final position = playerManager.position;
         final duration = playerManager.duration;
         final colors = playerManager.artworkColors;
-
-        double progress = 0.0;
-        if (duration.inMilliseconds > 0) {
-          progress = (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
-        }
 
         return GestureDetector(
           onHorizontalDragEnd: (details) {
@@ -43,25 +38,10 @@ class MiniPlayer extends StatelessWidget {
               playerManager.playPrevious();
             }
           },
-          onTap: () {
-            final reducedMotion =
-                MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
-            Navigator.of(context).push(
-              PageRouteBuilder<void>(
-                opaque: false,
-                transitionDuration: Duration(milliseconds: reducedMotion ? 0 : 340),
-                reverseTransitionDuration: Duration(milliseconds: reducedMotion ? 0 : 280),
-                pageBuilder: (_, __, ___) => const PlayerScreen(),
-                transitionsBuilder: (_, animation, __, child) => SlideTransition(
-                  position: Tween(
-                    begin: const Offset(0, 1),
-                    end: Offset.zero,
-                  ).chain(CurveTween(curve: Curves.easeOutExpo)).animate(animation),
-                  child: child,
-                ),
-              ),
-            );
-          },
+          onTap: () => PlayerSheetController.instance.openOrPush(
+            context,
+            (_) => const PlayerScreen(),
+          ),
           child: RepaintBoundary(
             child: Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -78,7 +58,7 @@ class MiniPlayer extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 350),
                   curve: Curves.easeOutCubic,
@@ -198,11 +178,16 @@ class MiniPlayer extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 22),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            backgroundColor: Colors.white.withValues(alpha: 0.08),
-                            valueColor: const AlwaysStoppedAnimation<Color>(Colors.white70),
-                            minHeight: 1.5,
+                          child: ValueListenableBuilder<Duration>(
+                            valueListenable: playerManager.positionListenable,
+                            builder: (context, position, _) => LinearProgressIndicator(
+                              value: duration > Duration.zero
+                                  ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+                                  : 0,
+                              backgroundColor: Colors.white.withValues(alpha: 0.08),
+                              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white70),
+                              minHeight: 1.5,
+                            ),
                           ),
                         ),
                       ),

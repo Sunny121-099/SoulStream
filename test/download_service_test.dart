@@ -8,10 +8,33 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/services/audio_sources.dart';
+import 'package:soulstream/services/catalog_audio_download.dart';
 import 'package:soulstream/services/download_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Packed AAC strips ID3 timestamps and rejects invalid payloads', () {
+    const frame = [0xff, 0xf1, 0x50, 0x80, 0x00, 0x3f, 0xfc];
+    final segment = Uint8List.fromList([
+      0x49,
+      0x44,
+      0x33,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      0x50,
+      0x52,
+      ...frame,
+    ]);
+    expect(stripPackedAacMetadata(segment), frame);
+    expect(() => stripPackedAacMetadata(Uint8List.fromList([0, 1, 2])),
+        throwsFormatException);
+  });
 
   test('Saves a permitted audio file and rejects YouTube or non-audio',
       () async {

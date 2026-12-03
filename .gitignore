@@ -8,6 +8,9 @@ android/local.properties
 pubspec.lock
 backend/client_secrets.json
 backend/token.json
+backend/.oauth-token-*
+.env
+.env.*
 **/__pycache__/
 .venv/
 build/

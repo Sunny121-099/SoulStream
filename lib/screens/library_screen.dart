@@ -1,18 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../models/playlist.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/download_service.dart';
+import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
+import '../services/usage_tracker.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
+import '../widgets/design_effects.dart';
+import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
+import 'downloads_screen.dart';
 import 'explore_playlists_screen.dart';
 import 'youtube_music_signin_screen.dart';
-import 'downloads_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({
+    super.key,
+    this.onOpenAccountTab,
+  });
+
+  final VoidCallback? onOpenAccountTab;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -20,7 +33,13 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final ScrobbleService _scrobbleService = ScrobbleService();
-  int _tab = 0;
+  final PageController _cardController = PageController(viewportFraction: 0.88);
+
+  @override
+  void dispose() {
+    _cardController.dispose();
+    super.dispose();
+  }
 
   Future<void> _openScrobbleDialog() async {
     final existing = await _scrobbleService.loadToken();
@@ -119,6 +138,153 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ).whenComplete(controller.dispose);
   }
 
+  void _openHistorySheet(BuildContext context, PlayerManager playerManager) {
+    final tracks = playerManager.history;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF121218),
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.65,
+          maxChildSize: 0.9,
+          minChildSize: 0.35,
+          builder: (_, controller) {
+            if (tracks.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Your recently played tracks will appear here.',
+                    style: TextStyle(color: Colors.white60),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+            return ListView.builder(
+              controller: controller,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              itemCount: tracks.length + 1,
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      'Listening History',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  );
+                }
+                final song = tracks[index - 1];
+                return SongTile(
+                  song: song,
+                  queue: tracks,
+                  playerManager: playerManager,
+                  showPlayingIndicator: false,
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _openAccountQuickSheet(
+      BuildContext context, PlayerManager playerManager) {
+    final auth = YouTubeMusicAuth();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF121218),
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  child: const Icon(Icons.person_outline, color: Colors.white),
+                ),
+                title: Text(
+                  auth.isSignedIn ? 'YouTube Music connected' : 'Guest listener',
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  auth.isSignedIn
+                      ? 'Library sync and likes are active'
+                      : 'Sign in to sync your liked songs & playlists',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ),
+              const Divider(color: Colors.white12),
+              if (auth.isSignedIn)
+                ListTile(
+                  leading: const Icon(Icons.sync_rounded, color: Colors.white),
+                  title: const Text('Sync YouTube Music library',
+                      style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    playerManager.syncYouTubeLibrary();
+                  },
+                )
+              else
+                ListTile(
+                  leading: const Icon(Icons.login_rounded, color: Colors.white),
+                  title: const Text('Sign in to YouTube Music',
+                      style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute<bool>(
+                        builder: (_) => const YouTubeMusicSignInScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.tune_outlined, color: Colors.white),
+                title: const Text('ListenBrainz Scrobbling',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _openScrobbleDialog();
+                },
+              ),
+              if (widget.onOpenAccountTab != null)
+                ListTile(
+                  leading:
+                      const Icon(Icons.settings_outlined, color: Colors.white),
+                  title: const Text('Open Account & Settings',
+                      style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    widget.onOpenAccountTab!();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openPlaylist(BuildContext context, UserPlaylist playlist) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -130,373 +296,920 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
+    final downloads = DownloadService();
+    final usage = UsageTracker();
+    final ytmAuth = YouTubeMusicAuth();
 
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: Text(
-          'Library',
-          style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.8,
-                color: Colors.white,
-              ),
-        ),
-        centerTitle: false,
-        backgroundColor: Colors.black,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.download_outlined, color: Colors.white),
-            tooltip: 'Downloads',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
-            ),
-          ),
-          if (_tab == 1)
-            IconButton(
-              icon: const Icon(Icons.add, color: Colors.white),
-              tooltip: 'Create Playlist',
-              onPressed: () => _promptNewPlaylist(context, playerManager),
-            ),
-          ListenableBuilder(
-            listenable: Listenable.merge([YouTubeMusicAuth(), playerManager]),
-            builder: (context, _) {
-              if (!YouTubeMusicAuth().isSignedIn) return const SizedBox.shrink();
-              return IconButton(
-                icon: playerManager.isSyncingLibrary
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.sync_rounded, color: Colors.white70),
-                tooltip: 'Sync YouTube Music library',
-                onPressed: playerManager.isSyncingLibrary
-                    ? null
-                    : playerManager.syncYouTubeLibrary,
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune_outlined, color: Colors.white70),
-            tooltip: 'ListenBrainz Scrobbling',
-            onPressed: _openScrobbleDialog,
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: const Color(0xFF16161B),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Row(
-                children: [
-                  _libraryTile(0, 'Liked', Icons.favorite_outline,
-                      const Color(0xFF282832)),
-                  const SizedBox(width: 4),
-                  _libraryTile(1, 'Playlists', Icons.queue_music,
-                      const Color(0xFF282832)),
-                ],
-              ),
-            ),
-          ),
-          ListenableBuilder(
-            listenable: YouTubeMusicAuth(),
-            builder: (context, _) {
-              if (YouTubeMusicAuth().isSignedIn) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF471B8A), Color(0xFFA02B4F)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(18),
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: ListenableBuilder(
+          listenable:
+              Listenable.merge([playerManager, downloads, usage, ytmAuth]),
+          builder: (context, _) {
+            final likedSongs = playerManager.favorites
+                .where((song) => song.isYouTubeMusic || song.isLocalDevice)
+                .toList(growable: false);
+            final playlists = playerManager.playlists;
+            final ytmPlaylists = playerManager.ytmPlaylists
+                .where(
+                  (yt) => !playlists.any(
+                    (local) =>
+                        local.youtubePlaylistId == yt.id ||
+                        'VL${local.youtubePlaylistId}' == yt.id,
                   ),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Sign in to YouTube Music for personalized recommendations.',
-                          style: TextStyle(color: Colors.white, fontSize: 13),
+                )
+                .toList(growable: false);
+            final cards = _buildExperienceCards(
+              playerManager: playerManager,
+              usage: usage,
+            );
+
+            return RefreshIndicator(
+              color: Colors.white,
+              backgroundColor: const Color(0xFF1A1A20),
+              onRefresh: playerManager.syncYouTubeLibrary,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(0, 8, 0, 178),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.10)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Listening history',
+                              onPressed: () {
+                                AppHaptics().tabTap();
+                                _openHistorySheet(context, playerManager);
+                              },
+                              icon: const Icon(Icons.history_rounded,
+                                  color: Colors.white, size: 22),
+                            ),
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.14),
+                                shape: BoxShape.circle,
+                              ),
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Account & Scrobbling',
+                                onPressed: () {
+                                  AppHaptics().tabTap();
+                                  _openAccountQuickSheet(
+                                      context, playerManager);
+                                },
+                                icon: playerManager.isSyncingLibrary
+                                    ? const ClassicLoadingRing(size: 16)
+                                    : const Icon(Icons.person_rounded,
+                                        color: Colors.white70, size: 19),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          shape: const StadiumBorder(),
-                        ),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<bool>(
-                            builder: (_) => const YouTubeMusicSignInScreen(),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
+                    child: Text(
+                      'Library',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.9,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 186,
+                    child: PageView.builder(
+                      controller: _cardController,
+                      padEnds: false,
+                      itemCount: cards.length,
+                      itemBuilder: (context, index) {
+                        return Padding(
+                          padding: EdgeInsets.only(
+                            left: index == 0 ? 16 : 6,
+                            right: index == cards.length - 1 ? 16 : 6,
+                          ),
+                          child: cards[index],
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _LibraryActionRow(
+                    icon: Icons.download_rounded,
+                    label: 'Downloads',
+                    count: downloads.downloads.length,
+                    onTap: () {
+                      AppHaptics().tabTap();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                            builder: (_) => const DownloadsScreen()),
+                      );
+                    },
+                  ),
+                  Divider(
+                    height: 1,
+                    indent: 58,
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
+                  _LibraryActionRow(
+                    icon: Icons.folder_rounded,
+                    label: 'Local Music',
+                    onTap: () {
+                      AppHaptics().tabTap();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                            builder: (_) => const LocalMusicScreen()),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 22),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Row(
+                      children: [
+                        const Text(
+                          'Playlists',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
                           ),
                         ),
-                        child: const Text(
-                          'Sign in',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        const Spacer(),
+                        if (ytmAuth.isSignedIn)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: 'Sync YouTube Music playlists',
+                            onPressed: playerManager.isSyncingLibrary
+                                ? null
+                                : playerManager.syncYouTubeLibrary,
+                            icon: playerManager.isSyncingLibrary
+                                ? const ClassicLoadingRing(size: 16)
+                                : const Icon(Icons.sync_rounded,
+                                    color: Colors.white60, size: 20),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _SquareActionCard(
+                            title: 'New playlist',
+                            subtitle: ytmAuth.isSignedIn
+                                ? 'Saved to YouTube Music'
+                                : 'Create custom mix',
+                            onTap: () {
+                              AppHaptics().tabTap();
+                              _promptNewPlaylist(context, playerManager);
+                            },
+                            emblem: const Icon(
+                              Icons.add_rounded,
+                              color: Colors.white,
+                              size: 40,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: _SquareActionCard(
+                            title: 'Liked Songs',
+                            subtitle: '${likedSongs.length} favorites',
+                            onTap: () {
+                              AppHaptics().tabTap();
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const _LikedSongsScreen(),
+                                ),
+                              );
+                            },
+                            emblem: Container(
+                              width: 54,
+                              height: 54,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.favorite_rounded,
+                                color: Color(0xFF141418),
+                                size: 28,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (playlists.isNotEmpty || ytmPlaylists.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        children: [
+                          for (final pl in playlists)
+                            WeatherSurfaceFrost(
+                              borderRadius: 16,
+                              strength: 0.75,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xCC141418),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.08)),
+                                ),
+                                child: ListTile(
+                                  leading: Container(
+                                    width: 48,
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF22222A),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(
+                                      pl.youtubePlaylistId.isNotEmpty
+                                          ? Icons.cloud_done_outlined
+                                          : Icons.queue_music_rounded,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    pl.name,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${pl.songs.where((s) => s.isYouTubeMusic || s.isLocalDevice).length} tracks'
+                                    '${pl.youtubePlaylistId.isNotEmpty ? ' • Synced with YouTube Music' : ''}',
+                                    style: const TextStyle(
+                                        color: Colors.white54, fontSize: 12),
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        color: Colors.white54),
+                                    onPressed: () =>
+                                        playerManager.deletePlaylist(pl.id),
+                                  ),
+                                  onTap: () => _openPlaylist(context, pl),
+                                ),
+                              ),
+                            ),
+                          for (final ytPl in ytmPlaylists)
+                            WeatherSurfaceFrost(
+                              borderRadius: 16,
+                              strength: 0.75,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xCC141418),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.08)),
+                                ),
+                                child: ListTile(
+                                  leading: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: ProgressiveArtworkImage(
+                                      url: ytPl.artwork,
+                                      width: 48,
+                                      height: 48,
+                                      seed: ytPl.title,
+                                      fallbackIcon: Icons.queue_music_rounded,
+                                      fallbackIconSize: 22,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    ytPl.title,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    ytPl.subtitle.isNotEmpty
+                                        ? '${ytPl.subtitle} • YouTube Music'
+                                        : 'YouTube Music playlist',
+                                    style: const TextStyle(
+                                        color: Colors.white54, fontSize: 12),
+                                  ),
+                                  trailing: const Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Colors.white54),
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PlaylistTracksScreen(
+                                        catalog: YouTubeApiService(),
+                                        playlist: ytPl,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (!ytmAuth.isSignedIn) ...[
+                    const SizedBox(height: 36),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 36),
+                      child: Column(
+                        children: [
+                          const Text(
+                            'Sign in to your Google account to see your liked songs, playlists, and YouTube Music history.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 13.5,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: Colors.black,
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 28, vertical: 13),
+                            ),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<bool>(
+                                builder: (_) =>
+                                    const YouTubeMusicSignInScreen(),
+                              ),
+                            ),
+                            child: const Text(
+                              'Sign in',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildExperienceCards({
+    required PlayerManager playerManager,
+    required UsageTracker usage,
+  }) {
+    final pool = <Song>[
+      ...playerManager.mostPlayedLovedSongs,
+      ...playerManager.history,
+      ...playerManager.favorites,
+    ];
+    final topSong = pool.isNotEmpty ? pool.first : null;
+
+    final artistCounts = <String, int>{};
+    for (final song in pool) {
+      final artist = song.artist.trim();
+      if (artist.isEmpty) continue;
+      artistCounts[artist] =
+          (artistCounts[artist] ?? 0) + (playerManager.playCountFor(song) + 1);
+    }
+    final topArtistEntry = artistCounts.entries.isEmpty
+        ? null
+        : artistCounts.entries
+            .reduce((a, b) => a.value >= b.value ? a : b);
+
+    final topArtistName = topArtistEntry?.key ?? 'Discovering';
+    final topArtistPlays = topArtistEntry == null
+        ? usage.totalPlays
+        : topArtistEntry.value;
+
+    final topAlbumName = topSong != null && topSong.album.trim().isNotEmpty
+        ? topSong.album
+        : (topSong?.title ?? 'No album yet');
+    final topAlbumSub = topSong?.artist ?? 'Play tracks to build your card';
+
+    return [
+      _ExperienceStatCard(
+        key: const Key('exp_card_minutes'),
+        gradientColors: const [Color(0xFF33302A), Color(0xFF1B1A1F)],
+        headline: '${usage.totalListeningMinutes}',
+        subtitle: 'MINUTES LISTENED',
+        bottomSubtitle:
+            '${usage.totalPlays} ${usage.totalPlays == 1 ? 'play' : 'plays'} • All time',
+        memberSince: usage.memberSinceLabel,
+      ),
+      _ExperienceStatCard(
+        key: const Key('exp_card_song'),
+        gradientColors: const [Color(0xFF362D2A), Color(0xFF1A191E)],
+        headline: topSong?.title ?? 'No top song yet',
+        subtitle: 'TOP SONG',
+        bottomSubtitle: topSong?.artist ?? 'Tap any song to begin',
+        memberSince: usage.memberSinceLabel,
+        onTap: topSong == null
+            ? null
+            : () => playerManager.playSong(topSong, queue: pool),
+      ),
+      _ExperienceStatCard(
+        key: const Key('exp_card_artist'),
+        gradientColors: const [Color(0xFF1D393B), Color(0xFF151F23)],
+        headline: topArtistName,
+        subtitle: 'TOP ARTIST',
+        bottomSubtitle:
+            '${usage.totalListeningMinutes} min • $topArtistPlays ${topArtistPlays == 1 ? 'play' : 'plays'}',
+        memberSince: usage.memberSinceLabel,
+      ),
+      _ExperienceStatCard(
+        key: const Key('exp_card_album'),
+        gradientColors: const [Color(0xFF373135), Color(0xFF1B191F)],
+        headline: topAlbumName,
+        subtitle: 'TOP ALBUM',
+        bottomSubtitle: topAlbumSub,
+        memberSince: usage.memberSinceLabel,
+        onTap: topSong == null
+            ? null
+            : () => playerManager.playSong(topSong, queue: pool),
+      ),
+    ];
+  }
+}
+
+class _ExperienceStatCard extends StatelessWidget {
+  const _ExperienceStatCard({
+    super.key,
+    required this.gradientColors,
+    required this.headline,
+    required this.subtitle,
+    required this.bottomSubtitle,
+    required this.memberSince,
+    this.onTap,
+  });
+
+  final List<Color> gradientColors;
+  final String headline;
+  final String subtitle;
+  final String bottomSubtitle;
+  final String memberSince;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return WeatherSurfaceFrost(
+      borderRadius: 24,
+      strength: 0.9,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: gradientColors,
+              ),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'YOUR LISTENING EXPERIENCE',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.1,
                         ),
                       ),
+                    ),
+                    SizedBox(
+                      width: 28,
+                      height: 18,
+                      child: CustomPaint(painter: _SoulStreamWaveMarkPainter()),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Text(
+                  headline,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    height: 1.15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                    shadows: [
+                      Shadow(color: Colors.white30, blurRadius: 12),
                     ],
                   ),
                 ),
-              );
-            },
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: playerManager,
-              builder: (context, _) {
-                if (_tab == 0) {
-                  return RefreshIndicator(
-                    onRefresh: playerManager.syncYouTubeLibrary,
-                    child: _buildSongList(
-                      songs: playerManager.favorites
-                          .where((song) => song.isYouTubeMusic)
-                          .toList(),
-                      emptyIcon: Icons.favorite_border,
-                      emptyTitle: 'No favorite songs yet',
-                      emptySubtitle: 'Heart tracks you love to save them here!',
-                      playerManager: playerManager,
-                    ),
-                  );
-                }
-                return RefreshIndicator(
-                  onRefresh: playerManager.syncYouTubeLibrary,
-                  child: _buildPlaylistsTab(context, playerManager),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _libraryTile(int index, String label, IconData icon, Color color) {
-    final selected = _tab == index;
-    return Expanded(
-      child: Semantics(
-        selected: selected,
-        button: true,
-        child: Material(
-          color: selected ? color : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () {
-              AppHaptics().tabTap();
-              setState(() => _tab = index);
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon,
-                      color: selected ? Colors.white : Colors.white60,
-                      size: 18),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: selected ? Colors.white : Colors.white60,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                    ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
                   ),
-                ],
-              ),
+                ),
+                const Spacer(),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'SOULSTREAM LISTENER',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            bottomSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white60,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        const Text(
+                          'MEMBER SINCE',
+                          style: TextStyle(
+                            color: Colors.white54,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.9,
+                          ),
+                        ),
+                        Text(
+                          memberSince,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
-  Widget _buildSongList({
-    required List<Song> songs,
-    required IconData emptyIcon,
-    required String emptyTitle,
-    required String emptySubtitle,
-    required PlayerManager playerManager,
-  }) {
-    if (songs.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+}
+
+class _SoulStreamWaveMarkPainter extends CustomPainter {
+  const _SoulStreamWaveMarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+
+    for (var i = 0; i < 3; i++) {
+      final y = 3.0 + i * 5.2;
+      final path = Path()
+        ..moveTo(1.5, y)
+        ..quadraticBezierTo(size.width * 0.5, y + 3.2, size.width - 1.5, y - 0.6);
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _LibraryActionRow extends StatelessWidget {
+  const _LibraryActionRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.count = 0,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Row(
           children: [
-            Icon(emptyIcon, size: 64, color: Colors.grey[700]),
-            const SizedBox(height: 16),
-            Text(emptyTitle, style: const TextStyle(color: Colors.grey, fontSize: 16)),
-            const SizedBox(height: 8),
-            Text(emptySubtitle, style: TextStyle(color: Colors.grey[600], fontSize: 12)),
+            Icon(icon, color: Colors.white, size: 22),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            if (count > 0)
+              Container(
+                margin: const EdgeInsets.only(right: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$count',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            const Icon(Icons.chevron_right_rounded,
+                color: Colors.white38, size: 22),
           ],
         ),
-      );
-    }
-
-    return ListView.builder(
-      itemCount: songs.length,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
-      itemBuilder: (context, index) {
-        return SongTile(
-          song: songs[index],
-          queue: List<Song>.from(songs),
-          playerManager: playerManager,
-          showPlayingIndicator: false,
-        );
-      },
+      ),
     );
   }
+}
 
-  Widget _buildPlaylistsTab(BuildContext context, PlayerManager playerManager) {
-    final playlists = playerManager.playlists;
-    final ytmPlaylists = playerManager.ytmPlaylists.where(
-      (yt) => !playlists.any(
-        (local) =>
-            local.youtubePlaylistId == yt.id ||
-            'VL${local.youtubePlaylistId}' == yt.id,
-      ),
-    ).toList();
-    if (playlists.isEmpty && ytmPlaylists.isEmpty) {
-      return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          SizedBox(
-            height: 360,
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.queue_music, size: 64, color: Colors.grey[700]),
-                  const SizedBox(height: 16),
-                  const Text('No playlists yet', style: TextStyle(color: Colors.grey, fontSize: 16)),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: () => _promptNewPlaylist(context, playerManager),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Create Playlist'),
+class _SquareActionCard extends StatelessWidget {
+  const _SquareActionCard({
+    required this.title,
+    required this.subtitle,
+    required this.emblem,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget emblem;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        WeatherSurfaceFrost(
+          borderRadius: 16,
+          strength: 0.85,
+          child: AspectRatio(
+            aspectRatio: 1.0,
+            child: Material(
+              color: const Color(0xCC18181D),
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border:
+                        Border.all(color: Colors.white.withValues(alpha: 0.07)),
                   ),
-                ],
+                  alignment: Alignment.center,
+                  child: emblem,
+                ),
               ),
             ),
           ),
-        ],
-      );
-    }
+        ),
+        const SizedBox(height: 10),
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white54,
+            fontSize: 12,
+          ),
+        ),
+      ],
+    );
+  }
+}
 
-    final totalCount = playlists.length + ytmPlaylists.length;
-    return ListView.builder(
-      physics: const AlwaysScrollableScrollPhysics(),
-      itemCount: totalCount,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 165),
-      itemBuilder: (context, index) {
-        if (index < playlists.length) {
-          final pl = playlists[index];
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFF141418),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: ListTile(
-              leading: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF22222A),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  pl.youtubePlaylistId.isNotEmpty
-                      ? Icons.cloud_done_outlined
-                      : Icons.queue_music_rounded,
-                  color: Colors.white,
-                ),
+class _LikedSongsScreen extends StatelessWidget {
+  const _LikedSongsScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    final playerManager = PlayerManager();
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text('Liked Songs', style: TextStyle(color: Colors.white)),
+        backgroundColor: Colors.black,
+      ),
+      body: ListenableBuilder(
+        listenable: playerManager,
+        builder: (context, _) {
+          final songs = playerManager.favorites
+              .where((song) => song.isYouTubeMusic || song.isLocalDevice)
+              .toList(growable: false);
+          if (songs.isEmpty) {
+            return const Center(
+              child: Text(
+                'Heart tracks you love to save them here!',
+                style: TextStyle(color: Colors.white60),
               ),
-              title: Text(
-                pl.name,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                '${pl.songs.where((song) => song.isYouTubeMusic).length} tracks'
-                '${pl.youtubePlaylistId.isNotEmpty ? ' • Synced with YouTube Music' : ''}',
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
-              ),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.white54),
-                onPressed: () => playerManager.deletePlaylist(pl.id),
-              ),
-              onTap: () => _openPlaylist(context, pl),
+            );
+          }
+          return ListView.builder(
+            itemCount: songs.length,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
+            itemBuilder: (context, index) => SongTile(
+              song: songs[index],
+              queue: songs,
+              playerManager: playerManager,
+              showPlayingIndicator: false,
             ),
           );
-        }
+        },
+      ),
+    );
+  }
+}
 
-        final ytPl = ytmPlaylists[index - playlists.length];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF141418),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+class LocalMusicScreen extends StatefulWidget {
+  const LocalMusicScreen({super.key});
+
+  @override
+  State<LocalMusicScreen> createState() => _LocalMusicScreenState();
+}
+
+class _LocalMusicScreenState extends State<LocalMusicScreen> {
+  final _localAudio = LocalAudioService();
+  final _player = PlayerManager();
+  late Future<LocalAudioScanResult> _scan;
+
+  @override
+  void initState() {
+    super.initState();
+    _scan = _localAudio.scanDeviceMusic();
+  }
+
+  void _rescan() {
+    final next = _localAudio.scanDeviceMusic();
+    setState(() {
+      _scan = next;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text('Local Music', style: TextStyle(color: Colors.white)),
+        backgroundColor: Colors.black,
+        actions: [
+          IconButton(
+            tooltip: 'Rescan device audio',
+            onPressed: _rescan,
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
           ),
-          child: ListTile(
-            leading: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: ytPl.artwork.isNotEmpty
-                  ? Image.network(
-                      ytPl.artwork,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const SizedBox.square(
-                        dimension: 48,
-                        child: Icon(Icons.queue_music_rounded, color: Colors.white70),
-                      ),
-                    )
-                  : Container(
-                      width: 48,
-                      height: 48,
-                      color: const Color(0xFF22222A),
-                      child: const Icon(Icons.queue_music_rounded, color: Colors.white70),
+        ],
+      ),
+      body: FutureBuilder<LocalAudioScanResult>(
+        future: _scan,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const TrackListSkeleton();
+          }
+          final result = snapshot.data ?? const LocalAudioScanResult();
+          if (result.permissionDenied) {
+            return SoulStreamErrorState(
+              message:
+                  'Storage / Audio permission is needed to find music saved on this device.',
+              retryLabel: 'Grant & rescan',
+              onRetry: _rescan,
+            );
+          }
+          if (result.songs.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.library_music_outlined,
+                        color: Colors.white38, size: 56),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'No local audio files found on this device',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 15),
                     ),
-            ),
-            title: Text(
-              ytPl.title,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              ytPl.subtitle.isNotEmpty
-                  ? '${ytPl.subtitle} • YouTube Music'
-                  : 'YouTube Music playlist',
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlaylistTracksScreen(
-                  catalog: YouTubeApiService(),
-                  playlist: ytPl,
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _rescan,
+                      child: const Text('Scan again'),
+                    ),
+                  ],
                 ),
               ),
+            );
+          }
+          return ListView.builder(
+            itemCount: result.songs.length,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
+            itemBuilder: (_, index) => SongTile(
+              song: result.songs[index],
+              queue: result.songs,
+              playerManager: _player,
+              showPlayingIndicator: false,
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -521,7 +1234,9 @@ class _PlaylistDetailScreen extends StatelessWidget {
             createdAt: DateTime.now(),
           ),
         );
-        final tracks = pl.songs.where((song) => song.isYouTubeMusic).toList();
+        final tracks = pl.songs
+            .where((song) => song.isYouTubeMusic || song.isLocalDevice)
+            .toList();
 
         return Scaffold(
           backgroundColor: Colors.black,
@@ -546,10 +1261,12 @@ class _PlaylistDetailScreen extends StatelessWidget {
                       queue: tracks,
                       onPlay: () {
                         Navigator.pop(context);
-                        playerManager.playSong(song, queue: tracks);
+                        playerManager.playSong(song,
+                            queue: tracks, queueTitle: pl.name);
                       },
                       playerManager: playerManager,
-                      onRemove: () => playerManager.removeSongFromPlaylist(pl.id, song),
+                      onRemove: () =>
+                          playerManager.removeSongFromPlaylist(pl.id, song),
                     );
                   },
                 ),

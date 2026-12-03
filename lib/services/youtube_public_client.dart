@@ -165,51 +165,70 @@ Future<ResolvedAudio> _fetchCatalogAudio(String videoId,
   const playerHost = 'www.youtube.com';
   final client = http.Client();
   try {
-    if (_catalogVisitor == null) {
+    Future<Map<String, dynamic>> requestPlayer(String? visitor) async {
+      final response = await client
+          .post(
+            Uri.https(
+                playerHost, '/youtubei/v1/player', {'prettyPrint': 'false'}),
+            headers: {
+              'Content-Type': 'application/json',
+              'Origin': 'https://$playerHost',
+              'User-Agent': userAgent,
+              'X-YouTube-Client-Name': '101',
+              'X-YouTube-Client-Version': '1.02',
+              if (visitor != null) 'X-Goog-Visitor-Id': visitor,
+            },
+            body: jsonEncode({
+              'context': {
+                'client': {
+                  'clientName': 'VISIONOS',
+                  'clientVersion': '1.02',
+                  'deviceMake': 'Apple',
+                  'deviceModel': 'RealityDevice17,1',
+                  'userAgent': userAgent,
+                  'osName': 'visionOS',
+                  'osVersion': '26.5.23O471',
+                  'hl': 'en',
+                  'timeZone': 'UTC',
+                  'utcOffsetMinutes': 0,
+                },
+              },
+              'videoId': videoId,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw StateError('YouTube player returned HTTP ${response.statusCode}');
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    Future<void> refreshVisitor() async {
       try {
-        await searchYouTubeMusic(videoId);
-      } catch (_) {
-        // A saved song can still be opened before the catalog is available.
+        await browseYouTubeMusic('FEmusic_home');
+      } catch (_) {}
+      if (_catalogVisitor == null) {
+        try {
+          await searchYouTubeMusic(videoId);
+        } catch (_) {
+          // A saved song can still be opened before the catalog is available.
+        }
       }
     }
-    final visitor = _catalogVisitor;
-    final response = await client
-        .post(
-          Uri.https(
-              playerHost, '/youtubei/v1/player', {'prettyPrint': 'false'}),
-          headers: {
-            'Content-Type': 'application/json',
-            'Origin': 'https://$playerHost',
-            'User-Agent': userAgent,
-            'X-YouTube-Client-Name': '101',
-            'X-YouTube-Client-Version': '1.02',
-            if (visitor != null) 'X-Goog-Visitor-Id': visitor,
-          },
-          body: jsonEncode({
-            'context': {
-              'client': {
-                'clientName': 'VISIONOS',
-                'clientVersion': '1.02',
-                'deviceMake': 'Apple',
-                'deviceModel': 'RealityDevice17,1',
-                'userAgent': userAgent,
-                'osName': 'visionOS',
-                'osVersion': '26.5.23O471',
-                'hl': 'en',
-                'timeZone': 'UTC',
-                'utcOffsetMinutes': 0,
-              },
-            },
-            'videoId': videoId,
-          }),
-        )
-        .timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) {
-      throw StateError('YouTube player returned HTTP ${response.statusCode}');
+
+    if (_catalogVisitor == null) {
+      await refreshVisitor();
     }
-    final player = jsonDecode(response.body) as Map<String, dynamic>;
+    var player = await requestPlayer(_catalogVisitor);
     if (player['playabilityStatus']?['status'] != 'OK') {
-      throw StateError('YouTube did not make this track available');
+      _catalogVisitor = null;
+      await refreshVisitor();
+      if (_catalogVisitor != null) {
+        player = await requestPlayer(_catalogVisitor);
+      }
+    }
+    if (player['playabilityStatus']?['status'] != 'OK') {
+      throw StateError('Track is unavailable right now');
     }
 
     final rawManifest = player['streamingData']?['hlsManifestUrl'];

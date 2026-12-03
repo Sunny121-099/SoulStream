@@ -14,7 +14,22 @@ import 'settings_screen.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key});
+  const PlayerScreen({
+    super.key,
+    this.embedded = false,
+    this.onCollapse,
+    this.onLyricsModeChanged,
+    this.onHeaderDragStart,
+    this.onHeaderDragUpdate,
+    this.onHeaderDragEnd,
+  });
+
+  final bool embedded;
+  final VoidCallback? onCollapse;
+  final ValueChanged<bool>? onLyricsModeChanged;
+  final GestureDragStartCallback? onHeaderDragStart;
+  final GestureDragUpdateCallback? onHeaderDragUpdate;
+  final GestureDragEndCallback? onHeaderDragEnd;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -102,6 +117,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _showQueueSheet(BuildContext context, PlayerManager playerManager) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: const Color(0xFF12121A),
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -125,12 +141,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Up Next (${queue.length})',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Text(
+                              '${playerManager.queueTitle} · ${queue.length}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                           IconButton(
@@ -200,7 +220,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       ),
                                     ],
                                   ),
-                                  onTap: () => playerManager.playSong(item, queue: queue),
+                                  onTap: () => playerManager.playQueueItem(index),
                                 );
                               },
                             ),
@@ -219,6 +239,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final isOffline = DownloadService().isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: const Color(0xFF12121A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -299,6 +320,19 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (context, _) {
         final song = playerManager.currentSong;
         final colors = playerManager.artworkColors;
+        if (widget.embedded) {
+          if (song == null) return const SizedBox.shrink();
+          return Material(
+            type: MaterialType.transparency,
+            child: _buildPlayerBody(
+              context,
+              playerManager,
+              song,
+              colors.primary,
+            ),
+          );
+        }
+
         final deepTint = Color.lerp(colors.primary, const Color(0xFF0D0D10), 0.72)!;
         final bottomTint = Color.lerp(colors.secondary, Colors.black, 0.85)!;
         final dragFraction = (_dragOffset / 340).clamp(0.0, 1.0);
@@ -358,12 +392,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   ) {
     final isPlaying = playerManager.isPlaying;
     final isFav = playerManager.isFavorite(song);
-    final position = playerManager.position;
     final duration = playerManager.duration;
     final double maxSliderValue =
         duration.inMilliseconds > 0 ? duration.inMilliseconds.toDouble() : 1.0;
-    final double currentSliderValue =
-        position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue);
 
     final loopMode = playerManager.loopMode;
     final IconData loopIcon = loopMode == LoopModeOption.one
@@ -376,7 +407,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     return Stack(
       children: [
-        if (!_showLyrics && song.imageUrl.startsWith('http'))
+        if (!widget.embedded && !_showLyrics && song.imageUrl.startsWith('http'))
           Positioned(
             top: 0,
             left: 0,
@@ -410,8 +441,11 @@ class _PlayerScreenState extends State<PlayerScreen>
               children: [
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  onVerticalDragUpdate: _handleDragUpdate,
-                  onVerticalDragEnd: _handleDragEnd,
+                  onVerticalDragStart: widget.onHeaderDragStart,
+                  onVerticalDragUpdate:
+                      widget.onHeaderDragUpdate ?? _handleDragUpdate,
+                  onVerticalDragEnd:
+                      widget.onHeaderDragEnd ?? _handleDragEnd,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -427,27 +461,39 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                       ),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _GlassCircleButton(
-                            icon: Icons.keyboard_arrow_down_rounded,
-                            tooltip: 'Close player',
+                          IconButton(
+                            tooltip: 'Minimize player',
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black.withValues(alpha: 0.24),
+                            ),
                             onPressed: () {
                               AppHaptics().tabTap();
-                              Navigator.of(context).pop();
+                              if (widget.onCollapse != null) {
+                                widget.onCollapse!();
+                              } else {
+                                Navigator.of(context).pop();
+                              }
                             },
+                            icon: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _GlassCircleButton(
-                                icon: Icons.info_outline_rounded,
-                                tooltip: 'Track info',
-                                onPressed: () =>
-                                    _showStatsSheet(context, playerManager, song),
+                          Expanded(
+                            child: Center(
+                              child: _QueueHeading(
+                                title: playerManager.queueTitle,
+                                active: isPlaying && !playerManager.isBuffering,
+                                onTap: () {
+                                  AppHaptics().tabTap();
+                                  _showQueueSheet(context, playerManager);
+                                },
                               ),
-                            ],
+                            ),
                           ),
+                          const SizedBox(width: 44),
                         ],
                       ),
                     ],
@@ -457,8 +503,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                   const SizedBox(height: 12),
                   GestureDetector(
                     behavior: HitTestBehavior.translucent,
-                    onVerticalDragUpdate: _handleDragUpdate,
-                    onVerticalDragEnd: _handleDragEnd,
+                    onVerticalDragStart: widget.onHeaderDragStart,
+                    onVerticalDragUpdate:
+                        widget.onHeaderDragUpdate ?? _handleDragUpdate,
+                    onVerticalDragEnd:
+                        widget.onHeaderDragEnd ?? _handleDragEnd,
                     child: Row(
                       children: [
                         ArtworkThumb(song: song, size: 48, borderRadius: 10),
@@ -514,7 +563,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   Expanded(child: _buildLyricsView(playerManager)),
                 ] else ...[
                   Expanded(
-                    child: song.imageUrl.startsWith('http')
+                    child: (widget.embedded || song.imageUrl.startsWith('http'))
                         ? const SizedBox.shrink()
                         : Center(
                             child: ArtworkThumb(
@@ -619,37 +668,34 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   )
                 else ...[
-                  TrackSlider(
-                    key: ValueKey(song.id),
-                    position: currentSliderValue,
-                    maximum: maxSliderValue,
-                    playing: playerManager.isPlaying,
-                    enabled: duration > Duration.zero,
-                    onSeek: (value) => playerManager.seek(
-                      Duration(milliseconds: value.round()),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: playerManager.positionListenable,
+                    builder: (context, position, _) => Column(
                       children: [
-                        Text(
-                          _formatDuration(position),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.65),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        TrackSlider(
+                          key: ValueKey(song.id),
+                          position: position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue),
+                          maximum: maxSliderValue,
+                          playing: isPlaying,
+                          enabled: duration > Duration.zero,
+                          onSeek: (value) => playerManager.seek(
+                            Duration(milliseconds: value.round()),
                           ),
                         ),
-                        Text(
-                          duration > position
-                              ? '-${_formatDuration(duration - position)}'
-                              : _formatDuration(duration),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.65),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: DefaultTextStyle(
+                            style: const TextStyle(color: Colors.white60,
+                                fontSize: 12, fontWeight: FontWeight.w600),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(_formatDuration(position)),
+                                Text(duration > position
+                                    ? '-${_formatDuration(duration - position)}'
+                                    : _formatDuration(duration)),
+                              ],
+                            ),
                           ),
                         ),
                       ],
@@ -682,14 +728,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                       onPressed: playerManager.playPrevious,
                     ),
                     IconButton(
-                      icon: Icon(
-                        isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 56,
+                      tooltip: playerManager.isBuffering
+                          ? 'Buffering'
+                          : isPlaying ? 'Pause' : 'Play',
+                      iconSize: 56,
+                      icon: SizedBox.square(
+                        dimension: 56,
+                        child: Center(
+                          child: playerManager.isBuffering
+                              ? const SizedBox.square(
+                                  dimension: 34,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 3, color: Colors.white),
+                                )
+                              : Icon(isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                                  color: Colors.white),
+                        ),
                       ),
-                      onPressed: () {
+                      onPressed: playerManager.isLoadingTrack ? null : () {
                         AppHaptics().transport();
                         playerManager.togglePlayPause();
                       },
@@ -717,7 +775,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 6),
@@ -738,7 +796,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                               accent: Colors.white,
                               onTap: () {
                                 AppHaptics().tabTap();
-                                setState(() => _showLyrics = !_showLyrics);
+                                final next = !_showLyrics;
+                                setState(() => _showLyrics = next);
+                                widget.onLyricsModeChanged?.call(next);
                               },
                             ),
                             TrackDownloadButton(song: song),
@@ -750,6 +810,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 accent: Colors.white,
                                 onTap: () => showModalBottomSheet<void>(
                                   context: context,
+                                  useRootNavigator: true,
                                   builder: (context) => const SafeArea(
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
@@ -768,20 +829,20 @@ class _PlayerScreenState extends State<PlayerScreen>
                               accent: Colors.white,
                               onTap: () {
                                 AppHaptics().tabTap();
-                                Navigator.of(context).push(
+                                Navigator.of(context, rootNavigator: true).push(
                                   MaterialPageRoute<void>(
                                       builder: (_) => const SettingsScreen()),
                                 );
                               },
                             ),
                             _UtilityButton(
-                              icon: Icons.queue_music_rounded,
-                              label: 'Queue',
+                              icon: Icons.info_outline_rounded,
+                              label: 'Info',
                               active: false,
                               accent: Colors.white,
                               onTap: () {
                                 AppHaptics().tabTap();
-                                _showQueueSheet(context, playerManager);
+                                _showStatsSheet(context, playerManager, song);
                               },
                             ),
                           ],
@@ -818,11 +879,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     if (lyrics.isSynced) {
-      final activeIndex = LyricsService.activeLineIndex(
-        lyrics.syncedLines,
-        playerManager.position,
-      );
-      _syncLyricsScroll(activeIndex);
       return ClipRRect(
         key: const ValueKey('lyrics_synced'),
         borderRadius: BorderRadius.circular(20),
@@ -835,7 +891,12 @@ class _PlayerScreenState extends State<PlayerScreen>
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
             ),
-            child: ListView.builder(
+            child: ValueListenableBuilder<Duration>(
+              valueListenable: playerManager.positionListenable,
+              builder: (context, position, _) {
+                final activeIndex = LyricsService.activeLineIndex(lyrics.syncedLines, position);
+                _syncLyricsScroll(activeIndex);
+                return ListView.builder(
               controller: _lyricsScrollController,
               itemCount: lyrics.syncedLines.length,
               itemBuilder: (context, index) {
@@ -856,10 +917,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                         height: 1.35,
                       ),
                       child: isActive
-                          ? TimedLyricText(line: line, position: playerManager.position)
+                          ? TimedLyricText(line: line, position: position)
                           : Text(line.text),
                     ),
                   ),
+                );
+              },
                 );
               },
             ),
@@ -958,34 +1021,92 @@ class _StatRow extends StatelessWidget {
   }
 }
 
-class _GlassCircleButton extends StatelessWidget {
-  const _GlassCircleButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
+class _QueueHeading extends StatefulWidget {
+  const _QueueHeading({required this.title, required this.active, required this.onTap});
 
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
+  final String title;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_QueueHeading> createState() => _QueueHeadingState();
+}
+
+class _QueueHeadingState extends State<_QueueHeading>
+    with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1800));
+
+  void _updateMotion() {
+    if (widget.active && !MediaQuery.disableAnimationsOf(context)) {
+      if (!_motion.isAnimating) _motion.repeat();
+    } else if (_motion.isAnimating) {
+      _motion.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateMotion();
+  }
+
+  @override
+  void didUpdateWidget(_QueueHeading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateMotion();
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.35),
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-          ),
-          child: IconButton(
-            tooltip: tooltip,
-            icon: Icon(icon, color: Colors.white, size: 22),
-            onPressed: onPressed,
-          ),
-        ),
+    final title = Text(
+      widget.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return TextButton(
+      onPressed: widget.onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white.withValues(alpha: 0.72),
+        backgroundColor: Colors.black.withValues(alpha: 0.14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
+      child: Semantics(
+        hint: 'Open queue',
+        child: _motion.isAnimating
+            ? RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _motion,
+                  child: title,
+                  builder: (context, child) {
+                    final offset = _motion.value * 2 - 1;
+                    return ShaderMask(
+                      blendMode: BlendMode.srcIn,
+                      shaderCallback: (bounds) => LinearGradient(
+                        begin: Alignment(offset, 0),
+                        end: Alignment(offset + 2, 0),
+                        colors: const [
+                          Color(0xB8FFFFFF),
+                          Color(0xB8FFFFFF),
+                          Colors.white,
+                          Color(0xB8FFFFFF),
+                          Color(0xB8FFFFFF),
+                        ],
+                        stops: const [0, 0.33, 0.5, 0.67, 1],
+                        tileMode: TileMode.repeated,
+                      ).createShader(bounds),
+                      child: child,
+                    );
+                  },
+                ),
+              )
+            : title,
       ),
     );
   }

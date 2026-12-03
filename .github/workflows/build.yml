@@ -38,7 +38,9 @@ jobs:
         run: flutter test
 
       - name: Build APK
-        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
+        env:
+          SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
+        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

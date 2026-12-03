@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
+import '../widgets/song_tile.dart';
 
 class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({super.key});
@@ -37,35 +38,53 @@ class DownloadsScreen extends StatelessWidget {
                 ),
               for (final song in songs)
                 ListTile(
-                  leading: const Icon(Icons.play_circle_outline),
+                  leading: ArtworkThumb(song: song),
                   title: Text(song.title),
                   subtitle: song.artist.isEmpty ? null : Text(song.artist),
                   onTap: () {
                     Navigator.of(context).pop();
-                    PlayerManager().playSong(song, queue: songs);
+                    PlayerManager()
+                        .playSong(song, queue: songs, queueTitle: 'Downloads');
                   },
-                  trailing: IconButton(
-                    tooltip: 'Remove download',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () async {
-                      final remove = await showDialog<bool>(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          title: const Text('Remove offline audio?'),
-                          content: Text(song.title),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('Cancel')),
-                            TextButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text('Remove')),
-                          ],
-                        ),
-                      );
-                      if (remove == true) await service.removeDownload(song);
-                    },
-                  ),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (song.audioUrl.startsWith('content://'))
+                      IconButton(
+                        tooltip: 'Share download',
+                        icon: const Icon(Icons.share_outlined),
+                        onPressed: () async {
+                          final shared = await service.shareDownload(song);
+                          if (!shared && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content:
+                                      Text('Could not open Android sharing.')),
+                            );
+                          }
+                        },
+                      ),
+                    IconButton(
+                      tooltip: 'Remove download',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        final remove = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Remove offline audio?'),
+                            content: Text(song.title),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  child: const Text('Cancel')),
+                              TextButton(
+                                  onPressed: () => Navigator.pop(context, true),
+                                  child: const Text('Remove')),
+                            ],
+                          ),
+                        );
+                        if (remove == true) await service.removeDownload(song);
+                      },
+                    ),
+                  ]),
                 ),
             ],
           );

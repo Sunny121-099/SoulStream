@@ -5,10 +5,14 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +20,7 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.security.KeyStore
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
@@ -24,7 +29,20 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        removeLegacyGeminiKey()
         enableHighRefreshRate()
+    }
+
+    private fun removeLegacyGeminiKey() {
+        val alias = "soulstream.gemini"
+        File(filesDir, ".auto-moods-key").delete()
+        val prefs = getSharedPreferences(alias, MODE_PRIVATE)
+        if (prefs.contains("key")) {
+            runCatching {
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+            }
+            prefs.edit().remove("key").apply()
+        }
     }
 
     private fun enableHighRefreshRate() {
@@ -60,6 +78,79 @@ class MainActivity : AudioServiceActivity() {
                         val dir = File(base, "SoulStreamDownloads")
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)
+                    }
+                    "getListeningDevice" -> {
+                        val manager = getSystemService(AudioManager::class.java)
+                        val attributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA).build()
+                        val type = runCatching {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                manager?.getAudioDevicesForAttributes(attributes)?.firstOrNull()?.type
+                            } else {
+                                null
+                            }
+                        }.getOrNull()
+                        val output = when (type) {
+                            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone speaker"
+                            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                            AudioDeviceInfo.TYPE_USB_HEADSET -> "Wired headphones"
+                            AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth headset"
+                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                            AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth audio"
+                            null -> "Unknown"
+                            else -> "External audio"
+                        }
+                        val powerSaver = getSystemService(PowerManager::class.java)?.isPowerSaveMode ?: false
+                        result.success(mapOf(
+                            "output" to output,
+                            "androidApi" to Build.VERSION.SDK_INT,
+                            "powerSaver" to powerSaver
+                        ))
+                    }
+                    "publishDownload", "recoverDownloadCover", "sharedDownloadExists", "readSharedCover", "deleteSharedDownload" -> {
+                        Thread {
+                            try {
+                                val downloads = SharedDownloadFiles(this)
+                                val value = when (call.method) {
+                                    "publishDownload" -> downloads.publish(
+                                        call.argument<String>("path").orEmpty(),
+                                        call.argument<String>("title").orEmpty(),
+                                        call.argument<String>("artist").orEmpty(),
+                                        call.argument<String>("album").orEmpty(),
+                                        call.argument<String>("artwork").orEmpty(),
+                                        call.argument<String>("fallback").orEmpty()
+                                    )
+                                    "recoverDownloadCover" -> downloads.recoverCover(
+                                        call.argument<String>("audio").orEmpty(),
+                                        call.argument<String>("artwork").orEmpty(),
+                                        call.argument<String>("fallback").orEmpty()
+                                    )
+                                    "sharedDownloadExists" ->
+                                        downloads.exists(call.argument<String>("uri").orEmpty())
+                                    "readSharedCover" ->
+                                        downloads.cover(call.argument<String>("uri").orEmpty())
+                                    else -> {
+                                        downloads.delete(call.argument<List<String>>("uris").orEmpty())
+                                        null
+                                    }
+                                }
+                                runOnUiThread { result.success(value) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.error("shared_storage", "Could not access the download.", null) }
+                            }
+                        }.start()
+                    }
+                    "shareDownload" -> {
+                        try {
+                            SharedDownloadFiles(this).share(
+                                call.argument<List<String>>("uris").orEmpty(),
+                                call.argument<String>("title").orEmpty()
+                            )
+                            result.success(null)
+                        } catch (_: Exception) {
+                            result.error("share_download", "Could not open Android sharing.", null)
+                        }
                     }
                     "openEqualizer" -> {
                         val sessionId = call.argument<Int>("audioSessionId") ?: 0

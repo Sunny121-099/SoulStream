@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/weather_atmosphere.dart';
+
 class TrackSlider extends StatefulWidget {
   const TrackSlider({
     super.key,
@@ -47,6 +49,7 @@ class _TrackSliderState extends State<TrackSlider>
 
     final position = _dragPosition ?? widget.position;
     final direction = Directionality.of(context);
+    final multiWave = WeatherAtmosphere.instance.multiWaveSlider;
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -65,7 +68,12 @@ class _TrackSliderState extends State<TrackSlider>
               child: RepaintBoundary(
                 child: CustomPaint(
                   painter: _WaveTrack(
-                      position / widget.maximum, wave, direction, _phase),
+                    position / widget.maximum,
+                    wave,
+                    direction,
+                    _phase,
+                    multiWave: multiWave,
+                  ),
                 ),
               ),
             ),
@@ -104,13 +112,42 @@ class _TrackSliderState extends State<TrackSlider>
 }
 
 class _WaveTrack extends CustomPainter {
-  _WaveTrack(this.progress, this.wave, this.direction, this.phase)
+  _WaveTrack(this.progress, this.wave, this.direction, this.phase,
+      {this.multiWave = true})
       : super(repaint: phase);
 
   final double progress;
   final bool wave;
   final TextDirection direction;
   final Animation<double> phase;
+  final bool multiWave;
+
+  static const _layers = [
+    (
+      wavelength: 66.0,
+      speed: 1.0,
+      amp: 6.2,
+      stroke: 1.8,
+      color: Color(0x52FF8FA3),
+      phaseOffset: 0.4,
+    ),
+    (
+      wavelength: 44.0,
+      speed: 2.0,
+      amp: 4.4,
+      stroke: 1.6,
+      color: Color(0x47FFFFFF),
+      phaseOffset: 1.9,
+    ),
+    (
+      wavelength: 82.0,
+      speed: 1.0,
+      amp: 5.0,
+      stroke: 1.5,
+      color: Color(0x40FFC2CC),
+      phaseOffset: 3.4,
+    ),
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -129,6 +166,26 @@ class _WaveTrack extends CustomPainter {
     if (end <= 0) return;
 
     const accent = Color(0xFFFF526D);
+    if (wave && multiWave) {
+      for (final layer in _layers) {
+        final ribbon = Path()..moveTo(0, center);
+        for (double x = 2; x < end; x += 2.5) {
+          final envelope = math.min(1.0, math.min(x, end - x) / 14);
+          final angle =
+              (x / layer.wavelength - phase.value * layer.speed) * 2 * math.pi +
+                  layer.phaseOffset;
+          ribbon.lineTo(x, center + envelope * layer.amp * math.sin(angle));
+        }
+        ribbon.lineTo(end, center);
+        canvas.drawPath(
+          ribbon,
+          paint
+            ..color = layer.color
+            ..strokeWidth = layer.stroke,
+        );
+      }
+    }
+
     final visibleTrack = Path()..moveTo(0, center);
     final wash = Path()..moveTo(0, center);
     for (double x = 2; wave && x < end; x += 2) {
@@ -136,7 +193,10 @@ class _WaveTrack extends CustomPainter {
       final angle = (x / 54 - phase.value) * 2 * math.pi;
       final crest = 5 + 4 * math.sin(angle) + 2 * math.sin(angle * 2.0);
       wash.lineTo(x, center - envelope * crest);
-      visibleTrack.lineTo(x, center + 1.4 * envelope * math.sin(angle));
+      visibleTrack.lineTo(
+        x,
+        center + (multiWave ? 2.2 : 1.4) * envelope * math.sin(angle),
+      );
     }
     if (wave) {
       wash
@@ -149,18 +209,24 @@ class _WaveTrack extends CustomPainter {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                accent.withValues(alpha: 0.8),
+                accent.withValues(alpha: multiWave ? 0.72 : 0.8),
                 accent.withValues(alpha: 0.05)
               ],
             ).createShader(Rect.fromLTRB(0, center - 12, end, center)));
     }
     visibleTrack.lineTo(end, center);
-    canvas.drawPath(visibleTrack, paint..color = accent);
+    canvas.drawPath(
+      visibleTrack,
+      paint
+        ..color = accent
+        ..strokeWidth = 3.2,
+    );
   }
 
   @override
   bool shouldRepaint(_WaveTrack oldDelegate) =>
       oldDelegate.progress != progress ||
       oldDelegate.wave != wave ||
-      oldDelegate.direction != direction;
+      oldDelegate.direction != direction ||
+      oldDelegate.multiWave != multiWave;
 }

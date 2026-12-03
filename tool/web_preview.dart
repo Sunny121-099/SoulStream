@@ -16,8 +16,8 @@ typedef PreviewAudio = ({
   String subtype,
 });
 
-Future<PreviewAudio> resolvePreviewAudio(
-    String id, {bool lowQuality = false}) async {
+Future<PreviewAudio> resolvePreviewAudio(String id,
+    {bool lowQuality = false}) async {
   final process = await Process.start('yt-dlp', [
     '--ignore-config',
     '--no-playlist',
@@ -164,8 +164,10 @@ Future<void> main() async {
     if (origin != null) {
       response.headers.set('Access-Control-Allow-Origin', origin);
       response.headers.set('Vary', 'Origin');
-      response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
-      response.headers.set('Access-Control-Allow-Headers', 'Range');
+      response.headers
+          .set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      response.headers.set('Access-Control-Allow-Headers',
+          'Range, Content-Type, X-SoulStream-Activity');
       response.headers
           .set('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
     }
@@ -174,13 +176,45 @@ Future<void> main() async {
       await response.close();
       return;
     }
-    if (request.method != 'GET') {
+    final aiRequest = request.method == 'POST' &&
+        const {'/v1/auto-moods/rank', '/v1/auto-moods/diagnostics'}
+            .contains(request.uri.path);
+    if (request.method != 'GET' && !aiRequest) {
       response.statusCode = HttpStatus.methodNotAllowed;
       await response.close();
       return;
     }
 
     try {
+      if (aiRequest) {
+        final body = BytesBuilder(copy: false);
+        await for (final chunk in request) {
+          if (body.length + chunk.length > 48 * 1024) {
+            response.statusCode = HttpStatus.requestEntityTooLarge;
+            return;
+          }
+          body.add(chunk);
+        }
+        final activity = request.headers.value('x-soulstream-activity');
+        final outbound = http.Request(
+          'POST',
+          Uri.https('soulstream-auto-moods-api.onrender.com', request.uri.path),
+        )
+          ..followRedirects = false
+          ..headers.addAll({
+            'content-type': 'application/json',
+            if (activity == '1') 'x-soulstream-activity': '1',
+          })
+          ..bodyBytes = body.takeBytes();
+        final upstream = await client
+            .send(outbound)
+            .then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 9));
+        response.statusCode = upstream.statusCode;
+        response.headers.contentType = ContentType.json;
+        response.add(upstream.bodyBytes);
+        return;
+      }
       switch (request.uri.path) {
         case '/next':
           final id = request.uri.queryParameters['id'] ?? '';
@@ -236,7 +270,8 @@ Future<void> main() async {
             for (final fallback in [false, true]) {
               final resolution = resolved.putIfAbsent(key, () async {
                 if (!fallback) {
-                  final format = await resolveYouTubeFormat(id, lowQuality: lowQuality);
+                  final format =
+                      await resolveYouTubeFormat(id, lowQuality: lowQuality);
                   if (format.uri.scheme != 'https' ||
                       !format.uri.host.endsWith('.googlevideo.com') ||
                       format.uri.userInfo.isNotEmpty) {
@@ -245,17 +280,18 @@ Future<void> main() async {
                   return (
                     url: format.uri,
                     headers: const <String, String>{},
-                    subtype: (format.codec == 'opus' || format.codec == 'vorbis')
-                        ? 'webm'
-                        : 'mp4',
+                    subtype:
+                        (format.codec == 'opus' || format.codec == 'vorbis')
+                            ? 'webm'
+                            : 'mp4',
                   );
                 }
                 return resolvePreviewAudio(id, lowQuality: lowQuality);
               });
               try {
                 final track = await resolution;
-                media = await openPreviewAudio(
-                    client, track, request.headers.value(HttpHeaders.rangeHeader));
+                media = await openPreviewAudio(client, track,
+                    request.headers.value(HttpHeaders.rangeHeader));
                 subtype = track.subtype;
                 break;
               } catch (_) {
@@ -280,8 +316,8 @@ Future<void> main() async {
           if (!tracks.containsKey(key) && tracks.length >= 3) {
             tracks.remove(tracks.keys.first);
           }
-          final loading =
-              tracks.putIfAbsent(key, () => loadAudio(id, lowQuality: lowQuality));
+          final loading = tracks.putIfAbsent(
+              key, () => loadAudio(id, lowQuality: lowQuality));
           try {
             serveAudio(await loading, request);
           } catch (_) {

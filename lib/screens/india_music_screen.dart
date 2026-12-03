@@ -7,6 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
+import '../services/diagnostics.dart';
+import '../services/download_service.dart';
+import '../services/listening_context.dart';
+import '../services/local_audio_service.dart';
+import '../services/weather_atmosphere.dart';
+import '../widgets/design_effects.dart';
+import '../widgets/samsung_weather_canvas.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
@@ -62,6 +69,54 @@ const indiaCollections = [
     color: Color(0xFF32576B),
     icon: Icons.headphones
   ),
+  (
+    title: 'Lo-Fi Chill',
+    query: 'Hindi lofi chill beats aesthetic',
+    color: Color(0xFF3B4F6B),
+    icon: Icons.nights_stay_outlined
+  ),
+  (
+    title: 'Sufi & Soul',
+    query: 'Sufi soulful Hindi songs Coke Studio',
+    color: Color(0xFF6D4C2F),
+    icon: Icons.self_improvement_outlined
+  ),
+  (
+    title: 'Hip-Hop & Rap',
+    query: 'Desi hip hop Indian rap Divine Krsna',
+    color: Color(0xFF5F2B4E),
+    icon: Icons.mic_external_on_outlined
+  ),
+  (
+    title: '90s Retro',
+    query: '90s Bollywood evergreen hits Kumar Sanu Udit Narayan',
+    color: Color(0xFF834A2B),
+    icon: Icons.radio_outlined
+  ),
+  (
+    title: 'Acoustic',
+    query: 'Hindi unplugged acoustic guitar sessions',
+    color: Color(0xFF285F54),
+    icon: Icons.music_video_outlined
+  ),
+  (
+    title: 'Devotional',
+    query: 'Indian devotional bhajan peaceful morning songs',
+    color: Color(0xFF7E5A1B),
+    icon: Icons.brightness_5_outlined
+  ),
+  (
+    title: 'EDM & Dance',
+    query: 'Bollywood EDM club remix electronic dance hits',
+    color: Color(0xFF473789),
+    icon: Icons.speaker_outlined
+  ),
+  (
+    title: 'Global Pop',
+    query: 'Top global pop hits English trending',
+    color: Color(0xFF254D78),
+    icon: Icons.public_outlined
+  ),
 ];
 
 enum _ListeningTime {
@@ -90,6 +145,8 @@ class IndiaMusicScreen extends StatefulWidget {
   State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
 }
 
+typedef _DiscoverPick = ({YouTubeVideoItem track, String reason});
+
 typedef _HomeShelves = ({
   List<YouTubeHomeShelf> ytmHome,
   List<YouTubeVideoItem> trendingForYou,
@@ -97,13 +154,24 @@ typedef _HomeShelves = ({
   List<YouTubePlaylist> songMixes,
   List<YouTubeVideoItem> quickPicks,
   List<YouTubeVideoItem> personal,
+  List<_DiscoverPick> discover,
+  List<YouTubeVideoItem> accountTaste,
 });
 
 class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _catalog = YouTubeApiService();
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
-  static const _cacheKey = 'home_shelves_cache_v2';
+  final _listeningContext = ListeningContext.instance;
+  late final AppLifecycleListener _lifecycle;
+  YouTubeHomeShelf? _contextShelf;
+  var _contextRequest = 0;
+  DateTime? _contextSeedTime;
+  (String, bool, bool, String)? _contextSeedKey;
+  List<YouTubeVideoItem> _contextCandidates = const [];
+  List<String> _contextArtists = const [];
+  Set<String> _contextHeardTracks = const {};
+  static const _cacheKey = 'home_shelves_cache_v3';
   static const _cacheFreshness = Duration(minutes: 15);
   static const _cacheMaxAge = Duration(hours: 24);
   static _HomeShelves? _memoryShelves;
@@ -119,6 +187,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   var _request = 0;
   var _signedIn = false;
   var _refreshCount = 0;
+  List<Song> _offlineLocalSongs = const [];
 
   @override
   void initState() {
@@ -137,12 +206,25 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _shelves = isFresh ? Future.value(cached!) : _loadInitialShelves();
     _player.addListener(_updateRecommendations);
     _auth.addListener(_onAuthChanged);
+    _listeningContext.addListener(_contextChanged);
+    _lifecycle = AppLifecycleListener(onResume: () {
+      _contextChanged();
+      unawaited(WeatherAtmosphere.instance.refresh());
+    });
+    _shelves.then((_) {
+      if (mounted) {
+        _warmLeadingTrack();
+        _contextChanged();
+      }
+    });
+    unawaited(_loadOfflineFallback());
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       final time = _ListeningTime.now();
       if (time == _time) return;
       setState(() {
         _time = time;
       });
+      _contextChanged();
     });
   }
 
@@ -150,6 +232,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   void dispose() {
     _clock.cancel();
     _recommendationRefresh?.cancel();
+    _lifecycle.dispose();
+    _listeningContext.removeListener(_contextChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
     super.dispose();
@@ -159,6 +243,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (!mounted || _signedIn == _auth.isSignedIn) return;
     setState(() {
       _signedIn = _auth.isSignedIn;
+      _contextSeedTime = null;
+      _contextCandidates = const [];
+      _contextArtists = const [];
+      _contextHeardTracks = const {};
+      _contextShelf = null;
+      _contextRequest++;
       _lastShelves = null;
       _memoryShelves = null;
       _memorySignedIn = null;
@@ -193,6 +283,16 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   void _updateRecommendations() {
     final artists = _recommendationArtists();
+    if (_contextSeedKey?.$2 != null &&
+        _contextSeedKey?.$2 != _player.personalizedRecommendations) {
+      _contextSeedTime = null;
+      _contextSeedKey = null;
+      _contextCandidates = const [];
+      _contextArtists = const [];
+      _contextHeardTracks = const {};
+      if (_contextShelf != null) setState(() => _contextShelf = null);
+      _contextChanged();
+    }
     if (listEquals(artists, _artists)) return;
     _artists = artists;
     _recommendationRefresh?.cancel();
@@ -203,14 +303,29 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   Future<void> _refresh({bool rotate = false}) async {
     if (rotate) _refreshCount++;
-    setState(() => _shelves = _fetchShelves());
-    await _shelves;
+    unawaited(WeatherAtmosphere.instance.refresh(force: true));
+    final nextShelves = _fetchShelves();
+    setState(() {
+      _shelves = nextShelves;
+    });
+    await nextShelves;
+    if (mounted) _warmLeadingTrack();
+  }
+
+  void _warmLeadingTrack() {
+    final shelves = _lastShelves;
+    if (shelves == null) return;
+    final track = shelves.ytmHome.firstOrNull?.items.firstOrNull ??
+        shelves.trendingForYou.firstOrNull ??
+        shelves.forgottenFavorites.firstOrNull;
+    if (track != null) unawaited(_player.warmHomeTrack(track.videoId));
   }
 
   bool _hasMusic(_HomeShelves? shelves) => shelves != null &&
       (shelves.ytmHome.isNotEmpty || shelves.trendingForYou.isNotEmpty ||
           shelves.forgottenFavorites.isNotEmpty || shelves.songMixes.isNotEmpty ||
-          shelves.quickPicks.isNotEmpty || shelves.personal.isNotEmpty);
+          shelves.quickPicks.isNotEmpty || shelves.personal.isNotEmpty ||
+          shelves.discover.isNotEmpty);
 
   void _rememberShelves(_HomeShelves shelves,
       {required bool signedIn, required DateTime savedAt}) {
@@ -229,6 +344,26 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         .map((item) => YouTubeVideoItem.fromSong(
             Song.fromJson(Map<String, dynamic>.from(item))))
         .toList(growable: false);
+  }
+
+  Future<void> _loadOfflineFallback() async {
+    try {
+      await DownloadService().ready;
+      final downloads = DownloadService().downloads;
+      var locals = const <Song>[];
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final scan = await LocalAudioService().scanDeviceMusic();
+        locals = scan.songs;
+      }
+      final seen = <String>{};
+      final combined = <Song>[
+        for (final s in [...downloads, ...locals])
+          if (seen.add(s.id)) s,
+      ];
+      if (mounted && combined.isNotEmpty) {
+        setState(() => _offlineLocalSongs = combined);
+      }
+    } catch (_) {}
   }
 
   Future<({_HomeShelves shelves, DateTime savedAt})?> _readCachedShelves(
@@ -262,13 +397,25 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
               ))
           .where((mix) => mix.id.isNotEmpty && mix.title.isNotEmpty)
           .toList(growable: false);
-      final shelves = (
+      final discoverRaw = data['discover'] as List? ?? const [];
+      final discover = discoverRaw
+          .whereType<Map>()
+          .map<_DiscoverPick>((entry) => (
+                track: YouTubeVideoItem.fromSong(Song.fromJson(
+                    Map<String, dynamic>.from(entry['track'] as Map))),
+                reason: (entry['reason'] ?? '').toString(),
+              ))
+          .where((d) => d.track.videoId.isNotEmpty)
+          .toList(growable: false);
+      final _HomeShelves shelves = (
         ytmHome: ytmHome,
         trendingForYou: _decodeTracks(data['trendingForYou']),
         forgottenFavorites: _decodeTracks(data['forgottenFavorites']),
         songMixes: songMixes,
         quickPicks: _decodeTracks(data['quickPicks']),
         personal: _decodeTracks(data['personal']),
+        discover: discover,
+        accountTaste: const [],
       );
       if (!_hasMusic(shelves)) return null;
       return (shelves: shelves, savedAt: savedAt);
@@ -304,8 +451,140 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       _lastShelves = result;
       _rememberShelves(result, signedIn: signedIn, savedAt: now);
       unawaited(_saveShelves(result, signedIn: signedIn, savedAt: now));
+      _contextSeedTime = null;
+      _contextChanged();
+    } else if (mounted && request == _request) {
+      Diagnostics.record(DiagnosticEvent.recommendations);
     }
     return result;
+  }
+
+  void _contextChanged() {
+    if (!mounted) return;
+    if (!_listeningContext.enabled) {
+      _contextRequest++;
+      if (_contextShelf != null) setState(() => _contextShelf = null);
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    unawaited(_refreshContext());
+  }
+
+  Future<void> _refreshContext() async {
+    final shelves = _lastShelves;
+    if (shelves == null) return;
+    final request = ++_contextRequest;
+    final situation = await _listeningContext.readSituation();
+    if (!mounted || request != _contextRequest || situation == null) return;
+    final personalized = _player.personalizedRecommendations;
+    final taste = personalized ? _listeningContext.preferredArtists : const <String>[];
+    final seedKey = (situation.catalogHint, personalized, situation.powerSaver, taste.join(','));
+    if (_contextSeedTime == null ||
+        _contextSeedKey != seedKey ||
+        situation.now.difference(_contextSeedTime!) >=
+            const Duration(minutes: 20)) {
+      final accountHistory =
+          personalized ? shelves.accountTaste : const <YouTubeVideoItem>[];
+      final artistCounts = <String, int>{};
+      final favorites = personalized
+          ? _player.mostPlayedLovedSongs
+              .take(10)
+              .map(YouTubeVideoItem.fromSong)
+              .toList()
+          : const <YouTubeVideoItem>[];
+      for (final track in [...favorites, ...accountHistory.take(20)]) {
+        final artist = track.channelTitle.trim();
+        if (artist.isNotEmpty && artist != 'YouTube Music') {
+          artistCounts.update(artist, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+      final topArtists = artistCounts.keys.toList()
+        ..sort((a, b) {
+          final count = artistCounts[b]!.compareTo(artistCounts[a]!);
+          return count == 0 ? a.compareTo(b) : count;
+        });
+      final artists = {...taste, ...topArtists.take(3), if (personalized) ..._artists}
+          .take(4)
+          .toList();
+      final heard = {
+        if (personalized) ..._player.history.map((song) => song.youtubeVideoId),
+        ...accountHistory.map((track) => track.videoId),
+      };
+      final favoriteIds = favorites.map((track) => track.videoId).toSet();
+      final discovered = [
+        if (personalized) ...shelves.discover.map((pick) => pick.track),
+        if (personalized) ...shelves.personal,
+        ...shelves.trendingForYou,
+      ];
+      bool isNew(YouTubeVideoItem track) =>
+          !heard.contains(track.videoId) &&
+          !favoriteIds.contains(track.videoId);
+      final seen = <String>{};
+      final language = switch (WidgetsBinding.instance.platformDispatcher.locale.languageCode) {
+        'bn' => 'Bengali',
+        'gu' => 'Gujarati',
+        'hi' => 'Hindi',
+        'kn' => 'Kannada',
+        'ml' => 'Malayalam',
+        'mr' => 'Marathi',
+        'or' => 'Odia',
+        'pa' => 'Punjabi',
+        'ta' => 'Tamil',
+        'te' => 'Telugu',
+        'ur' => 'Urdu',
+        _ => 'Indian',
+      };
+      final query = [
+        artists.firstOrNull ?? language,
+        situation.catalogHint,
+        'songs',
+      ].join(' ');
+      final search = situation.powerSaver
+          ? const YouTubeSearchResult()
+          : await _catalog.searchCatalog(query).timeout(
+                const Duration(seconds: 3),
+                onTimeout: () => const YouTubeSearchResult(),
+              );
+      if (!mounted ||
+          request != _contextRequest ||
+          personalized != _player.personalizedRecommendations) {
+        return;
+      }
+      Iterable<YouTubeVideoItem> pick(
+        Iterable<YouTubeVideoItem> tracks,
+        int count,
+      ) => tracks
+          .where((track) => track.videoId.isNotEmpty && seen.add(track.videoId))
+          .take(count);
+      _contextCandidates = [
+        ...pick(search.items.where(isNew), 7),
+        ...pick(discovered.where(isNew), 8),
+        ...pick(favorites.followedBy(accountHistory), 4),
+        ...pick(shelves.trendingForYou, 20 - seen.length),
+      ];
+      _contextArtists = artists;
+      _contextHeardTracks = heard;
+      _contextSeedTime = situation.now;
+      _contextSeedKey = seedKey;
+    }
+    void showShelf(YouTubeHomeShelf? shelf) {
+      if (!mounted ||
+          request != _contextRequest ||
+          personalized != _player.personalizedRecommendations) {
+        return;
+      }
+      setState(() => _contextShelf = shelf);
+    }
+    final shelf = await _listeningContext.recommend(
+      _contextCandidates,
+      _contextArtists,
+      situation: situation,
+      heardTracks: _contextHeardTracks,
+      onLocal: showShelf,
+    );
+    showShelf(shelf);
   }
 
   Future<void> _saveShelves(_HomeShelves shelves,
@@ -335,6 +614,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
               .toList(),
           'quickPicks': _encodeTracks(shelves.quickPicks),
           'personal': _encodeTracks(shelves.personal),
+          'discover': shelves.discover
+              .map((d) => {
+                    'track': d.track.toSong().toJson(),
+                    'reason': d.reason,
+                  })
+              .toList(),
         }),
       );
     } catch (_) {}
@@ -345,6 +630,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final rotation = _refreshCount;
     final ytmHomeFuture = _catalog.fetchHomeShelves();
     final chartsFuture = _catalog.trendingTracks();
+    final ytmHistoryFuture = _auth.isSignedIn
+        ? _catalog.fetchListeningHistory()
+        : Future.value(<YouTubeVideoItem>[]);
+    final ytmLikedFuture = _auth.isSignedIn
+        ? _catalog.fetchSignedInLikedSongs()
+        : Future.value(<YouTubeVideoItem>[]);
     final mixesFuture = _catalog.explorePlaylists(
       'Song mixes',
       'YouTube Music song mix',
@@ -360,11 +651,23 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     ];
     final daily = (now.millisecondsSinceEpoch ~/ const Duration(days: 1).inMilliseconds);
     final discoveryQuery = discovery[(daily + _time.index + rotation) % discovery.length];
+
+    final accountHistory = await ytmHistoryFuture;
+    final accountLikes = await ytmLikedFuture;
+
+    final seedArtists = <String>{
+      ...artistSeeds,
+      for (final track in [...accountLikes, ...accountHistory].take(12))
+        if (track.channelTitle.trim().isNotEmpty &&
+            track.channelTitle != 'YouTube Music')
+          track.channelTitle.trim(),
+    }.take(3).toList();
+
     final results = await Future.wait([
       _catalog.searchCatalog(discoveryQuery),
       _catalog.searchCatalog(forgottenQuery),
       _catalog.searchCatalog('YouTube Music quick picks India'),
-      for (final artist in artistSeeds) _catalog.searchCatalog('$artist songs'),
+      for (final artist in seedArtists) _catalog.searchCatalog('$artist songs'),
     ]);
     final ytmHome = await ytmHomeFuture;
     final songMixes = await mixesFuture;
@@ -385,7 +688,21 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final used =
         trendingForYou.take(10).map((track) => track.videoId).toSet();
 
-    // Forgotten favorites: older history tracks + classic YouTube Music search fallback.
+    // Quick picks: tracks the user loves & plays repeatedly + YTM likes/history.
+    final quickSeen = <String>{};
+    final quickPicks = <YouTubeVideoItem>[
+      for (final song in _player.mostPlayedLovedSongs)
+        if (quickSeen.add(song.youtubeVideoId)) YouTubeVideoItem.fromSong(song),
+      for (final track in [...accountLikes, ...accountHistory])
+        if (quickSeen.add(track.videoId)) track,
+      for (final track in results[2].items)
+        if (quickPicksLengthOk(quickSeen) &&
+            !used.contains(track.videoId) &&
+            quickSeen.add(track.videoId))
+          track,
+    ].take(12).toList(growable: false);
+
+    // Forgotten favorites: older history tracks + classic YouTube Music fallback.
     final olderHistory = _player.history
         .where((song) => song.isYouTubeMusic)
         .skip(4)
@@ -395,14 +712,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       for (final track in olderHistory.followedBy(results[1].items))
         if (forgottenSeen.add(track.videoId)) track,
     ].take(10).toList();
-
-    final quickPicks = results[2]
-        .items
-        .where((track) =>
-            !used.contains(track.videoId) &&
-            !forgottenSeen.contains(track.videoId))
-        .take(10)
-        .toList();
 
     final heard = _player.history.map((song) => song.youtubeVideoId).toSet();
     final personal = <YouTubeVideoItem>[];
@@ -420,154 +729,197 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         }
       }
     }
+    if (personal.isEmpty && ranked.isNotEmpty) {
+      personal.addAll(ranked.skip(4).take(8));
+    }
+
+    // Discover: similar tracks seeded from songs the user loves with "You like this because...".
+    final loveSeeds = <YouTubeVideoItem>[
+      for (final song in [..._player.favorites, ..._player.mostPlayedLovedSongs])
+        if (song.isYouTubeMusic) YouTubeVideoItem.fromSong(song),
+      ...accountLikes.take(4),
+      ...accountHistory.take(4),
+      ...trendingForYou.take(2),
+    ];
+    final discoverSeedSeen = <String>{};
+    final chosenSeeds = loveSeeds
+        .where((seed) => discoverSeedSeen.add(seed.videoId))
+        .take(3)
+        .toList();
+    final discoverSeen = <String>{...quickSeen, ...heard};
+    final discover = <_DiscoverPick>[];
+    if (chosenSeeds.isNotEmpty) {
+      final similarLists = await Future.wait(
+        chosenSeeds.map((seed) => _catalog
+            .fetchUpNextMix(seed.videoId,
+                fallbackQuery: '${seed.channelTitle} ${seed.title}')
+            .onError((_, __) => const <YouTubeVideoItem>[])),
+      );
+      for (var s = 0; s < chosenSeeds.length; s++) {
+        final seed = chosenSeeds[s];
+        final list = similarLists[s];
+        var picked = 0;
+        for (final cand in list) {
+          if (cand.videoId == seed.videoId || !discoverSeen.add(cand.videoId)) {
+            continue;
+          }
+          final titleShort = seed.title.length > 26
+              ? '${seed.title.substring(0, 26)}…'
+              : seed.title;
+          discover.add((
+            track: cand,
+            reason: 'You like this because you love $titleShort',
+          ));
+          picked++;
+          if (picked >= 4) break;
+        }
+      }
+    }
+
     return (
       ytmHome: ytmHome.where((shelf) => shelf != trendingShelf).take(8).toList(),
       trendingForYou: trendingForYou,
       forgottenFavorites: forgottenFavorites,
       songMixes: songMixes,
       quickPicks: quickPicks,
-      personal: personal
+      personal: personal,
+      discover: discover,
+      accountTaste: {
+        for (final track in accountLikes.take(8).followedBy(accountHistory))
+          track.videoId: track,
+      }.values.take(20).toList(growable: false),
     );
   }
+
+  bool quickPicksLengthOk(Set<String> seen) => seen.length < 10;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: Colors.white,
-          backgroundColor: const Color(0xFF18181D),
-          onRefresh: () => _refresh(rotate: true),
-          child: FutureBuilder(
-            future: _shelves,
-            builder: (context, snapshot) {
-              final shelves = _lastShelves;
-              return ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-                children: [
-                  Row(
+      body: RefreshIndicator(
+        color: Colors.white,
+        backgroundColor: const Color(0xFF18181D),
+        onRefresh: () => _refresh(rotate: true),
+        child: FutureBuilder(
+          future: _shelves,
+          builder: (context, snapshot) {
+            final shelves = _lastShelves;
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              children: [
+                SamsungWeatherBanner(onSearch: widget.onSearch),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _time.greeting,
-                          style: Theme.of(context)
-                              .textTheme
-                              .displaySmall
-                              ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.8,
-                                color: Colors.white,
+                      if (_contextShelf case final shelf?)
+                        _shelf(context, shelf.title, shelf.items),
+                      if (!_auth.isSignedIn) ...[
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF471B8A), Color(0xFFA02B4F)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Sign in to YouTube Music',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 20,
+                                  letterSpacing: -0.4,
+                                  color: Colors.white,
+                                ),
                               ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Get personalized recommendations for you',
+                                style: TextStyle(color: Colors.white70, fontSize: 13.5),
+                              ),
+                              const SizedBox(height: 14),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: Colors.black,
+                                  shape: const StadiumBorder(),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 20, vertical: 10),
+                                ),
+                                onPressed: _openSignIn,
+                                child: const Text(
+                                  'Sign in',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF18181D),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white12),
+                        const SizedBox(height: 22),
+                      ],
+                      if (shelves == null && snapshot.connectionState == ConnectionState.waiting) ...[
+                        if (_offlineLocalSongs.isNotEmpty)
+                          _offlineSongShelf(context, _offlineLocalSongs),
+                        const HomeSkeletonView(),
+                      ] else if (shelves == null ||
+                          (shelves.ytmHome.isEmpty &&
+                              shelves.trendingForYou.isEmpty &&
+                              shelves.forgottenFavorites.isEmpty &&
+                              shelves.songMixes.isEmpty &&
+                              shelves.quickPicks.isEmpty &&
+                              shelves.personal.isEmpty &&
+                              shelves.discover.isEmpty)) ...[
+                        if (_offlineLocalSongs.isNotEmpty)
+                          _offlineSongShelf(context, _offlineLocalSongs),
+                        SoulStreamErrorState(
+                          compact: _offlineLocalSongs.isNotEmpty,
+                          message: ErrorHumor.nextFeedLine(),
+                          onRetry: () => _refresh(rotate: true),
                         ),
-                        child: IconButton(
-                          tooltip: 'Search songs or artists',
-                          onPressed: widget.onSearch,
-                          icon: const Icon(Icons.search_rounded, color: Colors.white),
+                      ] else ...[
+                        _shelf(
+                          context,
+                          'Made for you',
+                          shelves.personal,
+                          featured: shelves.personal.isNotEmpty,
                         ),
-                      ),
+                        _shelf(context, 'Quick picks', shelves.quickPicks),
+                        _discoverShelf(context, shelves.discover),
+                        if (_contextShelf case final contextShelf?)
+                          _shelf(context, contextShelf.title, contextShelf.items),
+                        for (var i = 0; i < shelves.ytmHome.length; i++)
+                          _shelf(
+                            context,
+                            shelves.ytmHome[i].title,
+                            shelves.ytmHome[i].items,
+                            featured: shelves.personal.isEmpty && i == 0,
+                          ),
+                        _shelf(
+                          context,
+                          'Trending for you',
+                          shelves.trendingForYou,
+                        ),
+                        _shelf(
+                          context,
+                          'Forgotten favorites',
+                          shelves.forgottenFavorites,
+                        ),
+                        _mixShelf(context, 'Song mixes', shelves.songMixes),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  if (!_auth.isSignedIn) ...[
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF471B8A), Color(0xFFA02B4F)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Sign in to YouTube Music',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 20,
-                              letterSpacing: -0.4,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Get personalized recommendations for you',
-                            style: TextStyle(color: Colors.white70, fontSize: 13.5),
-                          ),
-                          const SizedBox(height: 14),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: Colors.black,
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 10),
-                            ),
-                            onPressed: _openSignIn,
-                            child: const Text(
-                              'Sign in',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                  ],
-                  if (shelves == null && snapshot.connectionState == ConnectionState.waiting)
-                    const LinearProgressIndicator()
-                  else if (shelves == null ||
-                      (shelves.ytmHome.isEmpty &&
-                          shelves.trendingForYou.isEmpty &&
-                          shelves.forgottenFavorites.isEmpty &&
-                          shelves.songMixes.isEmpty &&
-                          shelves.quickPicks.isEmpty &&
-                          shelves.personal.isEmpty))
-                    ListTile(
-                      title: const Text(
-                          'The DJ dropped the Wi-Fi. Tap for an encore.'),
-                      trailing: const Icon(Icons.refresh),
-                      onTap: () => _refresh(rotate: true),
-                    )
-                  else ...[
-                    for (var i = 0; i < shelves.ytmHome.length; i++)
-                      _shelf(
-                        context,
-                        shelves.ytmHome[i].title,
-                        shelves.ytmHome[i].items,
-                        featured: i == 0,
-                      ),
-                    _shelf(
-                      context,
-                      'Trending for you',
-                      shelves.trendingForYou,
-                      featured: shelves.ytmHome.isEmpty,
-                    ),
-                    _shelf(
-                      context,
-                      'Forgotten favorites',
-                      shelves.forgottenFavorites,
-                    ),
-                    _mixShelf(context, 'Song mixes', shelves.songMixes),
-                    _shelf(context, 'Quick picks', shelves.quickPicks),
-                    _shelf(context, 'Made for you', shelves.personal),
-                  ],
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -605,73 +957,74 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   return SizedBox(
                     width: width,
                     height: height,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () => PlayerManager().playSong(track.toSong()),
-                      child: ClipRRect(
+                    child: WeatherSurfaceFrost(
+                      borderRadius: 20,
+                      child: InkWell(
                         borderRadius: BorderRadius.circular(20),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.network(
-                              track.defaultThumbnail,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                color: const Color(0xFF18181D),
-                                child: const Icon(Icons.album_outlined,
-                                    size: 48, color: Colors.white38),
+                        onTap: () => PlayerManager().playSong(track.toSong()),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ProgressiveArtworkImage(
+                                url: track.defaultThumbnail,
+                                fit: BoxFit.cover,
+                                fallbackIcon: Icons.album_outlined,
+                                fallbackIconSize: 48,
+                                seed: track.title,
                               ),
-                            ),
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.1)),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.2),
-                                    Colors.black.withValues(alpha: 0.88),
-                                  ],
-                                  stops: const [0.42, 0.68, 1.0],
+                              Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.1)),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.2),
+                                      Colors.black.withValues(alpha: 0.88),
+                                    ],
+                                    stops: const [0.42, 0.68, 1.0],
+                                  ),
                                 ),
                               ),
-                            ),
-                            Positioned(
-                              left: 14,
-                              right: 14,
-                              bottom: 14,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    track.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 15,
-                                      letterSpacing: -0.2,
+                              Positioned(
+                                left: 14,
+                                right: 14,
+                                bottom: 14,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15,
+                                        letterSpacing: -0.2,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    track.channelTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12.5,
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      track.channelTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12.5,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -685,24 +1038,26 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: width,
-                          height: height,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08)),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.network(
-                            track.defaultThumbnail,
+                        WeatherSurfaceFrost(
+                          borderRadius: 16,
+                          strength: 0.85,
+                          child: Container(
                             width: width,
                             height: height,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: const Color(0xFF18181D),
-                              child: const Icon(Icons.album_outlined,
-                                  size: 40, color: Colors.white38),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08)),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: ProgressiveArtworkImage(
+                              url: track.defaultThumbnail,
+                              width: width,
+                              height: height,
+                              fit: BoxFit.cover,
+                              fallbackIcon: Icons.album_outlined,
+                              fallbackIconSize: 40,
+                              seed: track.title,
                             ),
                           ),
                         ),
@@ -725,6 +1080,187 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           style: const TextStyle(
                             color: Colors.white54,
                             fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _offlineSongShelf(BuildContext context, List<Song> songs) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Downloaded & Local Songs',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                  color: Colors.white,
+                ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 196,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: songs.length.clamp(0, 12),
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final song = songs[index];
+                return SizedBox(
+                  width: 146,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => PlayerManager().playSong(song, queue: songs),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        WeatherSurfaceFrost(
+                          borderRadius: 16,
+                          strength: 0.8,
+                          child: Container(
+                            width: 146,
+                            height: 146,
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              color: const Color(0xFF18181D),
+                            ),
+                            child: ProgressiveArtworkImage(
+                              url: song.imageUrl,
+                              width: 146,
+                              height: 146,
+                              fallbackIcon: Icons.offline_pin_rounded,
+                              seed: song.title,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        Text(
+                          song.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white54, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _discoverShelf(BuildContext context, List<_DiscoverPick> picks) {
+    if (picks.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Discover',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                  color: Colors.white,
+                ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 222,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: picks.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final pick = picks[index];
+                final queue =
+                    picks.map((e) => e.track.toSong()).toList(growable: false);
+                return SizedBox(
+                  width: 152,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => PlayerManager().playSong(
+                      pick.track.toSong(),
+                      queue: queue,
+                      queueTitle: 'Discover',
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        WeatherSurfaceFrost(
+                          borderRadius: 16,
+                          strength: 0.85,
+                          child: Container(
+                            width: 152,
+                            height: 146,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08)),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: ProgressiveArtworkImage(
+                              url: pick.track.defaultThumbnail,
+                              width: 152,
+                              height: 146,
+                              seed: pick.track.title,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Text(
+                          pick.track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                        Text(
+                          pick.track.channelTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white54, fontSize: 11.5),
+                        ),
+                        Text(
+                          pick.reason,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF9AD4FF),
+                            fontSize: 10.8,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
                           ),
                         ),
                       ],
@@ -780,32 +1316,27 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: size,
-                          height: size,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08)),
+                        WeatherSurfaceFrost(
+                          borderRadius: 16,
+                          strength: 0.8,
+                          child: Container(
+                            width: size,
+                            height: size,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08)),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: ProgressiveArtworkImage(
+                              url: mix.artwork,
+                              width: size,
+                              height: size,
+                              fallbackIcon: Icons.queue_music_rounded,
+                              fallbackIconSize: 40,
+                              seed: mix.title,
+                            ),
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: mix.artwork.isEmpty
-                              ? Container(
-                                  color: const Color(0xFF18181D),
-                                  child: const Icon(Icons.queue_music_rounded,
-                                      size: 40, color: Colors.white38),
-                                )
-                              : Image.network(
-                                  mix.artwork,
-                                  width: size,
-                                  height: size,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    color: const Color(0xFF18181D),
-                                    child: const Icon(Icons.queue_music_rounded,
-                                        size: 40, color: Colors.white38),
-                                  ),
-                                ),
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -851,6 +1382,58 @@ class _IndiaExploreScreenState extends State<IndiaExploreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mergedCategories = [
+      (
+        title: 'Chill',
+        query: 'chill Hindi acoustic',
+        icon: Icons.nights_stay_outlined,
+        color: const Color(0xFF4F78B8)
+      ),
+      (
+        title: 'Romance',
+        query: 'Bollywood romantic songs',
+        icon: Icons.favorite_border,
+        color: const Color(0xFFAD2B38)
+      ),
+      (
+        title: 'Party',
+        query: 'Punjabi Bollywood dance hits',
+        icon: Icons.celebration_outlined,
+        color: const Color(0xFF8C5AD6)
+      ),
+      (
+        title: 'Workout',
+        query: 'high energy Hindi workout songs',
+        icon: Icons.fitness_center,
+        color: const Color(0xFFC47B1B)
+      ),
+      (
+        title: 'Focus',
+        query: 'Indian instrumental focus music',
+        icon: Icons.center_focus_strong,
+        color: const Color(0xFF4B6B65)
+      ),
+      (
+        title: 'Commute',
+        query: 'Hindi feel good road trip songs',
+        icon: Icons.directions_car_outlined,
+        color: const Color(0xFFC68A12)
+      ),
+      (
+        title: 'Feel good',
+        query: 'feel good Hindi pop songs',
+        icon: Icons.wb_sunny_outlined,
+        color: const Color(0xFF4CA85D)
+      ),
+      (
+        title: 'Sleep',
+        query: 'soft Indian instrumental sleeping music',
+        icon: Icons.bedtime_outlined,
+        color: const Color(0xFF4D4380)
+      ),
+      ...indiaCollections,
+    ];
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
@@ -866,112 +1449,28 @@ class _IndiaExploreScreenState extends State<IndiaExploreScreen> {
                     color: Colors.white,
                   ),
             ),
-            const SizedBox(height: 18),
-            const Text(
-              'MOODS & MOMENTS',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.0,
-              ),
-            ),
-            const SizedBox(height: 10),
-            GridView.extent(
-              maxCrossAxisExtent: 190,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.75,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                for (final mood in const [
-                  (
-                    'Chill',
-                    'chill Hindi acoustic',
-                    Icons.nights_stay_outlined,
-                    Color(0xFF4F78B8)
-                  ),
-                  (
-                    'Romance',
-                    'Bollywood romantic songs',
-                    Icons.favorite_border,
-                    Color(0xFFAD2B38)
-                  ),
-                  (
-                    'Party',
-                    'Punjabi Bollywood dance hits',
-                    Icons.celebration_outlined,
-                    Color(0xFF8C5AD6)
-                  ),
-                  (
-                    'Workout',
-                    'high energy Hindi workout songs',
-                    Icons.fitness_center,
-                    Color(0xFFC47B1B)
-                  ),
-                  (
-                    'Focus',
-                    'Indian instrumental focus music',
-                    Icons.center_focus_strong,
-                    Color(0xFF4B6B65)
-                  ),
-                  (
-                    'Commute',
-                    'Hindi feel good road trip songs',
-                    Icons.directions_car_outlined,
-                    Color(0xFFC68A12)
-                  ),
-                  (
-                    'Feel good',
-                    'feel good Hindi pop songs',
-                    Icons.wb_sunny_outlined,
-                    Color(0xFF4CA85D)
-                  ),
-                  (
-                    'Sleep',
-                    'soft Indian instrumental sleeping music',
-                    Icons.bedtime_outlined,
-                    Color(0xFF4D4380)
-                  ),
-                ])
-                  _SplitToneCard(
-                    label: mood.$1,
-                    color: mood.$4,
-                    icon: mood.$3,
-                    onTap: () => _open(context, mood.$1, mood.$2),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 26),
-            const Text(
-              'LANGUAGES & GENRES',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.0,
-              ),
-            ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 16),
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 220,
-                mainAxisExtent: 104,
+                maxCrossAxisExtent: 205,
+                mainAxisExtent: 102,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
               ),
-              itemCount: indiaCollections.length,
+              itemCount: mergedCategories.length,
               itemBuilder: (context, index) {
-                final collection = indiaCollections[index];
-                return _SplitToneCard(
-                  label: collection.title,
-                  color: collection.color,
-                  icon: collection.icon,
-                  onTap: () =>
-                      _open(context, collection.title, collection.query),
+                final item = mergedCategories[index];
+                return WeatherSurfaceFrost(
+                  borderRadius: 18,
+                  strength: 0.7,
+                  child: _SplitToneCard(
+                    label: item.title,
+                    color: item.color,
+                    icon: item.icon,
+                    onTap: () => _open(context, item.title, item.query),
+                  ),
                 );
               },
             ),

@@ -4,8 +4,11 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/app_haptics.dart';
 import '../services/audio_sources.dart';
 import '../services/player_manager.dart';
+import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/audio_quality_tile.dart';
+import '../widgets/listening_context_settings.dart';
+import '../widgets/samsung_weather_canvas.dart';
 import 'youtube_music_signin_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -17,6 +20,7 @@ class SettingsScreen extends StatelessWidget {
     final ytmAuth = YouTubeMusicAuth();
     final haptics = AppHaptics();
     final audioSources = AudioSources.instance;
+    final atmosphere = WeatherAtmosphere.instance;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -31,7 +35,13 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([player, ytmAuth, haptics, audioSources]),
+        listenable: Listenable.merge([
+          player,
+          ytmAuth,
+          haptics,
+          audioSources,
+          atmosphere,
+        ]),
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
           children: [
@@ -249,6 +259,119 @@ class SettingsScreen extends StatelessWidget {
                 value: player.personalizedRecommendations,
                 onChanged: player.setPersonalizedRecommendations,
               ),
+              const ListeningContextSettings(),
+            ]),
+            _section(context, 'APPEARANCE & WEATHER', [
+              ListTile(
+                leading: const Icon(Icons.wb_twilight_rounded, color: Colors.white),
+                title: const Text('Weather & sky preview',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  '${atmosphere.statusBarSummary()} (${atmosphere.preset.label})',
+                  style: const TextStyle(color: Colors.white54),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded,
+                    color: Colors.white54),
+                onTap: () => showWeatherPreviewSheet(context),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Weather animation intensity',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 15)),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1D1D24),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      child: Row(
+                        children: [
+                          for (final level in const [
+                            (label: 'Off', value: 0.0),
+                            (label: 'Subtle', value: 0.35),
+                            (label: 'Medium', value: 0.65),
+                            (label: 'Full', value: 1.0),
+                          ])
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () =>
+                                    atmosphere.setEffectIntensity(level.value),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: (atmosphere.effectIntensity -
+                                                    level.value)
+                                                .abs() <
+                                            0.05
+                                        ? Colors.white.withValues(alpha: 0.18)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    level.label,
+                                    style: TextStyle(
+                                      color: (atmosphere.effectIntensity -
+                                                      level.value)
+                                                  .abs() <
+                                              0.05
+                                          ? Colors.white
+                                          : Colors.white54,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SwitchListTile(
+                secondary:
+                    const Icon(Icons.auto_fix_high_outlined, color: Colors.white),
+                title: const Text('Shimmer & blur previews',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Shimmering skeleton screens and progressive photo reveal',
+                    style: TextStyle(color: Colors.white54)),
+                value: atmosphere.shimmerEnabled,
+                onChanged: atmosphere.setShimmerEnabled,
+              ),
+              SwitchListTile(
+                secondary:
+                    const Icon(Icons.waves_rounded, color: Colors.white),
+                title: const Text('Multi-wave progress bar',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Samsung-inspired overlapping multi-wave player slider',
+                    style: TextStyle(color: Colors.white54)),
+                value: atmosphere.multiWaveSlider,
+                onChanged: atmosphere.setMultiWaveSlider,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.sentiment_satisfied_alt_outlined,
+                    color: Colors.white),
+                title: const Text('Playful error messages',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Rotating witty lines when streams or network hiccup',
+                    style: TextStyle(color: Colors.white54)),
+                value: atmosphere.funnyErrors,
+                onChanged: atmosphere.setFunnyErrors,
+              ),
             ]),
           ],
         ),
@@ -319,11 +442,11 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
-          Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF141418),
+          Material(
+            color: const Color(0xFF141418),
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(

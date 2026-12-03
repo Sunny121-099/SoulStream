@@ -116,6 +116,16 @@ class YouTubeApiService {
     return const [];
   }
 
+  Future<List<YouTubeVideoItem>> fetchListeningHistory() async {
+    if (!YouTubeMusicAuth().isSignedIn) return const [];
+    try {
+      final contents = await _browseCatalog('FEmusic_history', usePreview: false);
+      return parseCatalogTracks(contents, fromPlaylist: true).take(20).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<YouTubeSearchResult> trendingTracks() async {
     try {
       final contents = await _browseCatalog('FEmusic_charts');
@@ -468,8 +478,8 @@ class YouTubeApiService {
     }
     return YouTubeSearchResult(
       error: _webPreview
-          ? 'Could not load YouTube Music through the local preview server.'
-          : 'YouTube Music is unavailable. Please try again.',
+          ? 'Could not load music catalog through the local preview server.'
+          : 'Music search is unavailable right now. Please try again.',
     );
   }
 
@@ -766,8 +776,9 @@ class YouTubeApiService {
     if (videoId.isEmpty || (kIsWeb && !_webPreview)) return;
     try {
       if (!_webPreview) {
-        await getAudioFormat(videoId,
-            musicCatalog: true, lowQuality: lowQuality);
+        await for (final _ in songAudioFormats(videoId, lowQuality: lowQuality)) {
+          return;
+        }
         return;
       }
       final uri = Uri.http(_previewHost, '/audio', {
@@ -820,6 +831,31 @@ class YouTubeApiService {
 
   void invalidateAudio(String videoId, {required bool lowQuality}) =>
       forgetYouTubeFormat(videoId, lowQuality: lowQuality);
+
+  Stream<ResolvedAudio> songAudioFormats(String id,
+      {required bool lowQuality}) async* {
+    if (kIsWeb) {
+      final audio = await getAudioFormat(id, musicCatalog: true, lowQuality: lowQuality);
+      if (audio != null) yield audio;
+      return;
+    }
+    Future<ResolvedAudio?> attempt(Future<ResolvedAudio> Function() resolve) async {
+      try {
+        return await resolve().timeout(const Duration(seconds: 10));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    // Run both resolvers concurrently, but prefer the HLS catalog stream first
+    // because ExoPlayer gets HTTP 403 on open-ended GETs to c=ANDROID direct URLs.
+    final catalog = attempt(() => resolveCatalogAudio(id, lowQuality: lowQuality));
+    final direct = attempt(() => resolveYouTubeFormat(id, lowQuality: lowQuality));
+    final primary = await catalog;
+    if (primary != null) yield primary;
+    final fallback = await direct;
+    if (fallback != null && fallback.uri != primary?.uri) yield fallback;
+  }
 
   /// Extracts an 11-character YouTube video ID from URLs or direct IDs.
   static String? extractVideoId(String input) {

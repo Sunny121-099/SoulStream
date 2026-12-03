@@ -34,16 +34,17 @@ class TrackDownloadButton extends StatelessWidget {
       builder: (context, _) {
         final active = downloads.isDownloading(song);
         final saved = downloads.isDownloaded(song);
-        final label = saved ? 'Saved' : (active ? 'Saving' : 'Save');
+        final label =
+            saved ? 'Downloaded' : (active ? 'Downloading' : 'Download');
         final color =
             saved ? Colors.greenAccent : Colors.white.withValues(alpha: 0.85);
         return Tooltip(
-          message: saved ? 'Saved offline' : 'Download',
+          message: label,
           child: InkWell(
             onTap: active || saved ? null : () => downloadTrack(context, song),
             borderRadius: BorderRadius.circular(12),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -56,19 +57,24 @@ class TrackDownloadButton extends StatelessWidget {
                           ),
                         )
                       : Icon(
-                          saved
-                              ? Icons.download_done
-                              : Icons.download_outlined,
+                          saved ? Icons.download_done : Icons.download_outlined,
                           color: color,
                           size: 20,
                         ),
                   const SizedBox(height: 2),
-                  Text(
-                    label,
+                  DefaultTextStyle(
                     style: TextStyle(
-                      color: color,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
+                        color: color,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const ExcludeSemantics(
+                            child: Opacity(
+                                opacity: 0, child: Text('Downloading'))),
+                        Text(label),
+                      ],
                     ),
                   ),
                 ],

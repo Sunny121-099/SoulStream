@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
 import 'audio_sources.dart';
+import 'catalog_audio_download.dart';
+import 'diagnostics.dart';
 import 'youtube_public_client.dart';
 
 /// Downloads permitted audio streams locally for offline playback with metadata.
@@ -25,6 +28,7 @@ class DownloadService extends ChangeNotifier {
   static const String _downloadsPref = 'downloaded_songs_v1';
 
   final Map<String, Song> _downloads = {};
+  final _coverReads = <String, Future<Uint8List?>>{};
   final Map<String, double?> _inProgress = {};
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -84,22 +88,169 @@ class DownloadService extends ChangeNotifier {
       final List list = jsonDecode(raw);
       for (final item in list) {
         final s = Song.fromJson(Map<String, dynamic>.from(item as Map));
-        if (s.audioUrl.isNotEmpty && File(s.audioUrl).existsSync()) {
+        if (await _localFileExists(s.audioUrl)) {
           _downloads[s.id] = s;
         }
       }
       notifyListeners();
+      unawaited(_exportExistingDownloads());
     } catch (_) {}
   }
 
-  Future<void> _save() async {
+  Future<bool> _save() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
+      return await prefs.setString(
         _downloadsPref,
         jsonEncode(_downloads.values.map((s) => s.toJson()).toList()),
       );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _localFileExists(String path) async {
+    if (!path.startsWith('content://')) {
+      return path.isNotEmpty && await File(path).exists();
+    }
+    try {
+      return await _channel
+              .invokeMethod<bool>('sharedDownloadExists', {'uri': path}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _exportExistingDownloads() async {
+    for (final track in downloads) {
+      if (track.audioUrl.startsWith('content://')) {
+        if (track.localCoverUri.isEmpty) await _recoverCover(track);
+        continue;
+      }
+      final exported = await _publish(track);
+      if (exported == null) continue;
+      if (!identical(_downloads[track.id], track)) {
+        await _deletePublicFiles(exported);
+        continue;
+      }
+      _downloads[track.id] = exported;
+      if (await _save()) {
+        await _deleteStagingFile(track.audioUrl);
+        notifyListeners();
+      } else if (identical(_downloads[track.id], exported)) {
+        _downloads[track.id] = track;
+        await _deletePublicFiles(exported);
+      }
+    }
+  }
+
+  String _fallbackArtwork(Song song) {
+    final id = RegExp(r'^yt_([A-Za-z0-9_-]{11})$').firstMatch(song.id)?.group(1);
+    return id == null ? '' : 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
+  }
+
+  Future<void> _recoverCover(Song song) async {
+    try {
+      final uri = await _channel.invokeMethod<String>('recoverDownloadCover', {
+        'audio': song.audioUrl,
+        'artwork': song.imageUrl,
+        'fallback': _fallbackArtwork(song),
+      });
+      if (uri == null) return;
+      if (!identical(_downloads[song.id], song)) {
+        await _channel.invokeMethod<void>('deleteSharedDownload', {'uris': [uri]});
+        return;
+      }
+      final updated = Song.fromJson({...song.toJson(), 'localCoverUri': uri});
+      _downloads[song.id] = updated;
+      if (await _save()) {
+        notifyListeners();
+      } else if (identical(_downloads[song.id], updated)) {
+        _downloads[song.id] = song;
+        await _channel.invokeMethod<void>('deleteSharedDownload', {'uris': [uri]});
+      }
     } catch (_) {}
+  }
+
+  Future<Song?> _publish(Song song) async {
+    try {
+      final entries =
+          await _channel.invokeMapMethod<String, String>('publishDownload', {
+        'path': song.audioUrl,
+        'title': song.title,
+        'artist': song.artist,
+        'album': song.album,
+        'artwork': song.imageUrl,
+        'fallback': _fallbackArtwork(song),
+      });
+      final uri = entries?['audio'];
+      if (uri == null) return null;
+      return Song.fromJson({
+        ...song.toJson(),
+        'audioUrl': uri,
+        'localCoverUri': entries?['cover'],
+        'localDetailsUri': entries?['details'],
+        'localAudioFormat': song.localAudioFormat.isNotEmpty
+            ? song.localAudioFormat
+            : song.audioUrl.split('.').last.toUpperCase(),
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteStagingFile(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      // The published copy is already available.
+    }
+  }
+
+  List<String> _publicFiles(Song song) => [
+        song.audioUrl,
+        if (song.localCoverUri.isNotEmpty) song.localCoverUri,
+        if (song.localDetailsUri.isNotEmpty) song.localDetailsUri,
+      ];
+
+  Future<void> _deletePublicFiles(Song song) async {
+    _coverReads.remove(song.localCoverUri);
+    try {
+      await _channel.invokeMethod<void>(
+          'deleteSharedDownload', {'uris': _publicFiles(song)});
+    } catch (_) {}
+  }
+
+  Future<Uint8List?> artworkFor(String uri) {
+    if (_coverReads.length >= 24 && !_coverReads.containsKey(uri)) {
+      _coverReads.remove(_coverReads.keys.first);
+    }
+    return _coverReads.putIfAbsent(uri, () async {
+      try {
+        return await _channel
+            .invokeMethod<Uint8List>('readSharedCover', {'uri': uri});
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
+  Future<bool> shareDownload(Song song) async {
+    try {
+      final saved = _downloads[song.id];
+      if (saved == null || !saved.audioUrl.startsWith('content://')) {
+        return false;
+      }
+      await _channel.invokeMethod<void>('shareDownload', {
+        'uris': _publicFiles(saved),
+        'title': saved.title,
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Downloads [song] into app-private music storage and saves metadata.
@@ -126,15 +277,31 @@ class DownloadService extends ChangeNotifier {
         }
       }
       final lowQuality = quality == AudioQuality.low;
+      if (await _saveDirectMusic(song, dir, lowQuality: lowQuality)) {
+        return true;
+      }
+      final audio = readCatalogAac(song.youtubeVideoId, lowQuality: lowQuality);
+      return _saveAudio(song, Uri(), dir,
+          provider: (
+            uri: Uri(),
+            source: 'YouTube Music',
+            codec: 'AAC',
+            bitrate: null,
+            bitDepth: null,
+            sampleRate: null
+          ),
+          media: http.StreamedResponse(audio, 200,
+              headers: {'content-type': 'audio/aac'}));
+    });
+  }
+
+  Future<bool> _saveDirectMusic(Song song, String dir,
+      {required bool lowQuality}) async {
+    try {
       final audio = await resolveYouTubeFormat(song.youtubeVideoId,
           lowQuality: lowQuality);
       final uri = audio.uri;
-      if (uri.scheme != 'https' ||
-          !uri.host.endsWith('.googlevideo.com') ||
-          uri.userInfo.isNotEmpty ||
-          uri.hasPort) {
-        return false;
-      }
+      if (!isGoogleAudioUrl(uri)) return false;
       final codec = audio.codec?.toLowerCase() ?? '';
       final format = switch (codec) {
         'opus' => 'Opus',
@@ -155,7 +322,9 @@ class DownloadService extends ChangeNotifier {
         forgetYouTubeFormat(song.youtubeVideoId, lowQuality: lowQuality);
       }
       return saved;
-    });
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> _download(
@@ -168,8 +337,11 @@ class DownloadService extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await _channel.invokeMethod<String>('getDownloadsDir');
-      return dir != null && dir.isNotEmpty && await transfer(dir);
+      final saved = dir != null && dir.isNotEmpty && await transfer(dir);
+      if (!saved) Diagnostics.record(DiagnosticEvent.download);
+      return saved;
     } catch (_) {
+      Diagnostics.record(DiagnosticEvent.download);
       return false;
     } finally {
       _inProgress.remove(song.id);
@@ -179,14 +351,17 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<bool> _saveAudio(Song song, Uri uri, String dirPath,
-      {ProviderAudio? provider}) async {
+      {ProviderAudio? provider, http.StreamedResponse? media}) async {
     final client = http.Client();
     File? partial;
     try {
       const maximumBytes = 256 * 1024 * 1024;
-      final request = http.Request('GET', uri)..followRedirects = false;
-      final response =
-          await client.send(request).timeout(const Duration(seconds: 15));
+      final response = media ??
+          await client
+              .send(
+                http.Request('GET', uri)..followRedirects = false,
+              )
+              .timeout(const Duration(seconds: 15));
       final type = response.headers['content-type']
           ?.split(';')
           .first
@@ -250,7 +425,7 @@ class DownloadService extends ChangeNotifier {
       }
       await partial.rename(filePath);
 
-      _downloads[song.id] = Song(
+      final staged = Song(
         id: song.id,
         title: song.title,
         artist: song.artist,
@@ -260,8 +435,18 @@ class DownloadService extends ChangeNotifier {
         duration: song.duration,
         moodTag: song.moodTag,
         sourceName: provider?.source ?? 'Downloaded Offline',
+        localAudioFormat: provider?.codec ?? extension.toUpperCase(),
       );
-      await _save();
+      final exported = await _publish(staged);
+      _downloads[song.id] = exported ?? staged;
+      if (await _save()) {
+        if (exported != null) await _deleteStagingFile(filePath);
+      } else {
+        _downloads.remove(song.id);
+        if (exported != null) await _deletePublicFiles(exported);
+        await _deleteStagingFile(filePath);
+        return false;
+      }
       return true;
     } catch (_) {
       return false;
@@ -296,12 +481,11 @@ class DownloadService extends ChangeNotifier {
   Future<void> removeDownload(Song song) async {
     final existing = _downloads.remove(song.id);
     if (existing != null) {
-      try {
-        final file = File(existing.audioUrl);
-        if (file.existsSync()) {
-          await file.delete();
-        }
-      } catch (_) {}
+      if (existing.audioUrl.startsWith('content://')) {
+        await _deletePublicFiles(existing);
+      } else {
+        await _deleteStagingFile(existing.audioUrl);
+      }
       await _save();
       notifyListeners();
     }

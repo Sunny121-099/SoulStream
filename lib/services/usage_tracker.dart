@@ -12,16 +12,36 @@ class UsageTracker extends ChangeNotifier {
   static const String _dateKey = 'usage_date';
   static const String _appSecondsKey = 'usage_app_seconds';
   static const String _listeningSecondsKey = 'usage_listening_seconds';
+  static const String _totalListeningKey = 'usage_total_listening_seconds';
+  static const String _totalPlaysKey = 'usage_total_plays';
+  static const String _memberSinceKey = 'usage_member_since';
 
   Timer? _ticker;
   bool _initialized = false;
   bool _isPlaying = false;
   int _appSeconds = 0;
   int _listeningSeconds = 0;
+  int _totalListeningSeconds = 0;
+  int _totalPlays = 0;
+  String _memberSince = '';
   String _currentDate = _todayKey();
 
   int get appSeconds => _appSeconds;
   int get listeningSeconds => _listeningSeconds;
+  int get totalListeningSeconds => _totalListeningSeconds;
+  int get totalListeningMinutes => _totalListeningSeconds ~/ 60;
+  int get totalPlays => _totalPlays;
+  String get memberSinceLabel {
+    if (_memberSince.isNotEmpty) return _memberSince;
+    final now = DateTime.now();
+    return '${now.month.toString().padLeft(2, '0')}/${(now.year % 100).toString().padLeft(2, '0')}';
+  }
+
+  void recordPlay() {
+    _totalPlays++;
+    unawaited(_saveTotals());
+    notifyListeners();
+  }
 
   String get formattedAppTime => formatDurationSeconds(_appSeconds);
   String get formattedListeningTime => formatDurationSeconds(_listeningSeconds);
@@ -50,10 +70,12 @@ class UsageTracker extends ChangeNotifier {
     _appSeconds++;
     if (_isPlaying) {
       _listeningSeconds++;
+      _totalListeningSeconds++;
     }
 
     if (_appSeconds % 10 == 0) {
       _save();
+      unawaited(_saveTotals());
     }
     notifyListeners();
   }
@@ -63,6 +85,15 @@ class UsageTracker extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final savedDate = prefs.getString(_dateKey);
       final today = _todayKey();
+      _totalListeningSeconds = prefs.getInt(_totalListeningKey) ?? 0;
+      _totalPlays = prefs.getInt(_totalPlaysKey) ?? 0;
+      _memberSince = prefs.getString(_memberSinceKey) ?? '';
+      if (_memberSince.isEmpty) {
+        final now = DateTime.now();
+        _memberSince =
+            '${now.month.toString().padLeft(2, '0')}/${(now.year % 100).toString().padLeft(2, '0')}';
+        await prefs.setString(_memberSinceKey, _memberSince);
+      }
       if (savedDate == today) {
         _currentDate = today;
         _appSeconds = prefs.getInt(_appSecondsKey) ?? 0;
@@ -74,6 +105,14 @@ class UsageTracker extends ChangeNotifier {
         await _save();
       }
       notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _saveTotals() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_totalListeningKey, _totalListeningSeconds);
+      await prefs.setInt(_totalPlaysKey, _totalPlays);
     } catch (_) {}
   }
 

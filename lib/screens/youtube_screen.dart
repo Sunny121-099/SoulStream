@@ -28,8 +28,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   final PlayerManager _playerManager = PlayerManager();
   final TextEditingController _inputController = TextEditingController();
 
-  late final YoutubePlayerController _ytController;
-  late final Stream<YoutubeVideoState> _videoStateStream;
+  YoutubePlayerController? _ytController;
+  Stream<YoutubeVideoState>? _videoStateStream;
 
   String _backendUrl = '';
   bool _isSearching = false;
@@ -48,17 +48,24 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   @override
   void initState() {
     super.initState();
-    _ytController = YoutubePlayerController(
+    _playerManager.addListener(_onPlayerManagerChanged);
+    widget.searchRequest?.addListener(_onSearchRequest);
+    _loadStoredSettings();
+  }
+
+  YoutubePlayerController _ensureYtController() {
+    final existing = _ytController;
+    if (existing != null) return existing;
+    final created = YoutubePlayerController(
       params: const YoutubePlayerParams(
         showControls: true,
         showFullscreenButton: true,
         enableCaption: true,
       ),
     );
-    _videoStateStream = _ytController.videoStateStream;
-    _playerManager.addListener(_onPlayerManagerChanged);
-    widget.searchRequest?.addListener(_onSearchRequest);
-    _loadStoredSettings();
+    _ytController = created;
+    _videoStateStream = created.videoStateStream;
+    return created;
   }
 
   @override
@@ -67,7 +74,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     widget.searchRequest?.removeListener(_onSearchRequest);
     _playerManager.removeListener(_onPlayerManagerChanged);
     _inputController.dispose();
-    _ytController.close();
+    _ytController?.close();
     super.dispose();
   }
 
@@ -110,13 +117,14 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _playerManager.recordYouTubePlay(item.toSong());
     }
 
+    final ytController = _ensureYtController();
     setState(() {
       _activeVideo = item;
       _lyrics = const LyricsResult();
       _isLoadingLyrics = _showLyrics;
     });
 
-    await _ytController.loadVideoById(videoId: item.videoId);
+    await ytController.loadVideoById(videoId: item.videoId);
 
     final lyrics = await _lyricsService.fetchLyrics(
       title: item.title,
@@ -449,7 +457,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                 ),
               ),
 
-              if (_activeVideo != null) ...[
+              if (_activeVideo != null && _ytController != null) ...[
                 Offstage(
                   offstage: keyboardOpen,
                   child: Padding(
@@ -457,7 +465,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(16),
                       child: YoutubePlayer(
-                        controller: _ytController,
+                        controller: _ytController!,
                         aspectRatio: 16 / 9,
                       ),
                     ),
@@ -661,6 +669,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                                     song.imageUrl,
                                                     width: 52,
                                                     height: 52,
+                                                    cacheWidth: 156,
+                                                    cacheHeight: 156,
                                                     fit: BoxFit.cover,
                                                     errorBuilder:
                                                         (_, __, ___) =>
@@ -801,6 +811,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                             item.defaultThumbnail,
                                             width: 52,
                                             height: 52,
+                                            cacheWidth: 156,
+                                            cacheHeight: 156,
                                             fit: BoxFit.cover,
                                             errorBuilder: (_, __, ___) =>
                                                 Container(
@@ -884,9 +896,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_lyrics.isSynced)
+              if (_lyrics.isSynced && _videoStateStream != null)
                 StreamBuilder<YoutubeVideoState>(
-                  stream: _videoStateStream,
+                  stream: _videoStateStream!,
                   builder: (context, snapshot) {
                     final position = snapshot.data?.position ?? Duration.zero;
                     final index =

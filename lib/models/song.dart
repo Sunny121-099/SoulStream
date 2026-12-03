@@ -11,6 +11,9 @@ class Song {
   final String sourceName;
   final bool isLiveRadio;
   final String youtubeVideoId;
+  final String localCoverUri;
+  final String localDetailsUri;
+  final String localAudioFormat;
 
   const Song({
     required this.id,
@@ -24,13 +27,17 @@ class Song {
     this.sourceName = '',
     this.isLiveRadio = false,
     this.youtubeVideoId = '',
+    this.localCoverUri = '',
+    this.localDetailsUri = '',
+    this.localAudioFormat = '',
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
   bool get isAsset => audioUrl.startsWith('assets/');
 
   /// Returns true when [audioUrl] points to an Android MediaStore content URI.
-  bool get isLocalDevice => audioUrl.startsWith('content://') || audioUrl.startsWith('/');
+  bool get isLocalDevice =>
+      audioUrl.startsWith('content://') || audioUrl.startsWith('/');
 
   /// Returns true when this track plays via the Official YouTube IFrame Player.
   bool get isYouTube => youtubeVideoId.isNotEmpty;
@@ -61,6 +68,9 @@ class Song {
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
         'youtubeVideoId': youtubeVideoId,
+        if (localCoverUri.isNotEmpty) 'localCoverUri': localCoverUri,
+        if (localDetailsUri.isNotEmpty) 'localDetailsUri': localDetailsUri,
+        if (localAudioFormat.isNotEmpty) 'localAudioFormat': localAudioFormat,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -70,10 +80,14 @@ class Song {
         album: (json['album'] ?? '').toString(),
         imageUrl: (json['imageUrl'] ?? '').toString(),
         audioUrl: (json['audioUrl'] ?? '').toString(),
-        duration: Duration(milliseconds: (json['duration'] as num?)?.toInt() ?? 0),
+        duration:
+            Duration(milliseconds: (json['duration'] as num?)?.toInt() ?? 0),
         moodTag: (json['moodTag'] ?? '').toString(),
         sourceName: (json['sourceName'] ?? '').toString(),
         isLiveRadio: json['isLiveRadio'] == true,
         youtubeVideoId: (json['youtubeVideoId'] ?? '').toString(),
+        localCoverUri: (json['localCoverUri'] ?? '').toString(),
+        localDetailsUri: (json['localDetailsUri'] ?? '').toString(),
+        localAudioFormat: (json['localAudioFormat'] ?? '').toString(),
       );
 }

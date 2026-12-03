@@ -1,0 +1,419 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'diagnostics.dart';
+import 'weather_service.dart';
+import 'youtube_api_service.dart';
+
+typedef GeminiExchange = ({
+  String action,
+  DateTime startedAt,
+  String sent,
+  String? prompt,
+  Object? reply,
+  int? statusCode,
+});
+
+typedef GeminiActivity = ({bool recording, List<GeminiExchange> exchanges});
+
+const soulBackendUrl = 'https://soulstream-auto-moods-api.onrender.com';
+
+class ListeningSituation {
+  const ListeningSituation({
+    required this.now,
+    required this.output,
+    required this.powerSaver,
+    this.weather,
+    this.highland = false,
+    this.weatherHint,
+  });
+
+  final DateTime now;
+  final String output;
+  final bool powerSaver;
+  final String? weather;
+  final bool highland;
+  final String? weatherHint;
+
+  String get period => switch (now.hour) {
+        >= 5 && < 12 => 'Morning',
+        >= 12 && < 17 => 'Afternoon',
+        >= 17 && < 22 => 'Evening',
+        _ => 'Night',
+      };
+
+  bool get rainy =>
+      weather?.contains('Rain') == true || weather == 'Thunderstorm';
+
+  String get catalogHint => switch ((period, rainy, highland)) {
+        (_, true, _) => 'rainy day acoustic',
+        (_, _, true) => weatherHint ?? 'acoustic folk',
+        (_, _, _) when weatherHint != null => weatherHint!,
+        ('Night', _, _) => 'soft late night',
+        ('Morning', _, _) => 'feel good morning',
+        (_, _, _) when output == 'Phone speaker' => 'mellow pop',
+        (_, _, _) when now.weekday >= DateTime.saturday => 'weekend upbeat',
+        _ => 'upbeat pop',
+      };
+
+  List<String> get titleHints => switch ((period, rainy, highland)) {
+        (_, true, _) => const ['rain', 'acoustic', 'unplugged', 'soft'],
+        (_, _, true) => const ['acoustic', 'folk', 'mountain', 'live'],
+        (_, _, _) when weatherHint != null => weatherHint!.split(' '),
+        ('Night', _, _) => const ['soft', 'acoustic', 'unplugged', 'lofi'],
+        ('Morning', _, _) => const ['morning', 'acoustic', 'pop'],
+        (_, _, _) when output == 'Phone speaker' => const [
+            'acoustic',
+            'soft',
+            'pop'
+          ],
+        _ => const ['upbeat', 'dance', 'pop', 'remix'],
+      };
+}
+
+class ListeningContext extends ChangeNotifier {
+  ListeningContext({
+    String backendUrl = const String.fromEnvironment(
+      'SOULSTREAM_AUTO_MOODS_URL',
+      defaultValue: kIsWeb && kDebugMode
+          ? 'http://127.0.0.1:8765'
+          : (!kIsWeb ? soulBackendUrl : ''),
+    ),
+  }) : _backend = _parseBackend(backendUrl) {
+    ready = _load();
+  }
+
+  static final instance = ListeningContext();
+  static const _channel = MethodChannel('com.soulstream.app/local_audio');
+  static const _enabledKey = 'listening_context_enabled';
+  static const _locationKey = 'listening_context_location';
+  static const _artistsKey = 'soul_preferred_artists';
+
+  final Uri? _backend;
+  final _geminiActivity = ValueNotifier<GeminiActivity>(
+    (recording: false, exchanges: const []),
+  );
+  ValueListenable<GeminiActivity> get geminiActivity => _geminiActivity;
+  Object? _activitySession;
+
+  void recordGeminiActivity(bool record) {
+    _activitySession = record ? Object() : null;
+    _geminiActivity.value = (recording: record, exchanges: const []);
+  }
+
+  @override
+  void dispose() {
+    _activitySession = null;
+    _geminiActivity.dispose();
+    super.dispose();
+  }
+
+  late final Future<void> ready;
+  bool enabled = false;
+  bool useLocation = false;
+  List<String> _preferredArtists = const [];
+  List<String> get preferredArtists => _preferredArtists;
+  bool get hasAiBackend => _backend != null;
+  ({String condition, bool highland, String? hint})? _weather;
+  DateTime? _weatherAt;
+  String? _rankedInput;
+  List<int> _rankedIndices = const [];
+  DateTime? _rankedAt;
+
+  static Uri? _parseBackend(String value) {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/')) {
+      return null;
+    }
+    if (uri.scheme == 'https' ||
+        (kDebugMode &&
+            uri.scheme == 'http' &&
+            const {'localhost', '127.0.0.1', '::1'}.contains(uri.host))) {
+      return uri;
+    }
+    return null;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      enabled = prefs.getBool(_enabledKey) ?? false;
+      useLocation = prefs.getBool(_locationKey) ?? false;
+      _preferredArtists = List.unmodifiable(
+          prefs.getStringList(_artistsKey) ?? const <String>[]);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> setPreferredArtists(String input) async {
+    await ready;
+    final seen = <String>{};
+    final artists = input
+        .split(RegExp(r'[,\n]'))
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty && seen.add(name.toLowerCase()))
+        .take(4)
+        .map((name) => String.fromCharCodes(name.runes.take(80)))
+        .toList(growable: false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_artistsKey, artists);
+    _preferredArtists = List.unmodifiable(artists);
+    _rankedInput = null;
+    notifyListeners();
+  }
+
+  Future<void> setEnabled(bool value) async {
+    await ready;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_enabledKey, value);
+    enabled = value;
+    if (!value) {
+      _weather = null;
+      _weatherAt = null;
+      _rankedInput = null;
+    }
+    notifyListeners();
+  }
+
+  Future<void> startAutoMoods({required bool withLocation}) async {
+    await ready;
+    if (!await setUseLocation(withLocation) && useLocation) {
+      await setUseLocation(false);
+    }
+    await setEnabled(true);
+  }
+
+  Future<bool> setUseLocation(bool value) async {
+    await ready;
+    if (value) {
+      try {
+        if (!await Geolocator.isLocationServiceEnabled()) return false;
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission != LocationPermission.whileInUse &&
+            permission != LocationPermission.always) {
+          return false;
+        }
+      } catch (_) {
+        return false;
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_locationKey, value);
+    useLocation = value;
+    _weather = null;
+    _weatherAt = null;
+    _rankedInput = null;
+    notifyListeners();
+    return true;
+  }
+
+  Future<Map<String, dynamic>> device() async {
+    try {
+      return await _channel
+              .invokeMapMethod<String, dynamic>('getListeningDevice') ??
+          {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<ListeningSituation?> readSituation() async {
+    await ready;
+    if (!enabled) return null;
+    final now = DateTime.now();
+    final deviceInfo = await device();
+    if (!enabled) return null;
+    final powerSaver = deviceInfo['powerSaver'] == true;
+    final recentWeather = _weatherAt != null &&
+        now.difference(_weatherAt!) < const Duration(minutes: 20);
+    if (useLocation && !powerSaver && !recentWeather) {
+      _weatherAt = now;
+      final weather = await WeatherService().getListeningWeather();
+      if (enabled && useLocation && _weatherAt == now) _weather = weather;
+    }
+    if (!enabled) return null;
+    final weather =
+        useLocation && (!powerSaver || recentWeather) ? _weather : null;
+    return ListeningSituation(
+      now: now,
+      output: deviceInfo['output'] as String? ?? 'Unknown',
+      powerSaver: powerSaver,
+      weather: weather?.condition,
+      highland: weather?.highland ?? false,
+      weatherHint: weather?.hint,
+    );
+  }
+
+  Future<YouTubeHomeShelf?> recommend(
+    List<YouTubeVideoItem> candidates,
+    List<String> favoriteArtists, {
+    ListeningSituation? situation,
+    Set<String> heardTracks = const {},
+    ValueChanged<YouTubeHomeShelf>? onLocal,
+  }) async {
+    if (candidates.isEmpty) return null;
+    final context = situation ?? await readSituation();
+    if (!enabled || context == null) return null;
+    final seen = <String>{};
+    final pool = candidates
+        .where((track) => track.videoId.isNotEmpty && seen.add(track.videoId))
+        .take(20)
+        .toList();
+    if (pool.isEmpty) return null;
+    final preferred =
+        favoriteArtists.map((artist) => artist.toLowerCase()).toSet();
+    final hints = context.titleHints;
+    int matchScore(YouTubeVideoItem track) {
+      final title = track.title.toLowerCase();
+      return 2 * hints.where(title.contains).length +
+          (preferred.contains(track.channelTitle.toLowerCase()) ? 2 : 0) +
+          (heardTracks.contains(track.videoId) ? 0 : 1);
+    }
+
+    final localOrder = List<int>.generate(pool.length, (i) => i)
+      ..sort((a, b) {
+        final order = matchScore(pool[b]).compareTo(matchScore(pool[a]));
+        return order == 0 ? a.compareTo(b) : order;
+      });
+
+    YouTubeHomeShelf shelf(Iterable<int> order) => YouTubeHomeShelf(
+          title: context.rainy
+              ? 'Rainy day picks'
+              : context.highland
+                  ? 'Highland picks'
+                  : '${context.period} picks',
+          items: order.take(10).map((i) => pool[i]).toList(growable: false),
+        );
+    final input = jsonEncode({
+      'time': context.period,
+      'day_of_week': context.now.weekday,
+      'weather':
+          context.weather == null ? null : (context.rainy ? 'rain' : 'other'),
+      'terrain': context.highland ? 'highland' : null,
+      'output': context.output,
+      'artists': favoriteArtists
+          .take(4)
+          .map((artist) => _metadata(artist, 'Unknown artist'))
+          .toList(),
+      'tracks': [
+        for (final track in pool)
+          {
+            'title': _metadata(track.title, 'Untitled'),
+            'artist': _metadata(track.channelTitle, 'Unknown artist'),
+          },
+      ],
+    });
+    final rankingFreshness = Duration(minutes: _rankedIndices.isEmpty ? 1 : 20);
+    if (hasAiBackend &&
+        !context.powerSaver &&
+        favoriteArtists.isNotEmpty &&
+        (_rankedInput != input ||
+            _rankedAt == null ||
+            context.now.difference(_rankedAt!) >= rankingFreshness)) {
+      _rankedInput = input;
+      _rankedAt = context.now;
+      _rankedIndices = const [];
+      onLocal?.call(shelf(localOrder));
+      final reply = await _requestAi('rank', input);
+      final indices = reply?['indices'];
+      if (enabled && _rankedInput == input && indices is List) {
+        _rankedIndices = indices
+            .whereType<int>()
+            .where((i) => i >= 0 && i < pool.length)
+            .toList();
+      }
+    }
+    if (!enabled) return null;
+    final order = {
+      if (_rankedInput == input) ..._rankedIndices,
+      ...localOrder,
+    };
+    return shelf(order);
+  }
+
+  static String _metadata(String value, String fallback) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty
+        ? fallback
+        : String.fromCharCodes(trimmed.runes.take(160));
+  }
+
+  Future<String?> summarizeDiagnostics() async {
+    final reply =
+        await _requestAi('diagnostics', jsonEncode(Diagnostics.counts));
+    final summary = reply?['summary'];
+    return summary is String && summary.trim().isNotEmpty ? summary : null;
+  }
+
+  Future<Map<String, dynamic>?> _requestAi(String action, String body) async {
+    final backend = _backend;
+    if (!enabled || backend == null) return null;
+    final session = _activitySession;
+    final startedAt = DateTime.now();
+    final request = http.Request(
+      'POST',
+      backend.replace(path: '/v1/auto-moods/$action'),
+    )
+      ..followRedirects = false
+      ..headers['content-type'] = 'application/json'
+      ..body = body;
+    if (session != null) request.headers['x-soulstream-activity'] = '1';
+    final client = http.Client();
+    int? statusCode;
+    Map<String, dynamic>? reply;
+    try {
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 7));
+      statusCode = response.statusCode;
+      if (statusCode != 200) return null;
+      reply =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>?;
+      return enabled ? reply : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+      if (session != null && identical(session, _activitySession)) {
+        final prompt = reply?['prompt'];
+        final indices = reply?['indices'];
+        final summary = reply?['summary'];
+        final exchange = (
+          action: action,
+          startedAt: startedAt,
+          sent: body,
+          prompt: prompt is String && prompt.isNotEmpty
+              ? String.fromCharCodes(prompt.runes.take(16000))
+              : null,
+          reply: switch ((action, indices, summary)) {
+            ('rank', List values, _) =>
+              values.whereType<int>().take(10).toList(),
+            ('diagnostics', _, String text) =>
+              String.fromCharCodes(text.runes.take(280)),
+            _ => null,
+          },
+          statusCode: statusCode,
+        );
+        _geminiActivity.value = (
+          recording: true,
+          exchanges: [exchange, ..._geminiActivity.value.exchanges.take(9)],
+        );
+      }
+    }
+  }
+}

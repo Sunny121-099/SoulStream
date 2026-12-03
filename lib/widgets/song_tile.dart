@@ -45,17 +45,26 @@ class ArtworkThumb extends StatelessWidget {
             ),
           );
 
+    final cachePx =
+        (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);
+    final networkArtwork = song.imageUrl.startsWith('http')
+        ? Image.network(song.imageUrl, width: size, height: size,
+            cacheWidth: cachePx, cacheHeight: cachePx,
+            fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback)
+        : fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      child: song.imageUrl.startsWith('http')
-          ? Image.network(
-              song.imageUrl,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => fallback,
-            )
-          : fallback,
+      child: song.localCoverUri.isEmpty ? networkArtwork
+          : FutureBuilder(
+              future: DownloadService().artworkFor(song.localCoverUri),
+              builder: (context, snapshot) {
+                final cover = snapshot.data;
+                return cover == null ? networkArtwork
+                    : Image.memory(cover, width: size, height: size,
+                        cacheWidth: cachePx, cacheHeight: cachePx,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => networkArtwork);
+              }),
     );
   }
 }

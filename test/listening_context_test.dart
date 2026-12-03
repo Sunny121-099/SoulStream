@@ -1,0 +1,199 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soulstream/screens/gemini_activity_screen.dart';
+import 'package:soulstream/services/listening_context.dart';
+import 'package:soulstream/services/youtube_api_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('the default mobile build connects to Soul and saves chosen artists',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final context = ListeningContext();
+    addTearDown(context.dispose);
+    await context.ready;
+    expect(context.hasAiBackend, isTrue);
+    await context
+        .setPreferredArtists(' Asha, asha, Sid\nShreya, Anirudh, Karan');
+    expect(context.preferredArtists, ['Asha', 'Sid', 'Shreya', 'Anirudh']);
+    final restored = ListeningContext();
+    addTearDown(restored.dispose);
+    await restored.ready;
+    expect(restored.preferredArtists, context.preferredArtists);
+  });
+
+  test('Context ranking accepts only catalog candidates and keeps local picks',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    const channel = MethodChannel('com.soulstream.app/local_audio');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            channel,
+            (call) async => switch (call.method) {
+                  'getListeningDevice' => {
+                      'output': 'Phone speaker',
+                      'androidApi': 37
+                    },
+                  _ => null,
+                });
+    final context = ListeningContext(backendUrl: 'https://moods.example.test');
+    addTearDown(context.dispose);
+    const tracks = [
+      YouTubeVideoItem(
+          videoId: '12345678901',
+          title: 'Acoustic version',
+          channelTitle: 'Favorite Artist',
+          thumbnailUrl: ''),
+      YouTubeVideoItem(
+          videoId: '12345678902',
+          title: 'Original version',
+          channelTitle: 'Favorite Artist',
+          thumbnailUrl: ''),
+    ];
+    expect(await context.recommend(tracks, ['Favorite Artist']), isNull);
+    await context.setEnabled(true);
+    final result = await http.runWithClient(
+      () => context.recommend(tracks, ['Favorite Artist']),
+      () => MockClient((request) async {
+        expect(request.url.host, 'moods.example.test');
+        expect(request.url.path, '/v1/auto-moods/rank');
+        expect(request.followRedirects, isFalse);
+        expect(request.headers, isNot(contains('x-goog-api-key')));
+        expect(request.headers, isNot(contains('x-soulstream-activity')));
+        final payload = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(payload['output'], 'Phone speaker');
+        expect(payload, isNot(contains('androidApi')));
+        expect(payload, isNot(contains('latitude')));
+        expect(payload, isNot(contains('powerSaver')));
+        expect(payload, isNot(contains('heardTracks')));
+        return http.Response(
+            jsonEncode({
+              'indices': [8, 1, 1],
+            }),
+            200);
+      }),
+    );
+    expect(result?.items.map((track) => track.title),
+        ['Original version', 'Acoustic version']);
+
+    context.recordGeminiActivity(true);
+    final fallback = await http.runWithClient(
+      () => context.recommend(tracks, ['Another Favorite Artist']),
+      () => MockClient((_) async => http.Response('{}', 502)),
+    );
+    expect(fallback?.items.map((track) => track.title),
+        ['Acoustic version', 'Original version']);
+    expect(context.geminiActivity.value.exchanges.single.statusCode, 502);
+    expect(context.geminiActivity.value.exchanges.single.reply, isNull);
+  });
+
+  test('Auto Moods uses weather and favors unseen songs in Battery Saver',
+      () async {
+    SharedPreferences.setMockInitialValues({'listening_context_enabled': true});
+    final context = ListeningContext(backendUrl: 'https://moods.example.test');
+    addTearDown(context.dispose);
+    await context.ready;
+    final situation = ListeningSituation(
+      now: DateTime(2026, 12, 3, 19),
+      output: 'Wired headphones',
+      powerSaver: true,
+      weather: 'Thunderstorm',
+    );
+    expect(situation.catalogHint, 'rainy day acoustic');
+    const tracks = [
+      YouTubeVideoItem(
+        videoId: '12345678901',
+        title: 'Acoustic session',
+        channelTitle: 'Favorite Artist',
+        thumbnailUrl: '',
+      ),
+      YouTubeVideoItem(
+        videoId: '12345678902',
+        title: 'Acoustic sunrise',
+        channelTitle: 'Favorite Artist',
+        thumbnailUrl: '',
+      ),
+    ];
+    var rankRequests = 0;
+    final result = await http.runWithClient(
+      () => context.recommend(tracks, ['Favorite Artist'],
+          situation: situation, heardTracks: {tracks.first.videoId}),
+      () => MockClient((_) async {
+        rankRequests++;
+        return http.Response('{}', 502);
+      }),
+    );
+    expect(rankRequests, 0);
+    expect(result?.title, 'Rainy day picks');
+    expect(result?.items.first.videoId, tracks.last.videoId);
+    expect((await context.recommend(tracks, [], situation: situation))?.items,
+        isNotEmpty);
+  });
+
+  testWidgets('Gemini activity shows opted-in requests and clears them',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'listening_context_enabled': true});
+    final context = ListeningContext(backendUrl: 'https://moods.example.test');
+    addTearDown(context.dispose);
+    await context.ready;
+    await tester.pumpWidget(
+      MaterialApp(home: GeminiActivityScreen(listening: context)),
+    );
+
+    Future<String?> summarize() => http.runWithClient(
+          context.summarizeDiagnostics,
+          () => MockClient((request) async {
+            expect(request.headers['x-soulstream-activity'], '1');
+            return http.Response(
+              jsonEncode({
+                'summary': 'No playback failures.',
+                'prompt': 'Summarize these failure counts.',
+                'ignored': 'unrelated response data',
+              }),
+              200,
+            );
+          }),
+        );
+
+    await tester.tap(find.text('Record Gemini activity'));
+    await tester.pump();
+    expect(await summarize(), 'No playback failures.');
+    await tester.pump();
+    await tester.tap(find.text('Issue report summary'));
+    await tester.pumpAndSettle();
+    expect(find.text('Summarize these failure counts.'), findsOneWidget);
+    expect(find.text('No playback failures.'), findsOneWidget);
+    expect(find.text('unrelated response data'), findsNothing);
+
+    await tester.tap(find.byTooltip('Clear activity'));
+    await tester.pumpAndSettle();
+    expect(find.text('Issue report summary'), findsNothing);
+    expect(context.geminiActivity.value.recording, isTrue);
+    await summarize();
+    await tester.pump();
+    await tester.tap(find.text('Record Gemini activity'));
+    await tester.pumpAndSettle();
+    expect(context.geminiActivity.value.recording, isFalse);
+    expect(context.geminiActivity.value.exchanges, isEmpty);
+  });
+
+  test('Auto Moods accepts HTTPS and loopback debug backends only', () async {
+    for (final url in [
+      'http://moods.example.test',
+      'https://user:password@moods.example.test',
+      'https://moods.example.test?token=value',
+    ]) {
+      final context = ListeningContext(backendUrl: url);
+      await context.ready;
+      expect(context.hasAiBackend, isFalse);
+      context.dispose();
+    }
+  });
+}
