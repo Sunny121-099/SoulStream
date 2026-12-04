@@ -78,7 +78,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Release APK
-        if: steps.signing.outputs.ready == 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
