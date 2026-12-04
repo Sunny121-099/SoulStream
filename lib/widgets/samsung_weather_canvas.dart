@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 import 'dart:ui';
 
@@ -8,8 +7,6 @@ import '../services/recommendation_copy.dart';
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
-import 'soul_refresh_stage.dart';
-import 'soulstream_logo.dart';
 
 /// Shared sky palette builder tuned to Samsung Weather time & conditions.
 List<Color> weatherSkyColors(WeatherEffectType effect, DateTime clock) {
@@ -101,12 +98,10 @@ class SamsungWeatherBanner extends StatefulWidget {
     super.key,
     required this.onSearch,
     this.onTapForecast,
-    this.refreshController,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
-  final SoulRefreshController? refreshController;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -215,9 +210,16 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          HomeSoulMascot(
-                            atmosphere: atmosphere,
-                            refreshController: widget.refreshController,
+                          IconButton(
+                            tooltip: atmosphere.locationActive
+                                ? 'Refresh location'
+                                : 'Turn on location',
+                            icon: Icon(atmosphere.locationActive
+                                ? Icons.my_location_rounded
+                                : Icons.location_searching_rounded),
+                            color: Colors.white,
+                            onPressed: () => atmosphere.refresh(
+                                promptPermission: true, force: true),
                           ),
                           Container(
                             decoration: BoxDecoration(
@@ -341,225 +343,6 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
   }
 }
 
-/// Interactive Soul Mascot docked on the top-left of Home, replacing the
-/// old static location icon. Reacts to weather, refreshes GPS on tap, and
-/// lifts off smoothly toward top-center during [SoulRefreshController] pulls.
-class HomeSoulMascot extends StatefulWidget {
-  const HomeSoulMascot({
-    super.key,
-    required this.atmosphere,
-    this.refreshController,
-  });
-
-  final WeatherAtmosphere atmosphere;
-  final SoulRefreshController? refreshController;
-
-  @override
-  State<HomeSoulMascot> createState() => _HomeSoulMascotState();
-}
-
-class _HomeSoulMascotState extends State<HomeSoulMascot> {
-  bool _hop = false;
-  String? _speech;
-  Timer? _hopTimer;
-  Timer? _speechTimer;
-
-  @override
-  void dispose() {
-    _hopTimer?.cancel();
-    _speechTimer?.cancel();
-    super.dispose();
-  }
-
-  SoulMascotMood _moodFor(WeatherEffectType effect, bool loading) {
-    if (loading) return SoulMascotMood.gathering;
-    if (_hop) return SoulMascotMood.excited;
-    switch (effect) {
-      case WeatherEffectType.rain:
-      case WeatherEffectType.thunderstorm:
-        return SoulMascotMood.rainy;
-      case WeatherEffectType.snow:
-      case WeatherEffectType.coldFrost:
-        return SoulMascotMood.cold;
-      case WeatherEffectType.hotSun:
-      case WeatherEffectType.clearDay:
-        return SoulMascotMood.sunny;
-      case WeatherEffectType.clearNight:
-      case WeatherEffectType.fog:
-      case WeatherEffectType.partlyCloudy:
-        return SoulMascotMood.listening;
-    }
-  }
-
-  Color _glowFor(WeatherEffectType effect) {
-    switch (effect) {
-      case WeatherEffectType.hotSun:
-      case WeatherEffectType.clearDay:
-        return const Color(0xFFFFB74D);
-      case WeatherEffectType.rain:
-      case WeatherEffectType.thunderstorm:
-        return const Color(0xFF4CC9F0);
-      case WeatherEffectType.snow:
-      case WeatherEffectType.coldFrost:
-        return const Color(0xFF90E0EF);
-      case WeatherEffectType.fog:
-      case WeatherEffectType.partlyCloudy:
-        return const Color(0xFFA8C5DA);
-      case WeatherEffectType.clearNight:
-        return const Color(0xFFB388FF);
-    }
-  }
-
-  String _vibeSpeech(WeatherEffectType effect, bool hasArea) {
-    if (!hasArea) return 'Checking your sky...';
-    switch (effect) {
-      case WeatherEffectType.hotSun:
-      case WeatherEffectType.clearDay:
-        return 'Warm sky beats ♪';
-      case WeatherEffectType.rain:
-      case WeatherEffectType.thunderstorm:
-        return 'Raindrop mode ♪';
-      case WeatherEffectType.snow:
-      case WeatherEffectType.coldFrost:
-        return 'Stay cozy out there';
-      case WeatherEffectType.clearNight:
-        return 'Night vibe ready';
-      case WeatherEffectType.fog:
-      case WeatherEffectType.partlyCloudy:
-        return 'Syncing fresh air...';
-    }
-  }
-
-  void _onTap() {
-    final hasArea = widget.atmosphere.locationActive;
-    final effect = widget.atmosphere.activeEffect();
-    AppHaptics().tabTap();
-    widget.atmosphere.refresh(promptPermission: true, force: true);
-
-    _hopTimer?.cancel();
-    _speechTimer?.cancel();
-    setState(() {
-      _hop = true;
-      _speech = _vibeSpeech(effect, hasArea);
-    });
-    _hopTimer = Timer(const Duration(milliseconds: 340), () {
-      if (!mounted) return;
-      setState(() => _hop = false);
-    });
-    _speechTimer = Timer(const Duration(milliseconds: 2400), () {
-      if (!mounted) return;
-      setState(() => _speech = null);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final effect = widget.atmosphere.activeEffect();
-    final hasArea = widget.atmosphere.locationActive;
-    final loading = widget.atmosphere.loading;
-    final glow = _glowFor(effect);
-
-    Widget mascotButton = Tooltip(
-      message: hasArea ? 'Refresh location & vibe' : 'Turn on location',
-      child: Semantics(
-        button: true,
-        label: hasArea ? 'Refresh location & vibe' : 'Turn on location',
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: _onTap,
-            borderRadius: BorderRadius.circular(24),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedScale(
-                  scale: _hop ? 1.16 : 1.0,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.elasticOut,
-                  child: Container(
-                    padding: const EdgeInsets.all(2.5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.34),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: glow.withValues(alpha: hasArea ? 0.55 : 0.28),
-                      ),
-                    ),
-                    child: SoulStreamLogo(
-                      size: 38,
-                      mood: _moodFor(effect, loading),
-                      glowColor: glow,
-                      showBackdrop: false,
-                    ),
-                  ),
-                ),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(-0.12, 0),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: _speech == null
-                      ? const SizedBox.shrink()
-                      : Container(
-                          key: ValueKey(_speech),
-                          margin: const EdgeInsets.only(left: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.52),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: glow.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Text(
-                            _speech!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    final controller = widget.refreshController;
-    if (controller == null) return mascotButton;
-
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, child) {
-        final hide = controller.hideDockedMascot;
-        return IgnorePointer(
-          ignoring: hide,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 90),
-            opacity: hide ? 0.0 : 1.0,
-            child: child,
-          ),
-        );
-      },
-      child: mascotButton,
-    );
-  }
-}
-
-/// Global atmospheric overlay: 100% intensity on Home, ~35% lite elsewhere.
 class WeatherAtmosphereOverlay extends StatefulWidget {
   const WeatherAtmosphereOverlay({
     super.key,

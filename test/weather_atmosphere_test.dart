@@ -301,11 +301,9 @@ void main() {
     });
 
     testWidgets(
-        'SamsungWeatherBanner renders HomeSoulMascot instead of static location icon',
+        'SamsungWeatherBanner keeps location and search controls without a logo',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
-      final refreshController = SoulRefreshController();
-      addTearDown(refreshController.dispose);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -315,7 +313,6 @@ void main() {
               children: [
                 SamsungWeatherBanner(
                   onSearch: () {},
-                  refreshController: refreshController,
                 ),
               ],
             ),
@@ -324,15 +321,9 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.byType(HomeSoulMascot), findsOneWidget);
-      expect(find.byIcon(Icons.my_location_rounded), findsNothing);
-      expect(find.byIcon(Icons.location_off_outlined), findsNothing);
-
-      await tester.tap(find.byType(HomeSoulMascot));
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(find.textContaining('Checking your sky'), findsOneWidget);
-
-      await tester.pump(const Duration(seconds: 3));
+      expect(find.byType(SoulStreamLogo), findsNothing);
+      expect(find.byIcon(Icons.location_searching_rounded), findsOneWidget);
+      expect(find.byTooltip('Search songs or artists'), findsOneWidget);
     });
 
     testWidgets(

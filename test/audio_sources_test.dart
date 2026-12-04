@@ -23,6 +23,18 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('Migrates the old high preference and keeps the new high independent', () async {
+    SharedPreferences.setMockInitialValues({'soulstream_stream_quality': 'high'});
+    final sources = AudioSources();
+    await sources.ready;
+    expect(sources.streamQuality, AudioQuality.lossless);
+    await sources.setQuality(AudioQuality.high, forDownloads: false);
+    final restored = AudioSources();
+    await restored.ready;
+    expect(restored.streamQuality, AudioQuality.high);
+    expect(restored.downloadQuality, AudioQuality.high);
+  });
+
   test('Starts without servers and persists independent quality choices',
       () async {
     final sources = AudioSources();

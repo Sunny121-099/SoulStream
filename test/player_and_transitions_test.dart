@@ -216,6 +216,25 @@ void main() {
       expect(find.text('This phone'), findsNothing);
       expect(find.text('Lyrics'), findsOneWidget);
 
+      await tester.tap(find.text('Quality'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Low · <120 kbps'), findsOneWidget);
+      expect(find.text('High · >120 kbps'), findsOneWidget);
+      expect(find.text('Lossless'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.tap(find.text('Info'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Music information'), findsOneWidget);
+      expect(find.text('Offline Vibe Pack'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
       // Toggle Lyrics inside expanded player and confirm lyrics panel actually mounts
       await tester.tap(find.text('Lyrics'));
       await tester.pump();
@@ -291,13 +310,26 @@ void main() {
           tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
       expect(identical(homeElementBefore, homeElementAfter), isTrue);
 
-      await tester.drag(find.byTooltip('Home'), const Offset(-150, 0));
+      final drag = await tester.startGesture(tester.getCenter(find.byTooltip('Home')));
+      await drag.moveBy(const Offset(-90, 0));
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(find.byType(IndiaMusicScreen), findsOneWidget);
+      expect(find.byType(IndiaExploreScreen), findsOneWidget);
+      await drag.moveBy(const Offset(-220, 0));
+      await drag.up();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 550));
       expect(find.byType(IndiaExploreScreen), findsOneWidget);
       await tester.tap(find.byTooltip('Home'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 550));
+      await tester.tap(find.byTooltip('Search songs or artists'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       // Verify PlayerSheetController attached properly and expanding/collapsing
       // the full player preserves background deck state without reparenting.

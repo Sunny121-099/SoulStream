@@ -38,6 +38,8 @@ class PlayerManager extends ChangeNotifier {
   final DownloadService _downloadService = DownloadService();
   bool _downloadsReady = false;
   bool _audioSourcesReady = false;
+  AudioQuality? _loadedStreamQuality;
+  Duration? _resumePosition;
   final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
 
@@ -756,6 +758,23 @@ class PlayerManager extends ChangeNotifier {
     await _playSong(_queue[index], queue: _queue, queueTitle: _queueTitle);
   }
 
+  Future<void> changeStreamingQuality(AudioQuality quality) async {
+    final sources = AudioSources.instance;
+    await sources.ready;
+    if (sources.streamQuality == quality) return;
+    final request = _playbackRequest;
+    await sources.setQuality(quality, forDownloads: false);
+    final song = _currentSong;
+    if (request == _playbackRequest &&
+        song != null &&
+        song.isYouTubeMusic &&
+        _downloadService.resolveLocalPath(song) == null &&
+        (_isPlaying || _isLoadingTrack || isWaitingToRetry)) {
+      await _playSong(song, queue: _queue, reuseCurrent: true,
+          startAt: _hasLoadedTrack ? _audioPlayer.position : _resumePosition);
+    }
+  }
+
   Future<void> warmHomeTrack(String videoId) async {
     if (_dataSaverMode || kIsWeb) return;
     final sources = AudioSources.instance;
@@ -771,12 +790,14 @@ class PlayerManager extends ChangeNotifier {
     bool useMusicProviders = true,
     int retryAttempt = 0,
     Duration? startAt,
+    bool reuseCurrent = false,
   }) async {
     _retryTimer?.cancel();
     _retryTimer = null;
     _bufferTimer?.cancel();
     _bufferTimer = null;
     final request = ++_playbackRequest;
+    _resumePosition = startAt;
     if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
         await _audioPlayer.pause();
@@ -818,7 +839,7 @@ class PlayerManager extends ChangeNotifier {
     _isLoadingTrack = true;
     _hasLoadedTrack = false;
     _retryAttempt = retryAttempt;
-    if (retryAttempt == 0) {
+    if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
       _isLoadingLyrics = !song.isAsset && !song.isLiveRadio;
@@ -826,7 +847,7 @@ class PlayerManager extends ChangeNotifier {
     }
     notifyListeners();
 
-    if (retryAttempt == 0 && _extendMix && song.isYouTubeMusic &&
+    if (retryAttempt == 0 && !reuseCurrent && _extendMix && song.isYouTubeMusic &&
         _queue.length - _currentIndex < 3) {
       unawaited(_appendUpNextMix(request, song));
     }
@@ -867,9 +888,10 @@ class PlayerManager extends ChangeNotifier {
       if (song.isYouTubeMusic && localOverride == null) {
         if (!_audioSourcesReady) await audioSources.ready;
         if (request != _playbackRequest) return;
-        lowQuality = _dataSaverMode ||
-            audioSources.streamQuality == AudioQuality.low;
-        if (useMusicProviders && !lowQuality) {
+        _loadedStreamQuality = audioSources.streamQuality;
+        lowQuality = _dataSaverMode || _loadedStreamQuality == AudioQuality.low;
+        if (useMusicProviders && !lowQuality &&
+            _loadedStreamQuality == AudioQuality.lossless) {
           await for (final audio in audioSources.candidates(
             song,
             AudioQuality.high,
@@ -1002,6 +1024,7 @@ class PlayerManager extends ChangeNotifier {
   void _handlePlaybackFailure(int request, Song song, {Duration? resumeAt}) {
     if (request != _playbackRequest || _retryTimer != null) return;
     final position = resumeAt ?? (_hasLoadedTrack ? _audioPlayer.position : null);
+    _resumePosition = position;
     if (!song.isYouTubeMusic || _downloadService.resolveLocalPath(song) != null) {
       _reportPlaybackError(song);
       return;
@@ -1099,6 +1122,11 @@ class PlayerManager extends ChangeNotifier {
       await playSong(song, queue: _queue);
     } else if (_audioPlayer.playing) {
       await _audioPlayer.pause();
+    } else if (song.isYouTubeMusic &&
+        _downloadService.resolveLocalPath(song) == null &&
+        _loadedStreamQuality != AudioSources.instance.streamQuality) {
+      await _playSong(song, queue: _queue, reuseCurrent: true,
+          startAt: _audioPlayer.position);
     } else {
       await _startPlayback(_playbackRequest, song);
     }

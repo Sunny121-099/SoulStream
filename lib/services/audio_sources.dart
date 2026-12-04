@@ -8,10 +8,17 @@ import '../models/song.dart';
 
 enum AudioQuality {
   high('High'),
-  low('Low');
+  low('Low'),
+  lossless('Lossless');
 
   const AudioQuality(this.label);
   final String label;
+
+  String get streamingLabel => switch (this) {
+        low => 'Low · <120 kbps',
+        high => 'High · >120 kbps',
+        lossless => 'Lossless',
+      };
 }
 
 enum AudioEndpoint {
@@ -40,12 +47,12 @@ class AudioSources extends ChangeNotifier {
   }
 
   late final Future<void> ready;
-  static const _streamKey = 'soulstream_stream_quality';
+  static const _streamKey = 'soulstream_stream_quality_v2';
   static const _downloadKey = 'soulstream_download_quality';
   static const _addonUrl = String.fromEnvironment('SOULSTREAM_SPOTIFLAC_URL');
   static const _hifiUrl = String.fromEnvironment('SOULSTREAM_HIFI_URL');
   final _endpoints = <AudioEndpoint, Uri>{};
-  AudioQuality _streamQuality = AudioQuality.high;
+  AudioQuality _streamQuality = AudioQuality.lossless;
   AudioQuality _downloadQuality = AudioQuality.high;
 
   AudioQuality get streamQuality => _streamQuality;
@@ -75,9 +82,13 @@ class AudioSources extends ChangeNotifier {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    if (prefs.getString(_streamKey) == AudioQuality.low.name) {
-      _streamQuality = AudioQuality.low;
-    }
+    final saved = prefs.getString(_streamKey);
+    _streamQuality = AudioQuality.values
+            .where((quality) => quality.name == saved)
+            .firstOrNull ??
+        (prefs.getString('soulstream_stream_quality') == 'low'
+            ? AudioQuality.low
+            : AudioQuality.lossless);
     if (prefs.getString(_downloadKey) == AudioQuality.low.name) {
       _downloadQuality = AudioQuality.low;
     }
@@ -94,6 +105,9 @@ class AudioSources extends ChangeNotifier {
 
   Future<void> setQuality(AudioQuality value,
       {required bool forDownloads}) async {
+    if (forDownloads && value == AudioQuality.lossless) {
+      value = AudioQuality.high;
+    }
     await ready;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(forDownloads ? _downloadKey : _streamKey, value.name);
@@ -152,7 +166,7 @@ class AudioSources extends ChangeNotifier {
       final tidalSearch = tidal == null
           ? null
           : read(tidal, ['search', ''], {'s': query, 'limit': '15'});
-      if (addon != null && quality == AudioQuality.high) {
+      if (addon != null && quality != AudioQuality.low) {
         final data = await read(addon, ['search'], {'q': query});
         final tracks = _matchingTracks(data['tracks'], song);
         for (final provider in ['qobuz', 'tidal', 'amazon']) {
@@ -190,10 +204,7 @@ class AudioSources extends ChangeNotifier {
       final data = _map((await read(
         tidal,
         ['track', ''],
-        {
-          'id': id,
-          'quality': quality == AudioQuality.high ? 'LOSSLESS' : 'LOW'
-        },
+        {'id': id, 'quality': quality == AudioQuality.low ? 'LOW' : 'LOSSLESS'},
       ))['data']);
       if (data['assetPresentation'] != null &&
           data['assetPresentation'] != 'FULL') {
@@ -298,7 +309,7 @@ class AudioSources extends ChangeNotifier {
     };
     if (codec.isEmpty ||
         const {'FLAC', 'ALAC', 'WAV'}.contains(codec) !=
-            (quality == AudioQuality.high)) {
+            (quality != AudioQuality.low)) {
       return null;
     }
     int? positive(dynamic value) =>

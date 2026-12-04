@@ -165,7 +165,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
   final _listeningContext = ListeningContext.instance;
-  final _refreshController = SoulRefreshController();
   late final AppLifecycleListener _lifecycle;
   YouTubeHomeShelf? _contextShelf;
   var _contextRequest = 0;
@@ -243,7 +242,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     RecommendationCopy.instance.removeListener(_copyChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
-    _refreshController.dispose();
     super.dispose();
   }
 
@@ -835,8 +833,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SoulRefreshWrapper(
-        controller: _refreshController,
-        dockMascotOnStart: true,
         storySubject: 'your Home mix',
         onRefresh: () => _refresh(rotate: true),
         child: FutureBuilder(
@@ -849,7 +845,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
               children: [
                 SamsungWeatherBanner(
                   onSearch: widget.onSearch,
-                  refreshController: _refreshController,
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),

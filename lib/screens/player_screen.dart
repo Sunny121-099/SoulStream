@@ -2,15 +2,16 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
+import '../widgets/design_effects.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/sweet_buttons.dart';
 import '../widgets/track_download_button.dart';
 import '../widgets/track_slider.dart';
-import 'settings_screen.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -269,75 +270,183 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  void _showStatsSheet(BuildContext context, PlayerManager playerManager, Song song) {
+  Future<void> _showQualitySheet(PlayerManager player) async {
+    final sources = AudioSources.instance;
+    final quality = await showModalBottomSheet<AudioQuality>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (context) => ListenableBuilder(
+        listenable: sources,
+        builder: (context, _) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Streaming quality',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              if (player.dataSaverMode)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                  child: Text('Data saver currently prefers low bitrate.'),
+                ),
+              for (final quality in [
+                AudioQuality.low,
+                AudioQuality.high,
+                AudioQuality.lossless,
+              ])
+                ListTile(
+                  title: Text(quality.streamingLabel),
+                  subtitle: quality == AudioQuality.lossless
+                      ? const Text('Prefer lossless when available')
+                      : null,
+                  trailing: quality == sources.streamQuality
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  selected: quality == sources.streamQuality,
+                  onTap: () => Navigator.pop(context, quality),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (quality != null) await player.changeStreamingQuality(quality);
+  }
+
+  void _showTrackInfo(
+    BuildContext context,
+    PlayerManager playerManager,
+    Song song,
+  ) {
     final isOffline = DownloadService().isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
+      isScrollControlled: true,
+      showDragHandle: true,
       backgroundColor: const Color(0xFF12121A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) {
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Track info',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Music information',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                _StatRow('Source', isOffline
-                    ? 'Offline · ${playerManager.streamSource ?? song.displaySource}'
-                    : playerManager.streamSource ?? song.displaySource),
-                _StatRow('Codec', playerManager.streamCodec ?? 'Unavailable'),
-                _StatRow('Bitrate', playerManager.streamBitrate == null
-                    ? 'Unavailable'
-                    : '${(playerManager.streamBitrate! / 1000).round()} kbps'),
-                if (playerManager.streamBitDepth case final depth?)
-                  _StatRow('Bit depth', '$depth-bit'),
-                if (playerManager.streamSampleRate case final rate?)
-                  _StatRow('Sample rate', '${rate / 1000} kHz'),
-                _StatRow('Track ID', song.id.isEmpty ? 'N/A' : song.id),
-                _StatRow(
-                  'Duration',
-                  song.isLiveRadio ? 'Live Stream' : _formatDuration(playerManager.duration),
-                ),
-                _StatRow('Playback Speed', '${playerManager.playbackSpeed}x'),
-                _StatRow(
-                  'Crossfade',
-                  playerManager.crossfadeSeconds == 0
-                      ? 'Off'
-                      : '${playerManager.crossfadeSeconds}s',
-                ),
-                _StatRow('Skip Silence', playerManager.skipSilence ? 'On' : 'Off'),
-                _StatRow(
-                  'Lyrics',
-                  playerManager.lyrics.isSynced
-                      ? (playerManager.lyrics.syncedLines.any((line) => line.words.isNotEmpty)
-                          ? 'Word-synced'
-                          : 'Line-synced')
-                      : (playerManager.lyrics.isEmpty ? 'Unavailable' : 'Plain'),
-                ),
-                _StatRow(
-                  'Transport',
-                  song.isAsset
-                      ? 'Local Asset WAV'
-                      : (isOffline
-                          ? 'Offline audio'
-                          : (song.isLiveRadio
-                              ? 'Live Radio Stream'
-                              : (song.isLocalDevice ? 'MediaStore Local' : 'HTTPS Stream'))),
-                ),
-              ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: ProgressiveArtworkImage(
+                          url: song.imageUrl,
+                          width: 64,
+                          height: 64,
+                          seed: song.title,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          song.title,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _StatRow(
+                    'Artists',
+                    song.artist.isEmpty ? 'Unavailable' : song.artist,
+                  ),
+                  _StatRow(
+                    'Album',
+                    song.album.isEmpty ? 'Unavailable' : song.album,
+                  ),
+                  _StatRow(
+                    'Duration',
+                    song.isLiveRadio
+                        ? 'Live stream'
+                        : _formatDuration(
+                            playerManager.duration == Duration.zero
+                                ? song.duration
+                                : playerManager.duration,
+                          ),
+                  ),
+                  const Divider(height: 24),
+                  _StatRow(
+                    'Source',
+                    isOffline
+                        ? 'Offline · ${playerManager.streamSource ?? song.displaySource}'
+                        : playerManager.streamSource ?? song.displaySource,
+                  ),
+                  _StatRow('Codec', playerManager.streamCodec ?? 'Unavailable'),
+                  _StatRow(
+                    'Bitrate',
+                    playerManager.streamBitrate == null
+                        ? 'Unavailable'
+                        : '${(playerManager.streamBitrate! / 1000).round()} kbps',
+                  ),
+                  if (playerManager.streamBitDepth case final depth?)
+                    _StatRow('Bit depth', '$depth-bit'),
+                  if (playerManager.streamSampleRate case final rate?)
+                    _StatRow('Sample rate', '${rate / 1000} kHz'),
+                  if (song.youtubeVideoId.isNotEmpty)
+                    _StatRow('Track ID', song.youtubeVideoId),
+                  _StatRow('Playback Speed', '${playerManager.playbackSpeed}x'),
+                  _StatRow(
+                    'Crossfade',
+                    playerManager.crossfadeSeconds == 0
+                        ? 'Off'
+                        : '${playerManager.crossfadeSeconds}s',
+                  ),
+                  _StatRow(
+                    'Skip Silence',
+                    playerManager.skipSilence ? 'On' : 'Off',
+                  ),
+                  _StatRow(
+                    'Lyrics',
+                    playerManager.lyrics.isSynced
+                        ? (playerManager.lyrics.syncedLines.any(
+                                (line) => line.words.isNotEmpty,
+                              )
+                              ? 'Word-synced'
+                              : 'Line-synced')
+                        : (playerManager.lyrics.isEmpty
+                              ? 'Unavailable'
+                              : 'Plain'),
+                  ),
+                  _StatRow(
+                    'Transport',
+                    song.isAsset
+                        ? 'Local Asset WAV'
+                        : (isOffline
+                              ? 'Offline audio'
+                              : (song.isLiveRadio
+                                    ? 'Live Radio Stream'
+                                    : (song.isLocalDevice
+                                          ? 'MediaStore Local'
+                                          : 'HTTPS Stream'))),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -802,16 +911,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                             TrackDownloadButton(song: song),
                             _UtilityButton(
-                              icon: Icons.tune_rounded,
-                              label: 'Settings',
-                              active: false,
-                              accent: Colors.white,
+                              icon: Icons.high_quality_outlined,
+                              label: 'Quality',
+                              active: true,
+                              accent: playerManager.artworkColors.primary,
                               onTap: () {
                                 AppHaptics().tabTap();
-                                Navigator.of(context, rootNavigator: true).push(
-                                  MaterialPageRoute<void>(
-                                      builder: (_) => const SettingsScreen()),
-                                );
+                                _showQualitySheet(playerManager);
                               },
                             ),
                             _UtilityButton(
@@ -821,7 +927,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               accent: Colors.white,
                               onTap: () {
                                 AppHaptics().tabTap();
-                                _showStatsSheet(context, playerManager, song);
+                                _showTrackInfo(context, playerManager, song);
                               },
                             ),
                           ],
@@ -1000,7 +1106,6 @@ class _StatRow extends StatelessWidget {
             child: Text(
               value,
               textAlign: TextAlign.right,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w600,

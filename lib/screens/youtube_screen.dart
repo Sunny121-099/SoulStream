@@ -14,9 +14,10 @@ import '../widgets/sweet_buttons.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
-  const YouTubeScreen({super.key, this.searchRequest, this.onBack});
+  const YouTubeScreen({super.key, this.searchRequest, this.searchFocus, this.onBack});
 
   final ValueNotifier<String?>? searchRequest;
+  final FocusNode? searchFocus;
   final VoidCallback? onBack;
 
   @override
@@ -414,6 +415,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                   builder: (context, value, _) {
                     return TextField(
                       controller: _inputController,
+                      focusNode: widget.searchFocus,
                       style: const TextStyle(color: Colors.white),
                       textInputAction: TextInputAction.search,
                       onChanged: _onQueryChanged,
