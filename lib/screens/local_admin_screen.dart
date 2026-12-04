@@ -11,39 +11,54 @@ import 'gemini_activity_screen.dart';
 class LocalAdminTile extends StatelessWidget {
   const LocalAdminTile({super.key});
 
-  static bool get available =>
-      kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static const _channel = MethodChannel('com.soulstream.app/local_audio');
+  static final _available = _loadAvailability();
+
+  static Future<bool> _loadAvailability() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isLocalAdminAvailable') == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   Future<void> _unlock(BuildContext context) async {
-    const channel = MethodChannel('com.soulstream.app/local_audio');
-    var trusted = false;
     try {
-      trusted = await channel.invokeMethod<bool>('unlockLocalAdmin') == true;
-    } on PlatformException {
-      trusted = false;
-    } on MissingPluginException {
-      trusted = false;
-    }
-    if (!context.mounted) return;
-    if (!trusted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Admin access requires your Android screen lock.')),
+      final trusted = await _channel.invokeMethod<bool>('unlockLocalAdmin');
+      if (trusted != true || !context.mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => const _LocalAdminScreen()),
       );
+    } on PlatformException catch (error) {
+      if (!context.mounted) return;
+      final message = error.code == 'no_device_lock'
+          ? 'Set an Android screen lock to use Admin.'
+          : 'Android couldn’t open the Admin unlock screen.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } on MissingPluginException {
       return;
     }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const _LocalAdminScreen()),
-    );
   }
 
   @override
-  Widget build(BuildContext context) => ListTile(
-        leading: const Icon(Icons.admin_panel_settings_outlined),
-        title: const Text('Admin'),
-        subtitle: const Text('Device and app diagnostics'),
-        onTap: () => _unlock(context),
-      );
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: _available,
+      builder: (context, snapshot) => snapshot.data == true
+          ? ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Admin'),
+              subtitle: const Text('Device and app diagnostics'),
+              onTap: () => _unlock(context),
+            )
+          : const SizedBox.shrink(),
+    );
+  }
 }
 
 class _LocalAdminScreen extends StatelessWidget {

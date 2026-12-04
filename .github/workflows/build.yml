@@ -37,10 +37,39 @@ jobs:
       - name: Run Tests
         run: flutter test
 
+      - name: Prepare release signing
+        id: signing
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s\n' '::warning::Release signing is unconfigured. The APK will be available as a build artifact.'
+            exit 0
+          fi
+          umask 077
+          keyfile="$RUNNER_TEMP/soulstream-release.keystore"
+          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
+          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
+          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+
       - name: Build APK
         env:
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
-        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
+          SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
+          SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+        run: >
+          flutter build apk --release --build-name=1.0.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
+          --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
+          --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -49,7 +78,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: steps.signing.outputs.ready == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}

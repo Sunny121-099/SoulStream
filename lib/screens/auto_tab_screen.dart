@@ -47,6 +47,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
   SoulAiRecommendationPlan? _plan;
   final Map<String, List<YouTubeVideoItem>> _sections = {};
   int _lastActivationCount = -1;
+  (String, int, String, String)? _environment;
 
   @override
   void initState() {
@@ -82,12 +83,26 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
     final value = widget.activationTrigger?.value ?? 0;
     if (value == _lastActivationCount) return;
     _lastActivationCount = value;
-    unawaited(_curateAll(promptPermission: true));
+    _onEnvironmentChanged();
   }
 
   void _onEnvironmentChanged() {
     if (!mounted) return;
+    if (!_loading && _environment != _environmentKey()) {
+      unawaited(_curateAll(promptPermission: false));
+      return;
+    }
     setState(() {});
+  }
+
+  (String, int, String, String) _environmentKey() {
+    final weather = _resolvedWeather();
+    return (
+      weather.cityName,
+      weather.weatherCode,
+      weather.placeType.name,
+      WeatherData.fineTimeSlot(_atmosphere.effectiveClock()),
+    );
   }
 
   WeatherData _resolvedWeather() {
@@ -140,6 +155,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
 
       final clock = _atmosphere.effectiveClock();
       final weather = _resolvedWeather();
+      _environment = _environmentKey();
       final effect = weather.effectType(clock);
 
       final personalized = _player.personalizedRecommendations;

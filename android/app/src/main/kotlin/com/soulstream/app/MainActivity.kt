@@ -29,8 +29,17 @@ class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
     private val permissionRequestCode = 4109
     private val adminCredentialRequestCode = 4110
+    private val playbackPulseRequestCode = 4111
     private var pendingScanResult: MethodChannel.Result? = null
     private var adminCredentialResult: MethodChannel.Result? = null
+    private val updateDownloads by lazy { AppUpdateDownloads(this) }
+    private val playbackPulse = PlaybackPulse()
+    private var playbackPulsePermission: MethodChannel.Result? = null
+
+    override fun onDestroy() {
+        playbackPulse.release()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +86,40 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getAppVersion" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
+                    "allowPlaybackPulse" -> {
+                        val permission = Manifest.permission.RECORD_AUDIO
+                        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(true)
+                        } else if (playbackPulsePermission == null) {
+                            playbackPulsePermission = result
+                            ActivityCompat.requestPermissions(this, arrayOf(permission), playbackPulseRequestCode)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "playbackPulse" -> {
+                        val level = runCatching { playbackPulse.read(call.argument<Int>("sessionId") ?: 0) }.getOrDefault(0.0)
+                        result.success(level)
+                    }
+                    "startAppUpdate", "appUpdateStatus", "installAppUpdate" -> {
+                        try {
+                            when (call.method) {
+                                "startAppUpdate" -> {
+                                    updateDownloads.start(call.argument<String>("url").orEmpty())
+                                    result.success(null)
+                                }
+                                "appUpdateStatus" -> result.success(updateDownloads.status())
+                                else -> {
+                                    updateDownloads.install()
+                                    result.success(null)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            result.error("app_update", "Could not complete the update action.", null)
+                        }
+                    }
+                    "isLocalAdminAvailable" -> result.success(isLocalAdminAvailable())
                     "unlockLocalAdmin" -> unlockLocalAdmin(result)
                     "scanLocalAudio" -> handleScanLocalAudio(result)
                     "getDownloadsDir" -> {
@@ -210,16 +253,20 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun isLocalAdminAvailable(): Boolean {
+        val debugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return debugBuild || BuildConfig.LOCAL_ADMIN_ENABLED
+    }
+
     @Suppress("DEPRECATION")
     private fun unlockLocalAdmin(result: MethodChannel.Result) {
-        val debugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (!debugBuild || adminCredentialResult != null) {
+        if (!isLocalAdminAvailable() || adminCredentialResult != null) {
             result.success(false)
             return
         }
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard == null || !keyguard.isDeviceSecure) {
-            result.success(false)
+            result.error("no_device_lock", "Set a screen lock in Android Settings.", null)
             return
         }
         val confirmation = keyguard.createConfirmDeviceCredentialIntent(
@@ -254,6 +301,10 @@ class MainActivity : AudioServiceActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == playbackPulseRequestCode) {
+            playbackPulsePermission?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            playbackPulsePermission = null
+        }
         if (requestCode == permissionRequestCode) {
             val result = pendingScanResult
             pendingScanResult = null

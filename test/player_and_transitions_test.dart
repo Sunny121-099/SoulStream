@@ -212,8 +212,8 @@ void main() {
       }
 
       expect(ctrl.value, closeTo(1.0, 0.001));
-      expect(find.byTooltip('Minimize player'), findsOneWidget);
-      expect(find.text('This phone'), findsOneWidget);
+      expect(find.byTooltip('Minimize player'), findsNothing);
+      expect(find.text('This phone'), findsNothing);
       expect(find.text('Lyrics'), findsOneWidget);
 
       // Toggle Lyrics inside expanded player and confirm lyrics panel actually mounts
@@ -224,7 +224,7 @@ void main() {
 
       // Perform a small downward drag (~4%) that snaps back to 1.0:
       // Lyrics state MUST remain intact (no mid-morph parent/Stack teardown).
-      await tester.drag(find.byTooltip('Minimize player'), const Offset(0, 28));
+      await tester.drag(find.byKey(const ValueKey('player_drag_handle')), const Offset(0, 28));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(ctrl.value, closeTo(1.0, 0.001));
@@ -236,8 +236,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.text('No lyrics available for this track.'), findsNothing);
 
-      // Tap minimize button to collapse full -> mini synchronously
-      await tester.tap(find.byTooltip('Minimize player'));
+      await tester.drag(find.byKey(const ValueKey('player_drag_handle')), const Offset(0, 320));
       await tester.pump();
       for (final ms in [40, 80, 120, 160, 220, 300]) {
         await tester.pump(Duration(milliseconds: ms));
@@ -256,7 +255,7 @@ void main() {
       expect(ctrl.value, closeTo(1.0, 0.001));
 
       // Drag down on full player -> reduces back to mini
-      await tester.drag(find.byTooltip('Minimize player'), const Offset(0, 320));
+      await tester.drag(find.byKey(const ValueKey('player_drag_handle')), const Offset(0, 320));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(ctrl.value, closeTo(0.0, 0.001));
@@ -292,6 +291,14 @@ void main() {
           tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
       expect(identical(homeElementBefore, homeElementAfter), isTrue);
 
+      await tester.drag(find.byTooltip('Home'), const Offset(-150, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.byType(IndiaExploreScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Home'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+
       // Verify PlayerSheetController attached properly and expanding/collapsing
       // the full player preserves background deck state without reparenting.
       expect(PlayerSheetController.instance.isAttached, isTrue);
@@ -317,9 +324,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byTooltip('Minimize player'), findsOneWidget);
+      expect(find.byTooltip('Minimize player'), findsNothing);
 
-      await tester.tap(find.byTooltip('Minimize player'));
+      await tester.drag(find.byKey(const ValueKey('player_drag_handle')), const Offset(0, 320));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
       final homeElementAfterMorph =

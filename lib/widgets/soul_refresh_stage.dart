@@ -19,7 +19,7 @@ class SoulRefreshController extends ChangeNotifier {
   int _comboCount = 0;
   String _statusText = '';
 
-  static const double triggerDistance = 104.0;
+  static const double triggerDistance = 136.0;
   static const double stageExpandedHeight = 136.0;
   static const double maxPullDistance = 176.0;
 

@@ -7,7 +7,6 @@ import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
-import '../widgets/audio_quality_tile.dart';
 import '../widgets/sweet_buttons.dart';
 import '../widgets/track_download_button.dart';
 import '../widgets/track_slider.dart';
@@ -346,58 +345,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  void _showAudioTweaks(BuildContext context, PlayerManager playerManager) {
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: const Color(0xFF12121A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    'Audio & Output',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                ListTile(
-                  leading: const Icon(
-                    Icons.speaker_group_outlined,
-                    color: Colors.white70,
-                  ),
-                  title: const Text(
-                    'This phone',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                  subtitle: Text(
-                    'Active playback (${playerManager.playbackSpeed}x speed)',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                ),
-                const AudioQualityTile(),
-                const AudioQualityTile(forDownloads: true),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
@@ -504,6 +451,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: Column(
               children: [
                 GestureDetector(
+                  key: const ValueKey('player_drag_handle'),
                   behavior: HitTestBehavior.translucent,
                   onVerticalDragStart: widget.onHeaderDragStart,
                   onVerticalDragUpdate:
@@ -524,44 +472,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                           ),
                         ),
                       ),
-                      Row(
-                        children: [
-                          IconButton(
-                            tooltip: 'Minimize player',
-                            style: IconButton.styleFrom(
-                              backgroundColor: Colors.black.withValues(alpha: 0.38),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.14),
-                              ),
-                            ),
-                            onPressed: () {
-                              AppHaptics().tabTap();
-                              if (widget.onCollapse != null) {
-                                widget.onCollapse!();
-                              } else {
-                                Navigator.of(context).pop();
-                              }
-                            },
-                            icon: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                          ),
-                          Expanded(
-                            child: Center(
-                              child: _QueueHeading(
-                                title: playerManager.queueTitle,
-                                active: isPlaying && !playerManager.isBuffering,
-                                onTap: () {
-                                  AppHaptics().tabTap();
-                                  _showQueueSheet(context, playerManager);
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 44),
-                        ],
+                      Center(
+                        child: _QueueHeading(
+                          title: playerManager.queueTitle,
+                          active: isPlaying && !playerManager.isBuffering,
+                          onTap: () {
+                            AppHaptics().tabTap();
+                            _showQueueSheet(context, playerManager);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -747,44 +666,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   )
                 else ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
-                    child: Row(
-                      children: [
-                        Text(
-                          playerManager.streamSource?.isNotEmpty == true
-                              ? playerManager.streamSource!
-                              : 'This phone',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.84),
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const Spacer(),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            AppHaptics().tabTap();
-                            _showAudioTweaks(context, playerManager);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.speaker_group_outlined,
-                              size: 20,
-                              color: Colors.white.withValues(alpha: 0.85),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (context, position, _) => Column(
                       children: [
                         TrackSlider(
+                          readPulse: () => playerManager.beatWaveLevel,
                           key: ValueKey(song.id),
                           position: position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue),
                           maximum: maxSliderValue,
@@ -841,7 +728,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                       onPressed: playerManager.playPrevious,
                     ),
                     IconButton(
-                      tooltip: playerManager.isBuffering
+                      tooltip: playerManager.isWaitingToRetry
+                          ? 'Cancel retry'
+                          : playerManager.isBuffering
                           ? 'Buffering'
                           : isPlaying ? 'Pause' : 'Play',
                       iconSize: 56,
@@ -854,7 +743,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   child: CircularProgressIndicator(
                                       strokeWidth: 3, color: Colors.white),
                                 )
-                              : Icon(isPlaying
+                              : Icon(isPlaying || playerManager.isWaitingToRetry
                                   ? Icons.pause_rounded
                                   : Icons.play_arrow_rounded,
                                   color: Colors.white),
@@ -912,15 +801,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                           },
                         ),
                             TrackDownloadButton(song: song),
-                            if (song.isYouTubeMusic)
-                              _UtilityButton(
-                                icon: Icons.high_quality_outlined,
-                                label: 'Quality',
-                                active: false,
-                                accent: Colors.white,
-                                onTap: () =>
-                                    _showAudioTweaks(context, playerManager),
-                              ),
                             _UtilityButton(
                               icon: Icons.tune_rounded,
                               label: 'Settings',
@@ -1182,14 +1062,13 @@ class _QueueHeadingState extends State<_QueueHeading>
       widget.title,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
     );
     return TextButton(
       onPressed: widget.onTap,
       style: TextButton.styleFrom(
-        foregroundColor: Colors.white.withValues(alpha: 0.88),
-        backgroundColor: Colors.black.withValues(alpha: 0.36),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        foregroundColor: Colors.white60,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
       ),
       child: Semantics(
         hint: 'Open queue',
@@ -1206,11 +1085,11 @@ class _QueueHeadingState extends State<_QueueHeading>
                         begin: Alignment(offset, 0),
                         end: Alignment(offset + 2, 0),
                         colors: const [
-                          Color(0xB8FFFFFF),
-                          Color(0xB8FFFFFF),
+                          Color(0x83FFFFFF),
+                          Color(0x83FFFFFF),
                           Colors.white,
-                          Color(0xB8FFFFFF),
-                          Color(0xB8FFFFFF),
+                          Color(0x83FFFFFF),
+                          Color(0x83FFFFFF),
                         ],
                         stops: const [0, 0.33, 0.5, 0.67, 1],
                         tileMode: TileMode.repeated,

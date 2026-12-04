@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/lyrics_appearance.dart';
 import 'local_admin_screen.dart';
@@ -10,6 +11,7 @@ import '../services/audio_sources.dart';
 import '../services/player_manager.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
+import '../widgets/app_update_tile.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
 import '../widgets/samsung_weather_canvas.dart';
@@ -89,7 +91,7 @@ class SettingsScreen extends StatelessWidget {
                     color: Colors.white),
                 title: const Text('Data saver',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Prefer cached audio when available',
+                subtitle: const Text('Use lower-bitrate audio and skip preloading',
                     style: TextStyle(color: Colors.white54)),
                 value: player.dataSaverMode,
                 onChanged: (_) => player.toggleDataSaverMode(),
@@ -281,7 +283,7 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: player.setPersonalizedRecommendations,
               ),
               const ListeningContextSettings(),
-              if (LocalAdminTile.available) const LocalAdminTile(),
+              const LocalAdminTile(),
             ]),
             _section(context, 'APPEARANCE & WEATHER', [
               ListTile(
@@ -383,6 +385,23 @@ class SettingsScreen extends StatelessWidget {
                 value: atmosphere.multiWaveSlider,
                 onChanged: atmosphere.setMultiWaveSlider,
               ),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                SwitchListTile(
+                  secondary: const Icon(Icons.graphic_eq_rounded),
+                  title: const Text('Beat-reactive waves'),
+                  subtitle: const Text(
+                    'Use this app’s playback signal. Android calls this permission Microphone.',
+                  ),
+                  value: player.beatWaves,
+                  onChanged: (value) async {
+                    final enabled = await player.setBeatWaves(value);
+                    if (!enabled && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Android permission is needed for beat-reactive waves.'),
+                      ));
+                    }
+                  },
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.sentiment_satisfied_alt_outlined,
                     color: Colors.white),
@@ -395,6 +414,8 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: atmosphere.setFunnyErrors,
               ),
             ]),
+            if (AppUpdateTile.available)
+              _section(context, 'APP', [const AppUpdateTile()]),
           ],
         ),
       ),

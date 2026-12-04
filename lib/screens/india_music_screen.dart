@@ -174,7 +174,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<YouTubeVideoItem> _contextCandidates = const [];
   List<String> _contextArtists = const [];
   Set<String> _contextHeardTracks = const {};
-  static const _cacheKey = 'home_shelves_cache_v3';
+  static const _cacheKey = 'home_shelves_cache_v4';
   static const _cacheFreshness = Duration(minutes: 15);
   static const _cacheMaxAge = Duration(hours: 24);
   static _HomeShelves? _memoryShelves;
@@ -187,7 +187,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   (bool, int, String?, int)? _lastRecSig;
   var _time = _ListeningTime.now();
   late final Timer _clock;
-  Timer? _recommendationRefresh;
+  (String, int, String)? _weatherContext;
+  bool _refreshing = false;
   var _request = 0;
   var _signedIn = false;
   var _refreshCount = 0;
@@ -211,9 +212,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _player.addListener(_updateRecommendations);
     _auth.addListener(_onAuthChanged);
     _listeningContext.addListener(_contextChanged);
+    WeatherAtmosphere.instance.addListener(_onWeatherChanged);
     RecommendationCopy.instance.addListener(_copyChanged);
     _lifecycle = AppLifecycleListener(onResume: () {
-      _contextChanged();
       unawaited(WeatherAtmosphere.instance.refresh());
     });
     _shelves.then((_) {
@@ -236,7 +237,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   @override
   void dispose() {
     _clock.cancel();
-    _recommendationRefresh?.cancel();
+    WeatherAtmosphere.instance.removeListener(_onWeatherChanged);
     _lifecycle.dispose();
     _listeningContext.removeListener(_contextChanged);
     RecommendationCopy.instance.removeListener(_copyChanged);
@@ -317,21 +318,34 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     }
     if (listEquals(artists, _artists)) return;
     _artists = artists;
-    _recommendationRefresh?.cancel();
-    _recommendationRefresh = Timer(const Duration(seconds: 12), () {
-      if (mounted) unawaited(_refresh());
-    });
+  }
+
+  void _onWeatherChanged() {
+    final weather = WeatherAtmosphere.instance.effectiveWeather();
+    final context = weather == null
+        ? null
+        : (weather.cityName, weather.weatherCode, weather.placeType.name);
+    if (context == _weatherContext) return;
+    _weatherContext = context;
+    _contextSeedTime = null;
+    _contextChanged();
   }
 
   Future<void> _refresh({bool rotate = false}) async {
+    if (_refreshing) return;
+    _refreshing = true;
     if (rotate) _refreshCount++;
     unawaited(WeatherAtmosphere.instance.refresh(force: true));
     final nextShelves = _fetchShelves();
     setState(() {
       _shelves = nextShelves;
     });
-    await nextShelves;
-    if (mounted) _warmLeadingTrack();
+    try {
+      await nextShelves;
+      if (mounted) _warmLeadingTrack();
+    } finally {
+      _refreshing = false;
+    }
   }
 
   void _warmLeadingTrack() {
@@ -517,10 +531,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final personalized = _player.personalizedRecommendations;
     final taste = personalized ? _listeningContext.preferredArtists : const <String>[];
     final seedKey = (situation.catalogHint, personalized, situation.powerSaver, taste.join(','));
-    if (_contextSeedTime == null ||
-        _contextSeedKey != seedKey ||
-        situation.now.difference(_contextSeedTime!) >=
-            const Duration(minutes: 20)) {
+    if (_contextSeedTime != null && _contextSeedKey == seedKey) return;
+    {
       final accountHistory =
           personalized ? shelves.accountTaste : const <YouTubeVideoItem>[];
       final artistCounts = <String, int>{};
@@ -696,19 +708,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final accountHistory = await ytmHistoryFuture;
     final accountLikes = await ytmLikedFuture;
 
-    final seedArtists = <String>{
-      ...artistSeeds,
-      for (final track in [...accountLikes, ...accountHistory].take(12))
-        if (track.channelTitle.trim().isNotEmpty &&
-            track.channelTitle != 'YouTube Music')
-          track.channelTitle.trim(),
-    }.take(3).toList();
-
     final results = await Future.wait([
       _catalog.searchCatalog(discoveryQuery),
       _catalog.searchCatalog(forgottenQuery),
-      _catalog.searchCatalog('YouTube Music quick picks India'),
-      for (final artist in seedArtists) _catalog.searchCatalog('$artist songs'),
     ]);
     final ytmHome = await ytmHomeFuture;
     final songMixes = await mixesFuture;
@@ -729,17 +731,16 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final used =
         trendingForYou.take(10).map((track) => track.videoId).toSet();
 
-    // Quick picks: tracks the user loves & plays repeatedly + YTM likes/history.
+    final quickShelf = ytmHome.where((shelf) =>
+        shelf.title.trim().toLowerCase() == 'quick picks').firstOrNull;
     final quickSeen = <String>{};
     final quickPicks = <YouTubeVideoItem>[
       for (final song in _player.mostPlayedLovedSongs)
         if (quickSeen.add(song.youtubeVideoId)) YouTubeVideoItem.fromSong(song),
       for (final track in [...accountLikes, ...accountHistory])
         if (quickSeen.add(track.videoId)) track,
-      for (final track in results[2].items)
-        if (quickPicksLengthOk(quickSeen) &&
-            !used.contains(track.videoId) &&
-            quickSeen.add(track.videoId))
+      for (final track in quickShelf?.items ?? const <YouTubeVideoItem>[])
+        if (!used.contains(track.videoId) && quickSeen.add(track.videoId))
           track,
     ].take(12).toList(growable: false);
 
@@ -755,24 +756,15 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     ].take(10).toList();
 
     final heard = _player.history.map((song) => song.youtubeVideoId).toSet();
-    final personal = <YouTubeVideoItem>[];
-    final recommendations =
-        results.skip(3).map((shelf) => shelf.items).toList();
-    final seen = <String>{
-      ...heard,
-      ...used,
-      ...forgottenFavorites.map((track) => track.videoId),
-    };
-    for (var index = 0; index < 10; index++) {
-      for (final tracks in recommendations) {
-        if (index < tracks.length && seen.add(tracks[index].videoId)) {
-          personal.add(tracks[index]);
-        }
-      }
-    }
-    if (personal.isEmpty && ranked.isNotEmpty) {
-      personal.addAll(ranked.skip(4).take(8));
-    }
+    final personalShelves = _signedIn
+        ? ytmHome.where((shelf) => _personalTitle.hasMatch(shelf.title)).toSet()
+        : <YouTubeHomeShelf>{};
+    final personalIds = <String>{};
+    final personal = [
+      for (final shelf in personalShelves)
+        for (final track in shelf.items)
+          if (personalIds.add(track.videoId)) track,
+    ].take(10).toList();
 
     // Keep the song that sourced each discovery for its caption.
     final loveSeeds = <YouTubeVideoItem>[
@@ -815,7 +807,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     }
 
     return (
-      ytmHome: ytmHome.where((shelf) => shelf != trendingShelf).take(8).toList(),
+      ytmHome: ytmHome
+          .where((shelf) => shelf != trendingShelf &&
+              shelf != quickShelf &&
+              !personalShelves.contains(shelf))
+          .take(8).toList(),
       trendingForYou: trendingForYou,
       forgottenFavorites: forgottenFavorites,
       songMixes: songMixes,
@@ -829,7 +825,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     );
   }
 
-  bool quickPicksLengthOk(Set<String> seen) => seen.length < 10;
+  static final _personalTitle = RegExp(
+    r'^(?:made for you|recommended for you|mixed for you|because you (?:listened|like)|picked for you|your (?:mixes|supermix))',
+    caseSensitive: false,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -969,6 +968,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       BuildContext context, String title, List<YouTubeVideoItem> tracks,
       {bool featured = false}) {
     if (tracks.isEmpty) return const SizedBox.shrink();
+    final visibleTracks = tracks.take(10).toList(growable: false);
     final width = featured ? 200.0 : 146.0;
     final height = featured ? 248.0 : 146.0;
     return Padding(
@@ -976,23 +976,17 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  color: Colors.white,
-                ),
-          ),
+          _shelfHeading(context, title, () =>
+              visibleTracks.map((track) => track.toSong()).toList()),
           const SizedBox(height: 12),
           SizedBox(
             height: featured ? height : height + 78,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: tracks.length.clamp(0, 10),
+              itemCount: visibleTracks.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
-                final track = tracks[index];
+                final track = visibleTracks[index];
                 if (featured) {
                   return SizedBox(
                     width: width,
@@ -1240,19 +1234,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   Widget _discoverShelf(BuildContext context, List<_DiscoverPick> picks) {
     if (picks.isEmpty) return const SizedBox.shrink();
+    final queue = picks.map((pick) => pick.track.toSong()).toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(bottom: 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Discover',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                  color: Colors.white,
-                ),
-          ),
+          _shelfHeading(context, 'Discover', () => queue),
           const SizedBox(height: 12),
           SizedBox(
             height: 222,
@@ -1262,8 +1250,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
                 final pick = picks[index];
-                final queue =
-                    picks.map((e) => e.track.toSong()).toList(growable: false);
                 return SizedBox(
                   width: 152,
                   child: InkWell(
@@ -1340,6 +1326,31 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _shelfHeading(
+      BuildContext context, String title, List<Song> Function() songs) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                  color: Colors.white,
+                ),
+          ),
+        ),
+        TextButton(
+          onPressed: () {
+            final queue = songs();
+            _player.playSong(queue.first, queue: queue, queueTitle: title);
+          },
+          child: const Text('Play all'),
+        ),
+      ],
     );
   }
 

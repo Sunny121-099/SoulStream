@@ -42,6 +42,8 @@ class AudioSources extends ChangeNotifier {
   late final Future<void> ready;
   static const _streamKey = 'soulstream_stream_quality';
   static const _downloadKey = 'soulstream_download_quality';
+  static const _addonUrl = String.fromEnvironment('SOULSTREAM_SPOTIFLAC_URL');
+  static const _hifiUrl = String.fromEnvironment('SOULSTREAM_HIFI_URL');
   final _endpoints = <AudioEndpoint, Uri>{};
   AudioQuality _streamQuality = AudioQuality.high;
   AudioQuality _downloadQuality = AudioQuality.high;
@@ -80,7 +82,11 @@ class AudioSources extends ChangeNotifier {
       _downloadQuality = AudioQuality.low;
     }
     for (final type in AudioEndpoint.values) {
-      final uri = parseEndpoint(prefs.getString(type.key) ?? '');
+      final builtIn = switch (type) {
+        AudioEndpoint.spotiflac => _addonUrl,
+        AudioEndpoint.tidal => _hifiUrl,
+      };
+      final uri = parseEndpoint(prefs.getString(type.key) ?? builtIn);
       if (uri != null) _endpoints[type] = uri;
     }
     notifyListeners();
@@ -103,7 +109,7 @@ class AudioSources extends ChangeNotifier {
     await ready;
     final prefs = await SharedPreferences.getInstance();
     if (uri == null) {
-      await prefs.remove(type.key);
+      await prefs.setString(type.key, '');
       _endpoints.remove(type);
     } else {
       await prefs.setString(type.key, uri.toString());
@@ -136,36 +142,47 @@ class AudioSources extends ChangeNotifier {
           (lookupBudget ?? const Duration(days: 1)) - elapsed.elapsed;
       if (remaining <= Duration.zero) return Future.value(const {});
       return _get(client, endpoint, path, query,
-          remaining < lookupTimeout ? remaining : lookupTimeout);
+          remaining < lookupTimeout ? remaining : lookupTimeout,
+          queuedPlayback: path.first == 'track');
     }
 
     final query = '${song.title} ${song.artist}';
     final seen = <Uri>{};
     try {
+      final tidalSearch = tidal == null
+          ? null
+          : read(tidal, ['search', ''], {'s': query, 'limit': '15'});
       if (addon != null && quality == AudioQuality.high) {
         final data = await read(addon, ['search'], {'q': query});
         final tracks = _matchingTracks(data['tracks'], song);
-        for (final provider in ['qobuz', 'tidal']) {
+        for (final provider in ['qobuz', 'tidal', 'amazon']) {
           final track = tracks
               .where((track) => track['id'].toString().startsWith('$provider:'))
               .firstOrNull;
           if (track == null) continue;
           // The add-on's "low" value is CD-quality FLAC.
-          final tiers = provider == 'qobuz' ? ['lossless', 'low'] : ['low'];
+          final tiers = switch (provider) {
+            'qobuz' => ['lossless', 'low'],
+            'tidal' => ['low'],
+            _ => ['lossless'],
+          };
           for (final tier in tiers) {
             final result = await read(
                 addon, ['stream', track['id'].toString()], {'quality': tier});
-            if (result['encrypted'] == true) continue;
-            final audio = _audio(
-                result, provider == 'qobuz' ? 'Qobuz' : 'TIDAL', quality);
+            if (result['encrypted'] == true || result['drm'] == true) continue;
+            final source = switch (provider) {
+              'qobuz' => 'Qobuz',
+              'tidal' => 'TIDAL',
+              _ => 'Amazon Music',
+            };
+            final audio = _audio(result, source, quality);
             if (audio != null && seen.add(audio.uri)) yield audio;
           }
         }
       }
 
       if (tidal == null) return;
-      final search = _map((await read(
-          tidal, ['search', ''], {'s': query, 'limit': '15'}))['data']);
+      final search = _map((await tidalSearch)?['data']);
       final matches = _matchingTracks(
           search['items'] ?? _map(search['tracks'])['items'], song);
       final id = matches.firstOrNull?['id'].toString() ?? '';
@@ -203,7 +220,8 @@ class AudioSources extends ChangeNotifier {
   }
 
   Future<Map> _get(http.Client client, Uri endpoint, List<String> path,
-      Map<String, String> query, Duration timeout) async {
+      Map<String, String> query, Duration timeout,
+      {required bool queuedPlayback}) async {
     final uri = endpoint.replace(
       pathSegments: [
         ...endpoint.pathSegments.where((p) => p.isNotEmpty),
@@ -211,13 +229,49 @@ class AudioSources extends ChangeNotifier {
       ],
       queryParameters: query,
     );
+    Uri? pending;
+    final elapsed = Stopwatch()..start();
     try {
       final response = await client.get(uri).timeout(timeout);
       if (response.statusCode == 200) {
         return _map(jsonDecode(utf8.decode(response.bodyBytes)));
       }
+      if (queuedPlayback && response.statusCode == 202) {
+        final body = _map(jsonDecode(utf8.decode(response.bodyBytes)));
+        final id = body['requestId'];
+        if (id is! String || !RegExp(r'^[a-zA-Z0-9-]{1,80}$').hasMatch(id)) {
+          return const {};
+        }
+        pending = endpoint.replace(pathSegments: [
+          ...endpoint.pathSegments.where((p) => p.isNotEmpty),
+          'playback',
+          'requests',
+          id,
+        ]);
+        var next = response;
+        while (next.statusCode == 202) {
+          final retryAfter =
+              int.tryParse(next.headers['retry-after'] ?? '') ?? 1;
+          final pause = Duration(seconds: retryAfter.clamp(1, 5));
+          if (elapsed.elapsed + pause >= timeout) break;
+          await Future<void>.delayed(pause);
+          next = await client.get(pending).timeout(timeout - elapsed.elapsed);
+        }
+        if (next.statusCode == 200) {
+          pending = null;
+          return _map(jsonDecode(utf8.decode(next.bodyBytes)));
+        }
+      }
     } catch (_) {
       // A failed lookup leaves the backup available.
+    } finally {
+      if (pending != null) {
+        try {
+          await client
+              .delete(pending)
+              .timeout(const Duration(milliseconds: 350));
+        } catch (_) {}
+      }
     }
     return const {};
   }

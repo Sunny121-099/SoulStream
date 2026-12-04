@@ -13,6 +13,7 @@ class TrackSlider extends StatefulWidget {
     required this.enabled,
     required this.onSeek,
     this.accentColor = const Color(0xFFFF526D),
+    this.readPulse,
   });
 
   final double position;
@@ -21,6 +22,7 @@ class TrackSlider extends StatefulWidget {
   final bool enabled;
   final ValueChanged<double> onSeek;
   final Color accentColor;
+  final double Function()? readPulse;
 
   @override
   State<TrackSlider> createState() => _TrackSliderState();
@@ -30,7 +32,7 @@ class _TrackSliderState extends State<TrackSlider>
     with SingleTickerProviderStateMixin {
   late final _phase = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    duration: const Duration(milliseconds: 3400),
   );
   double? _dragPosition;
 
@@ -90,6 +92,7 @@ class _TrackSliderState extends State<TrackSlider>
                     _phase,
                     accent: accent,
                     multiWave: multiWave,
+                    readPulse: widget.readPulse,
                   ),
                 ),
               ),
@@ -184,6 +187,7 @@ class _WaveTrack extends CustomPainter {
     this.phase, {
     required this.accent,
     this.multiWave = true,
+    this.readPulse,
   }) : super(repaint: phase);
 
   final double progress;
@@ -192,6 +196,7 @@ class _WaveTrack extends CustomPainter {
   final Animation<double> phase;
   final Color accent;
   final bool multiWave;
+  final double Function()? readPulse;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -235,13 +240,13 @@ class _WaveTrack extends CustomPainter {
     // Samsung Music layered overlapping translucent mountain ribbon waves
     final softLight = Color.lerp(accent, Colors.white, 0.42)!;
     final pastelPeak = Color.lerp(accent, const Color(0xFFFFD6DE), 0.55)!;
-    final ampScale = wave ? 1.0 : 0.35;
+    final ampScale = wave ? 0.86 + (readPulse?.call() ?? 0) * 0.67 : 0.35;
 
     final ribbonSpecs = multiWave
         ? [
             (wl: 86.0, sp: 1.0, amp: 10.5 * ampScale, phaseOff: 0.2, color: pastelPeak.withValues(alpha: 0.36)),
-            (wl: 62.0, sp: 1.5, amp: 8.6 * ampScale, phaseOff: 1.9, color: softLight.withValues(alpha: 0.48)),
-            (wl: 48.0, sp: 2.0, amp: 7.2 * ampScale, phaseOff: 3.6, color: accent.withValues(alpha: 0.62)),
+            (wl: 62.0, sp: 2.0, amp: 8.6 * ampScale, phaseOff: 1.9, color: softLight.withValues(alpha: 0.48)),
+            (wl: 48.0, sp: 3.0, amp: 7.2 * ampScale, phaseOff: 3.6, color: accent.withValues(alpha: 0.62)),
           ]
         : [
             (wl: 56.0, sp: 1.0, amp: 7.5 * ampScale, phaseOff: 0.0, color: accent.withValues(alpha: 0.56)),

@@ -242,7 +242,7 @@ class YouTubeApiService {
         final items = extractShelfItems(carousel['contents']);
         if (items.isNotEmpty) {
           shelves.add(YouTubeHomeShelf(
-            title: title.isNotEmpty ? title : 'Recommended for you',
+            title: title.isNotEmpty ? title : 'YouTube Music picks',
             items: items,
           ));
         }
@@ -255,7 +255,7 @@ class YouTubeApiService {
         final items = extractShelfItems(shelf['contents']);
         if (items.isNotEmpty) {
           shelves.add(YouTubeHomeShelf(
-            title: title.isNotEmpty ? title : 'Recommended for you',
+            title: title.isNotEmpty ? title : 'YouTube Music picks',
             items: items,
           ));
         }

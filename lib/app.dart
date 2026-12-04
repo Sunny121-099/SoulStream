@@ -1,22 +1,17 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
-import 'screens/downloads_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
-import 'services/download_service.dart';
-import 'services/local_audio_service.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
@@ -249,6 +244,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     with TickerProviderStateMixin {
   int _currentIndex = 0;
   int? _previousIndex;
+  final _visitedTabs = <int>{0};
+  double _tabSwipeDistance = 0;
   final PlayerManager _playerManager = PlayerManager();
 
   bool _searchOpen = false;
@@ -289,7 +286,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     ..addListener(_onPlayerExpandTick)
     ..addStatusListener((_) => _syncAtmosphereSurface());
 
-  bool _checkedOfflineLaunch = false;
   bool _playerExpanded = false;
 
   void _onPlayerExpandTick() {
@@ -383,6 +379,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     setState(() {
       _previousIndex = _currentIndex;
       _currentIndex = index;
+      _visitedTabs.add(index);
       if (_searchOpen) {
         _searchOpen = false;
         _searchPortalCtrl.reverse();
@@ -397,6 +394,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     }
 
     _syncAtmosphereSurface();
+  }
+
+  Widget _swipeBetweenTabs(Widget child) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => _tabSwipeDistance = 0,
+      onHorizontalDragUpdate: (details) =>
+          _tabSwipeDistance += details.primaryDelta ?? 0,
+      onHorizontalDragEnd: (details) {
+        if (_searchOpen || _playerExpanded) return;
+        final velocity = details.primaryVelocity ?? 0;
+        final motion = _tabSwipeDistance.abs() >= 48
+            ? _tabSwipeDistance
+            : velocity.abs() >= 380 ? velocity : 0.0;
+        if (motion == 0) return;
+        final next = _currentIndex + (motion < 0 ? 1 : -1);
+        if (next >= 0 && next < _tabScrollControllers.length) _selectTab(next);
+      },
+      child: child,
+    );
   }
 
   void _openSearch([String? query]) {
@@ -430,42 +447,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
-  Future<void> _checkOfflineLaunch() async {
-    if (_checkedOfflineLaunch || kIsWeb) return;
-    _checkedOfflineLaunch = true;
-    var offline = false;
-    try {
-      final result = await InternetAddress.lookup('music.youtube.com')
-          .timeout(const Duration(seconds: 2));
-      offline = result.isEmpty;
-    } catch (_) {
-      offline = true;
-    }
-    if (!offline || !mounted) return;
-    final downloads = DownloadService();
-    await downloads.ready;
-    if (!mounted) return;
-    setState(() {
-      _currentIndex = 3; // Library tab housing Downloads & Local Music
-    });
-    _syncAtmosphereSurface();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      if (downloads.downloads.isNotEmpty) {
-        _libraryNav.currentState?.push(
-          MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
-        );
-        return;
-      }
-      final local = await LocalAudioService().scanDeviceMusic();
-      if (local.songs.isNotEmpty && mounted) {
-        _libraryNav.currentState?.push(
-          MaterialPageRoute<void>(builder: (_) => const LocalMusicScreen()),
-        );
-      }
-    });
-  }
-
   @override
   void initState() {
     super.initState();
@@ -477,7 +458,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _rootPageDepth.addListener(_syncAtmosphereSurface);
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _syncAtmosphereSurface());
-    unawaited(_checkOfflineLaunch());
   }
 
   void _onPlayerUpdate() {
@@ -571,14 +551,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _DimensionalTabDeck(
+                  _swipeBetweenTabs(_DimensionalTabDeck(
                     currentIndex: _currentIndex,
                     previousIndex: _previousIndex,
                     animation: _tabPortalCtrl,
                     accentColor: accentColor,
                     paused: _playerExpanded || _searchOpen,
-                    children: tabChildren,
-                  ),
+                    children: [
+                      for (var index = 0; index < tabChildren.length; index++)
+                        _visitedTabs.contains(index)
+                            ? tabChildren[index]
+                            : const SizedBox.shrink(),
+                    ],
+                  )),
                   if (_searchMounted)
                     AnimatedBuilder(
                       animation: _searchPortalCtrl,
@@ -659,10 +644,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   child: WeatherSurfaceFrost(
                     borderRadius: 999,
                     strength: 0.75,
-                    child: _GlassNavDock(
+                    child: _swipeBetweenTabs(_GlassNavDock(
                       selectedIndex: _currentIndex,
                       onSelected: _selectTab,
-                    ),
+                    )),
                   ),
                 ),
                 builder: (context, dockChild) {

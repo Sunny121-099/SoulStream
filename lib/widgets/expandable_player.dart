@@ -611,6 +611,7 @@ class _MiniBarContent extends StatelessWidget {
                     progress: prog,
                     playing: isPlaying,
                     accentColor: waveAccent,
+                    readPulse: () => playerManager.beatWaveLevel,
                   );
                 },
               ),
@@ -670,7 +671,9 @@ class _MiniBarContent extends StatelessWidget {
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints.tightFor(
                               width: 34, height: 34),
-                          tooltip: playerManager.isLoadingTrack
+                          tooltip: playerManager.isWaitingToRetry
+                              ? 'Cancel retry'
+                              : playerManager.isLoadingTrack
                               ? 'Loading track'
                               : isPlaying
                                   ? 'Pause'
@@ -684,7 +687,7 @@ class _MiniBarContent extends StatelessWidget {
                                   ),
                                 )
                               : Icon(
-                                  isPlaying
+                                  isPlaying || playerManager.isWaitingToRetry
                                       ? Icons.pause_rounded
                                       : Icons.play_arrow_rounded,
                                   color: Colors.white,
@@ -734,11 +737,13 @@ class _MiniSamsungWaveRibbon extends StatefulWidget {
     required this.progress,
     required this.playing,
     required this.accentColor,
+    required this.readPulse,
   });
 
   final double progress;
   final bool playing;
   final Color accentColor;
+  final double Function() readPulse;
 
   @override
   State<_MiniSamsungWaveRibbon> createState() => _MiniSamsungWaveRibbonState();
@@ -748,7 +753,7 @@ class _MiniSamsungWaveRibbonState extends State<_MiniSamsungWaveRibbon>
     with SingleTickerProviderStateMixin {
   late final AnimationController _phase = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2200),
+    duration: const Duration(milliseconds: 3400),
   );
 
   @override
@@ -771,6 +776,7 @@ class _MiniSamsungWaveRibbonState extends State<_MiniSamsungWaveRibbon>
         playing: active,
         accent: widget.accentColor,
         phase: _phase,
+        readPulse: widget.readPulse,
       ),
     );
   }
@@ -782,12 +788,14 @@ class _MiniWaveRibbonPainter extends CustomPainter {
     required this.playing,
     required this.accent,
     required this.phase,
+    required this.readPulse,
   }) : super(repaint: phase);
 
   final double progress;
   final bool playing;
   final Color accent;
   final Animation<double> phase;
+  final double Function() readPulse;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -795,11 +803,11 @@ class _MiniWaveRibbonPainter extends CustomPainter {
     final bottom = size.height;
     final soft = Color.lerp(accent, const Color(0xFFFFD8E0), 0.52)!;
     final warm = Color.lerp(accent, const Color(0xFFFFA5B8), 0.32)!;
-    final amp = playing ? 1.0 : 0.45;
+    final amp = playing ? 0.86 + readPulse() * 0.67 : 0.45;
     final layers = [
       (wl: 112.0, sp: 1.0, height: 11.5 * amp, off: 0.4, color: soft.withValues(alpha: 0.38)),
-      (wl: 82.0, sp: 1.6, height: 9.2 * amp, off: 2.1, color: warm.withValues(alpha: 0.56)),
-      (wl: 64.0, sp: 2.0, height: 7.4 * amp, off: 3.9, color: accent.withValues(alpha: 0.78)),
+      (wl: 82.0, sp: 2.0, height: 9.2 * amp, off: 2.1, color: warm.withValues(alpha: 0.56)),
+      (wl: 64.0, sp: 3.0, height: 7.4 * amp, off: 3.9, color: accent.withValues(alpha: 0.78)),
     ];
 
     for (final l in layers) {
