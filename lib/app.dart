@@ -11,12 +11,17 @@ import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/spotify_account_stub.dart'
+    if (dart.library.js_interop) 'screens/spotify_account_web.dart'
+    show resumeSpotifyBrowserSignIn;
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
+import 'services/listening_context.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
 import 'widgets/design_effects.dart';
+import 'widgets/app_update_tile.dart';
 import 'widgets/expandable_player.dart';
 import 'widgets/samsung_weather_canvas.dart';
 
@@ -248,10 +253,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   int? _tabDragTarget;
   final _visitedTabs = <int>{0};
   double _tabSwipeDistance = 0;
+  final _dockPosition = ValueNotifier<double?>(null);
   final PlayerManager _playerManager = PlayerManager();
 
   bool _searchOpen = false;
   bool _searchMounted = false;
+  SoulSearchMode? _searchMode;
   int _homePageDepth = 1;
   final _searchFocus = FocusNode();
   final _soulActivation = ValueNotifier<int>(0);
@@ -289,6 +296,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     ..addStatusListener((_) => _syncAtmosphereSurface());
 
   bool _playerExpanded = false;
+  Timer? _updatePromptTimer;
+  late final AppLifecycleListener _updateLifecycle;
+
+  bool get _canPresentUpdate =>
+      mounted && !_searchOpen && !_playerExpanded &&
+      _rootPageDepth.value == 1 &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _checkPendingUpdate() {
+    if (AppUpdateTile.hasPendingPrompt && _canPresentUpdate) {
+      unawaited(AppUpdateTile.promptIfAvailable(
+        context, canPrompt: () => _canPresentUpdate,
+      ));
+    }
+  }
 
   void _onPlayerExpandTick() {
     final sheet = PlayerSheetController.instance;
@@ -339,6 +361,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
           _searchOpen,
     );
     PlayerSheetController.instance.canExpandInPlace = _rootPageDepth.value <= 1;
+    _checkPendingUpdate();
   }
 
   void _scrollTabToTop(int index) {
@@ -444,6 +467,50 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
   }
 
+  Widget _scrubbableDock() => LayoutBuilder(
+    builder: (context, constraints) {
+      final direction = Directionality.of(context);
+      void move(double x) {
+        final count = _GlassNavDock._tabs.length;
+        final width = math.max(1, constraints.maxWidth - 2 * _GlassNavDock.horizontalPadding);
+        final slot = (x - _GlassNavDock.horizontalPadding) /
+            width * count - 0.5;
+        final index = direction == TextDirection.rtl ? count - 1 - slot : slot;
+        _dockPosition.value = index.clamp(0.0, (count - 1).toDouble());
+      }
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: (details) {
+          _cancelTabPreview();
+          move(details.localPosition.dx);
+        },
+        onHorizontalDragUpdate: (details) => move(details.localPosition.dx),
+        onHorizontalDragCancel: () => _dockPosition.value = null,
+        onHorizontalDragEnd: (_) {
+          final index = _dockPosition.value?.round();
+          _dockPosition.value = null;
+          if (index != null && index != _currentIndex) {
+            AppHaptics().tabTap();
+            _selectTab(index);
+          }
+        },
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_dockPosition, _tabPortalCtrl]),
+          builder: (context, _) => _GlassNavDock(
+            selectedIndex: _currentIndex,
+            previewIndex: _dockPosition.value ??
+                (_tabDragTarget == null ? null : lerpDouble(
+                  _currentIndex, _tabDragTarget, _tabPortalCtrl.value,
+                )),
+            onSelected: _selectTab,
+          ),
+        ),
+      );
+    },
+  );
+
   Future<void> _settleTabSwipe(bool commit) async {
     final target = _tabDragTarget;
     if (target == null) return;
@@ -474,7 +541,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
-  void _openSearch({bool showKeyboard = false}) {
+  void _openSearch({bool showKeyboard = false, SoulSearchMode? mode}) {
     _cancelTabPreview();
     if (showKeyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -485,6 +552,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     setState(() {
       _searchMounted = true;
       _searchOpen = true;
+      _searchMode = mode;
     });
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -519,8 +587,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
     _playerManager.addListener(_onPlayerUpdate);
     _rootPageDepth.addListener(_syncAtmosphereSurface);
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _syncAtmosphereSurface());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncAtmosphereSurface();
+      unawaited(resumeSpotifyBrowserSignIn(context));
+    });
+    _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
+    _updatePromptTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      unawaited(AppUpdateTile.promptIfAvailable(
+        context, canPrompt: () => _canPresentUpdate,
+      ));
+    });
   }
 
   void _onPlayerUpdate() {
@@ -532,6 +610,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
+    _updatePromptTimer?.cancel();
+    _updateLifecycle.dispose();
     PlayerSheetController.instance.detach(
       onExpand: _expandPlayer,
       onCollapse: _collapsePlayer,
@@ -542,6 +622,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _rootPageDepth.removeListener(_syncAtmosphereSurface);
     _playerManager.removeListener(_onPlayerUpdate);
     _searchFocus.dispose();
+    _dockPosition.dispose();
     _soulActivation.dispose();
     for (final c in _tabScrollControllers) {
       c.dispose();
@@ -557,7 +638,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         _homeNav,
         PrimaryScrollController(
           controller: _tabScrollControllers[0],
-          child: IndiaMusicScreen(onSearch: () => _openSearch(showKeyboard: true)),
+          child: IndiaMusicScreen(
+            onSearch: () => _openSearch(showKeyboard: true),
+            onMoodSearch: () => _openSearch(
+              showKeyboard: true, mode: SoulSearchMode.mood,
+            ),
+          ),
         ),
         observer: _homeNavObserver,
       ),
@@ -635,6 +721,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                         child: YouTubeScreen(
                           searchFocus: _searchFocus,
                           onBack: _closeSearch,
+                          preferredMode: _searchOpen ? _searchMode : null,
                         ),
                       ),
                       builder: (context, searchChild) {
@@ -708,16 +795,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   child: WeatherSurfaceFrost(
                     borderRadius: 999,
                     strength: 0.75,
-                    child: _swipeBetweenTabs(AnimatedBuilder(
-                      animation: _tabPortalCtrl,
-                      builder: (context, _) => _GlassNavDock(
-                        selectedIndex: _currentIndex,
-                        previewIndex: _tabDragTarget == null ? null : lerpDouble(
-                          _currentIndex, _tabDragTarget, _tabPortalCtrl.value,
-                        ),
-                        onSelected: _selectTab,
-                      ),
-                    )),
+                    child: _scrubbableDock(),
                   ),
                 ),
                 builder: (context, dockChild) {
@@ -953,6 +1031,7 @@ class _GlassNavDock extends StatelessWidget {
   final int selectedIndex;
   final double? previewIndex;
   final ValueChanged<int> onSelected;
+  static const double horizontalPadding = 8;
 
   static const _tabs = [
     (
@@ -984,7 +1063,8 @@ class _GlassNavDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillAlignX = -1.0 + (2.0 * (previewIndex ?? selectedIndex) / (_tabs.length - 1));
+    final shownIndex = previewIndex ?? selectedIndex;
+    final pillAlignX = -1.0 + (2.0 * shownIndex / (_tabs.length - 1));
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
@@ -992,7 +1072,7 @@ class _GlassNavDock extends StatelessWidget {
           filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
             decoration: BoxDecoration(
               color: const Color(0xC2141418),
               borderRadius: BorderRadius.circular(999),
@@ -1001,7 +1081,7 @@ class _GlassNavDock extends StatelessWidget {
             child: Stack(
               children: [
                 AnimatedAlign(
-                  alignment: Alignment(pillAlignX, 0),
+                  alignment: AlignmentDirectional(pillAlignX, 0),
                   duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
                   curve: Curves.easeOutExpo,
                   child: FractionallySizedBox(

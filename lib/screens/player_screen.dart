@@ -294,19 +294,27 @@ class _PlayerScreenState extends State<PlayerScreen>
               for (final quality in [
                 AudioQuality.low,
                 AudioQuality.high,
-                AudioQuality.lossless,
               ])
                 ListTile(
                   title: Text(quality.streamingLabel),
-                  subtitle: quality == AudioQuality.lossless
-                      ? const Text('Prefer lossless when available')
-                      : null,
                   trailing: quality == sources.streamQuality
                       ? const Icon(Icons.check_rounded)
                       : null,
                   selected: quality == sources.streamQuality,
                   onTap: () => Navigator.pop(context, quality),
                 ),
+              SwitchListTile(
+                title: const Text('Lossless'),
+                subtitle: Text(
+                  player.streamCodec == null
+                      ? 'Use lossless audio when available'
+                      : 'Current stream: ${player.streamCodec}',
+                ),
+                value: sources.streamQuality == AudioQuality.lossless,
+                onChanged: (enabled) => Navigator.pop(
+                  context, enabled ? AudioQuality.lossless : AudioQuality.high,
+                ),
+              ),
             ],
           ),
         ),
@@ -594,158 +602,179 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ],
                   ),
                 ),
-                if (_showLyrics) ...[
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: widget.onHeaderDragStart,
-                    onVerticalDragUpdate:
-                        widget.onHeaderDragUpdate ?? _handleDragUpdate,
-                    onVerticalDragEnd:
-                        widget.onHeaderDragEnd ?? _handleDragEnd,
-                    child: Row(
+                Expanded(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(_showLyrics),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    builder: (context, progress, child) => Opacity(
+                      opacity: progress,
+                      child: Transform.translate(
+                        offset: Offset(0, (1 - progress) * (_showLyrics ? 12 : 7)),
+                        child: child,
+                      ),
+                    ),
+                    child: Column(
                       children: [
-                        ArtworkThumb(song: song, size: 48, borderRadius: 10),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: ShaderMask(
-                            shaderCallback: (bounds) => const LinearGradient(
-                              colors: [
-                                Colors.white,
-                                Colors.white,
-                                Colors.transparent
-                              ],
-                              stops: [0.0, 0.85, 1.0],
-                            ).createShader(bounds),
-                            blendMode: BlendMode.dstIn,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                        if (_showLyrics) ...[
+                          const SizedBox(height: 12),
+                          GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onVerticalDragStart: widget.onHeaderDragStart,
+                            onVerticalDragUpdate:
+                                widget.onHeaderDragUpdate ?? _handleDragUpdate,
+                            onVerticalDragEnd:
+                                widget.onHeaderDragEnd ?? _handleDragEnd,
+                            child: Row(
                               children: [
-                                Text(
-                                  song.title,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.clip,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
+                                ArtworkThumb(song: song, size: 48, borderRadius: 10),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: ShaderMask(
+                                    shaderCallback: (bounds) => const LinearGradient(
+                                      colors: [
+                                        Colors.white,
+                                        Colors.white,
+                                        Colors.transparent
+                                      ],
+                                      stops: [0.0, 0.85, 1.0],
+                                    ).createShader(bounds),
+                                    blendMode: BlendMode.dstIn,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          song.title,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          overflow: TextOverflow.clip,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          song.artist,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          overflow: TextOverflow.clip,
+                                          style: const TextStyle(
+                                            color: Colors.white60,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  song.artist,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.clip,
-                                  style: const TextStyle(
-                                    color: Colors.white60,
-                                    fontSize: 13,
+                                SweetHeartButton(
+                                  isFavorite: isFav,
+                                  inactiveColor: Colors.white,
+                                  onToggle: () => playerManager.toggleFavorite(song),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Expanded(child: _buildLyricsView(playerManager)),
+                        ] else ...[
+                          Expanded(
+                            child: widget.embedded
+                                ? const SizedBox.shrink()
+                                : Center(
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(26),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: accent.withValues(alpha: 0.34),
+                                            blurRadius: 34,
+                                            offset: const Offset(0, 14),
+                                          ),
+                                        ],
+                                      ),
+                                      child: ArtworkThumb(
+                                        song: song,
+                                        size: 280,
+                                        borderRadius: 26,
+                                        iconSize: 92,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          AnimatedSwitcher(
+                            duration: AppHaptics().uiDuration,
+                            switchInCurve: Curves.easeOutExpo,
+                            switchOutCurve: Curves.easeIn,
+                            child: Row(
+                              key: ValueKey(song.id),
+                              children: [
+                                Expanded(
+                                  child: ShaderMask(
+                                    shaderCallback: (bounds) => const LinearGradient(
+                                      colors: [
+                                        Colors.white,
+                                        Colors.white,
+                                        Colors.transparent
+                                      ],
+                                      stops: [0.0, 0.88, 1.0],
+                                    ).createShader(bounds),
+                                    blendMode: BlendMode.dstIn,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          song.title,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          overflow: TextOverflow.clip,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 23,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -0.4,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          song.artist,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          overflow: TextOverflow.clip,
+                                          style: TextStyle(
+                                            color: Colors.white.withValues(alpha: 0.72),
+                                            fontSize: 15.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: SweetHeartButton(
+                                    isFavorite: isFav,
+                                    inactiveColor: Colors.white,
+                                    size: 24,
+                                    onToggle: () => playerManager.toggleFavorite(song),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ),
-                        SweetHeartButton(
-                          isFavorite: isFav,
-                          inactiveColor: Colors.white,
-                          onToggle: () => playerManager.toggleFavorite(song),
-                        ),
+                        ],
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Expanded(child: _buildLyricsView(playerManager)),
-                ] else ...[
-                  Expanded(
-                    child: widget.embedded
-                        ? const SizedBox.shrink()
-                        : Center(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(26),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: accent.withValues(alpha: 0.34),
-                                    blurRadius: 34,
-                                    offset: const Offset(0, 14),
-                                  ),
-                                ],
-                              ),
-                              child: ArtworkThumb(
-                                song: song,
-                                size: 280,
-                                borderRadius: 26,
-                                iconSize: 92,
-                              ),
-                            ),
-                          ),
-                  ),
-                  AnimatedSwitcher(
-                    duration: AppHaptics().uiDuration,
-                    switchInCurve: Curves.easeOutExpo,
-                    switchOutCurve: Curves.easeIn,
-                    child: Row(
-                      key: ValueKey(song.id),
-                      children: [
-                        Expanded(
-                          child: ShaderMask(
-                            shaderCallback: (bounds) => const LinearGradient(
-                              colors: [
-                                Colors.white,
-                                Colors.white,
-                                Colors.transparent
-                              ],
-                              stops: [0.0, 0.88, 1.0],
-                            ).createShader(bounds),
-                            blendMode: BlendMode.dstIn,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  song.title,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.clip,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 23,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.4,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  song.artist,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.clip,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.72),
-                                    fontSize: 15.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.14),
-                            shape: BoxShape.circle,
-                          ),
-                          child: SweetHeartButton(
-                            isFavorite: isFav,
-                            inactiveColor: Colors.white,
-                            size: 24,
-                            onToggle: () => playerManager.toggleFavorite(song),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                ),
                 const SizedBox(height: 8),
                 if (song.isLiveRadio)
                   Padding(
@@ -998,10 +1027,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     padding: EdgeInsets.symmetric(
-                        vertical: flow ? 11 : 8, horizontal: focus ? 10 : 0),
+                        vertical: flow ? 11 : 8, horizontal: 10),
                     decoration: BoxDecoration(
-                      color: focus && isActive
-                          ? highlight.withValues(alpha: 0.14)
+                      color: isActive
+                          ? Color.lerp(playerManager.artworkColors.primary,
+                              Colors.white, 0.38)!.withValues(alpha: 0.24)
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(12),
                     ),

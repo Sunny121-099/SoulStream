@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/lyrics_appearance.dart';
 import 'local_admin_screen.dart';
 import 'spotify_account_stub.dart'
-    if (dart.library.io) 'spotify_account_screen.dart';
+    if (dart.library.io) 'spotify_account_screen.dart'
+    if (dart.library.js_interop) 'spotify_account_web.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';

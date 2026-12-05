@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
@@ -26,7 +27,18 @@ class PlayerManager extends ChangeNotifier {
   static final PlayerManager _instance = PlayerManager._internal();
   factory PlayerManager() => _instance;
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  final AudioPlayer _audioPlayer = AudioPlayer(
+    handleInterruptions: false,
+    audioLoadConfiguration: const AudioLoadConfiguration(
+      androidLoadControl: AndroidLoadControl(
+        bufferForPlaybackDuration: Duration(milliseconds: 1000),
+      ),
+    ),
+  );
+  final _audioSubscriptions = <StreamSubscription<dynamic>>[];
+  final _audioInterruptions = <String>{};
+  int? _resumeAfterInterruption;
+  double? _volumeBeforeDuck;
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
   int? streamBitrate;
@@ -190,6 +202,7 @@ class PlayerManager extends ChangeNotifier {
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _initAudioPlayer();
+    if (!kIsWeb) unawaited(_listenForInterruptions());
     _loadLibraryData();
     YouTubeMusicAuth().addListener(_onYouTubeAuthChanged);
   }
@@ -240,6 +253,77 @@ class PlayerManager extends ChangeNotifier {
       _duration = dur ?? Duration.zero;
       notifyListeners();
     });
+  }
+
+  Future<void> _listenForInterruptions() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      const channel = EventChannel('com.soulstream.app/call_mode');
+      _audioSubscriptions.add(channel.receiveBroadcastStream()
+          .where((event) => event is bool)
+          .listen((event) => _setInterruption('call', event == true),
+              onError: (Object _) {}));
+    }
+    try {
+      final session = await AudioSession.instance;
+      _audioSubscriptions.add(session.becomingNoisyEventStream.listen((_) {
+        unawaited(pausePlayback());
+      }));
+      _audioSubscriptions.add(session.interruptionEventStream.listen((event) {
+        switch (event.type) {
+          case AudioInterruptionType.pause:
+            _setInterruption('audio focus', event.begin);
+          case AudioInterruptionType.unknown:
+            if (event.begin && !_audioInterruptions.contains('call')) {
+              unawaited(pausePlayback());
+            }
+            _audioInterruptions.remove('audio focus');
+          case AudioInterruptionType.duck:
+            if (event.begin && _volumeBeforeDuck == null) {
+              _volumeBeforeDuck = _audioPlayer.volume;
+              unawaited(_audioPlayer.setVolume(_audioPlayer.volume * 0.5));
+            } else if (!event.begin) {
+              if (_volumeBeforeDuck case final volume?) {
+                _volumeBeforeDuck = null;
+                unawaited(_audioPlayer.setVolume(volume));
+              }
+            }
+        }
+      }));
+    } catch (_) {
+      // Older hosts can continue using their system audio routing.
+    }
+  }
+
+  void _setInterruption(String source, bool active) {
+    if (active) {
+      final first = _audioInterruptions.isEmpty;
+      if (!_audioInterruptions.add(source)) return;
+      if (first && (_audioPlayer.playing || _isLoadingTrack || isWaitingToRetry)) {
+        _resumeAfterInterruption = _playbackRequest;
+      }
+      if (_audioPlayer.playing) unawaited(_audioPlayer.pause());
+      return;
+    }
+    if (!_audioInterruptions.remove(source) || _audioInterruptions.isNotEmpty) {
+      return;
+    }
+    final request = _resumeAfterInterruption;
+    _resumeAfterInterruption = null;
+    final song = _currentSong;
+    if (request != null && request == _playbackRequest &&
+        song != null && _hasLoadedTrack) {
+      unawaited(_startPlayback(request, song));
+    }
+  }
+
+  Future<void> pausePlayback() async {
+    _resumeAfterInterruption = null;
+    if (_retryTimer != null) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      clearError();
+    }
+    await _audioPlayer.pause();
   }
 
   Future<void> _handleTrackCompleted() async {
@@ -699,7 +783,7 @@ class PlayerManager extends ChangeNotifier {
         if (current == null) return;
         if (current <= const Duration(seconds: 1)) {
           cancelSleepTimer();
-          await _audioPlayer.pause();
+          await pausePlayback();
         } else {
           _sleepRemaining = current - const Duration(seconds: 1);
           notifyListeners();
@@ -894,7 +978,7 @@ class PlayerManager extends ChangeNotifier {
             _loadedStreamQuality == AudioQuality.lossless) {
           await for (final audio in audioSources.candidates(
             song,
-            AudioQuality.high,
+            AudioQuality.lossless,
             lookupTimeout: const Duration(milliseconds: 1800),
             lookupBudget: const Duration(seconds: 5),
           )) {
@@ -972,21 +1056,26 @@ class PlayerManager extends ChangeNotifier {
       }
 
       if (request != _playbackRequest) return;
-      if (!song.isLiveRadio) {
-        await _audioPlayer.setSpeed(_playbackSpeed);
+      final startVolume = _crossfadeSeconds > 0 ? 0.2 : 1.0;
+      if ((!song.isLiveRadio && _audioPlayer.speed != _playbackSpeed) ||
+          _audioPlayer.volume != startVolume) {
+        await Future.wait([
+          if (!song.isLiveRadio && _audioPlayer.speed != _playbackSpeed)
+            _audioPlayer.setSpeed(_playbackSpeed),
+          if (_audioPlayer.volume != startVolume)
+            _audioPlayer.setVolume(startVolume),
+        ]);
       }
-      if (request != _playbackRequest) return;
-      await _audioPlayer.setVolume(_crossfadeSeconds > 0 ? 0.2 : 1.0);
       if (request != _playbackRequest) return;
       _hasLoadedTrack = true;
       _isLoadingTrack = false;
+      unawaited(_startPlayback(request, song));
       if (!_recordedCurrentTrack) {
         _recordedCurrentTrack = true;
         _recordHistory(song);
         unawaited(_scrobbleService.submitListen(song));
       }
       notifyListeners();
-      unawaited(_startPlayback(request, song));
       final nextIndex = _currentIndex + 1;
       if (!_dataSaverMode && !_isShuffling && nextIndex < _queue.length) {
         final next = _queue[nextIndex];
@@ -1014,6 +1103,11 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> _startPlayback(int request, Song song) async {
+    if (request != _playbackRequest) return;
+    if (_audioInterruptions.isNotEmpty) {
+      _resumeAfterInterruption = request;
+      return;
+    }
     try {
       await _audioPlayer.play();
     } catch (_) {
@@ -1112,6 +1206,10 @@ class PlayerManager extends ChangeNotifier {
   Future<void> togglePlayPause() async {
     final song = _currentSong;
     if (_isLoadingTrack || song == null) return;
+    if (_audioInterruptions.isNotEmpty && _resumeAfterInterruption != null) {
+      await pausePlayback();
+      return;
+    }
     if (_retryTimer != null) {
       _retryTimer?.cancel();
       _retryTimer = null;
@@ -1121,7 +1219,7 @@ class PlayerManager extends ChangeNotifier {
     if (!_hasLoadedTrack) {
       await playSong(song, queue: _queue);
     } else if (_audioPlayer.playing) {
-      await _audioPlayer.pause();
+      await pausePlayback();
     } else if (song.isYouTubeMusic &&
         _downloadService.resolveLocalPath(song) == null &&
         _loadedStreamQuality != AudioSources.instance.streamQuality) {
@@ -1194,6 +1292,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> stopPlayback() async {
+    _resumeAfterInterruption = null;
     _retryTimer?.cancel();
     _retryTimer = null;
     _bufferTimer?.cancel();
@@ -1237,6 +1336,9 @@ class PlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    for (final subscription in _audioSubscriptions) {
+      unawaited(subscription.cancel());
+    }
     _retryTimer?.cancel();
     _bufferTimer?.cancel();
     _beatTimer?.cancel();

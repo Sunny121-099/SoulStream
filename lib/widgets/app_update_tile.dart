@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_update.dart';
 
@@ -12,21 +13,77 @@ class AppUpdateTile extends StatelessWidget {
   static bool get available =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  static bool _dialogOpen = false;
+  static bool _checking = false;
+  static AppUpdate? _pending;
+  static bool get hasPendingPrompt => _pending != null && !_checking;
+
+  static Future<void> promptIfAvailable(
+    BuildContext context, {
+    required bool Function() canPrompt,
+  }) async {
+    if (!kReleaseMode || !available || _checking || _dialogOpen) return;
+    _checking = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const checked = 'app_update_checked_at';
+      const prompted = 'app_update_prompted_version';
+      final now = DateTime.now();
+      final last = prefs.getInt(checked);
+      if (_pending == null &&
+          last != null &&
+          now.millisecondsSinceEpoch >= last &&
+          now.difference(DateTime.fromMillisecondsSinceEpoch(last)) <
+              const Duration(hours: 12)) {
+        return;
+      }
+      final update =
+          _pending ?? await AppUpdate.check(await AppUpdate.installedVersion());
+      if (update == null || prefs.getString(prompted) == update.version) {
+        _pending = null;
+        await prefs.setInt(checked, now.millisecondsSinceEpoch);
+        return;
+      }
+      _pending = update;
+      if (!context.mounted || !canPrompt() || _dialogOpen) return;
+      final dialog = _show(context, update: update);
+      _pending = null;
+      await prefs.setString(prompted, update.version);
+      await prefs.setInt(checked, now.millisecondsSinceEpoch);
+      await dialog;
+    } catch (_) {
+      // A failed background check is retried on the next launch.
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static Future<void> _show(BuildContext context, {AppUpdate? update}) async {
+    if (_dialogOpen) return;
+    _dialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _AppUpdateDialog(initialUpdate: update),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListTile(
         leading: const Icon(Icons.system_update_alt_rounded),
         title: const Text('App updates'),
         subtitle: const Text('Check GitHub for a newer version'),
         trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (_) => const _AppUpdateDialog(),
-        ),
+        onTap: () => _show(context),
       );
 }
 
 class _AppUpdateDialog extends StatefulWidget {
-  const _AppUpdateDialog();
+  const _AppUpdateDialog({this.initialUpdate});
+  final AppUpdate? initialUpdate;
 
   @override
   State<_AppUpdateDialog> createState() => _AppUpdateDialogState();
@@ -46,14 +103,15 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   @override
   void initState() {
     super.initState();
+    _update = widget.initialUpdate;
+    _checking = _update == null;
     unawaited(_readStatus());
-    unawaited(_check());
+    if (_checking) unawaited(_check());
   }
 
   Future<void> _check() async {
     try {
-      final version = await _channel.invokeMethod<String>('getAppVersion');
-      if (version == null) throw StateError('Missing app version');
+      final version = await AppUpdate.installedVersion();
       final update = await AppUpdate.check(version);
       if (mounted) {
         setState(() {
@@ -162,7 +220,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: Text(widget.initialUpdate == null ? 'Close' : 'Later'),
         ),
         if (showAction && !downloading)
           FilledButton(

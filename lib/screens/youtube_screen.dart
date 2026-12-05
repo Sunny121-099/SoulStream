@@ -1,11 +1,14 @@
 import '../widgets/track_actions.dart';
 import 'dart:async';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
+import '../services/listening_context.dart';
 import '../services/player_manager.dart';
+import '../widgets/humming_search_dialog.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
 import '../widgets/design_effects.dart';
@@ -14,11 +17,15 @@ import '../widgets/sweet_buttons.dart';
 import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
-  const YouTubeScreen({super.key, this.searchRequest, this.searchFocus, this.onBack});
+  const YouTubeScreen({
+    super.key, this.searchRequest, this.searchFocus, this.onBack,
+    this.preferredMode,
+  });
 
   final ValueNotifier<String?>? searchRequest;
   final FocusNode? searchFocus;
   final VoidCallback? onBack;
+  final SoulSearchMode? preferredMode;
 
   @override
   State<YouTubeScreen> createState() => _YouTubeScreenState();
@@ -41,6 +48,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   bool _isLoadingLyrics = false;
   bool _hasSearchError = false;
   String? _statusMessage;
+  SoulSearchMode _searchMode = SoulSearchMode.song;
   Timer? _searchDebounce;
   YouTubeVideoItem? _activeVideo;
   List<String> _querySuggestions = [];
@@ -51,9 +59,31 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   @override
   void initState() {
     super.initState();
+    _searchMode = widget.preferredMode ?? _searchMode;
     _playerManager.addListener(_onPlayerManagerChanged);
     widget.searchRequest?.addListener(_onSearchRequest);
     _loadStoredSettings();
+  }
+
+  @override
+  void didUpdateWidget(covariant YouTubeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final mode = widget.preferredMode;
+    if (mode != null && mode != oldWidget.preferredMode) _chooseMode(mode);
+  }
+
+  void _chooseMode(SoulSearchMode mode) {
+    if (mode == _searchMode) return;
+    _searchDebounce?.cancel();
+    _searchVersion++;
+    setState(() {
+      _searchMode = mode;
+      _isSearching = false;
+      _showSuggestions = false;
+      _statusMessage = null;
+      _hasSearchError = false;
+      _results = [];
+    });
   }
 
   YoutubePlayerController _ensureYtController() {
@@ -160,6 +190,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     }
 
     final version = ++_searchVersion;
+    if (_searchMode != SoulSearchMode.song) {
+      if (_isSearching) setState(() => _isSearching = false);
+      return;
+    }
     setState(() {
       _showSuggestions = true;
       _showLyrics = false;
@@ -188,7 +222,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     });
   }
 
-  Future<void> _handleSubmit(String rawInput) async {
+  Future<void> _handleSubmit(String rawInput, {bool direct = false}) async {
     _searchDebounce?.cancel();
     final input = rawInput.trim();
     if (input.isEmpty) return;
@@ -203,7 +237,25 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _statusMessage = null;
     });
 
-    final searchResult = await _apiService.searchCatalog(input);
+    final mode = _searchMode;
+    final listening = ListeningContext.instance;
+    final artists = <String>{
+      if (_playerManager.personalizedRecommendations) ...[
+        ...listening.preferredArtists,
+        for (final song in _playerManager.mostPlayedLovedSongs) song.artist,
+      ],
+    };
+    final query = direct || mode == SoulSearchMode.song
+        ? input
+        : await listening.musicSearchQuery(input, mode, artists);
+    if (!mounted || version != _searchVersion) return;
+    var searchResult = await _apiService.searchCatalog(query);
+    if (!direct && mode == SoulSearchMode.song && searchResult.items.isEmpty &&
+        searchResult.error == null && mounted && version == _searchVersion) {
+      final revised = await listening.musicSearchQuery(input, mode, artists);
+      if (!mounted || version != _searchVersion) return;
+      if (revised != input) searchResult = await _apiService.searchCatalog(revised);
+    }
     if (!mounted || version != _searchVersion) return;
 
     setState(() {
@@ -215,6 +267,20 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           ? ErrorHumor.nextFeedLine()
           : (searchResult.items.isEmpty ? 'No matching songs found.' : null);
     });
+  }
+
+  Future<void> _findByHumming() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final query = await showDialog<String>(
+      context: context,
+      builder: (_) => HummingSearchDialog(player: _playerManager),
+    );
+    if (!mounted || query == null) return;
+    setState(() {
+      _searchMode = SoulSearchMode.song;
+      _inputController.text = query;
+    });
+    await _handleSubmit(query, direct: true);
   }
 
   Future<void> _openInYouTubeMusic(YouTubeVideoItem item) async {
@@ -421,7 +487,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       onChanged: _onQueryChanged,
                       onSubmitted: _handleSubmit,
                       decoration: InputDecoration(
-                        hintText: 'Artists, Songs, Lyrics and More',
+                        hintText: switch (_searchMode) {
+                          SoulSearchMode.song => 'Artists, Songs, Lyrics and More',
+                          SoulSearchMode.activity => 'What are you doing?',
+                          SoulSearchMode.mood => 'How are you feeling?',
+                        },
                         hintStyle: const TextStyle(
                             color: Colors.white54, fontSize: 14),
                         prefixIcon: IconButton(
@@ -449,7 +519,13 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                   });
                                 },
                               )
-                            : null,
+                            : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                                ? IconButton(
+                                    icon: const Icon(Icons.mic_none_rounded),
+                                    tooltip: 'Hum or sing a song',
+                                    onPressed: _findByHumming,
+                                  )
+                                : null,
                         filled: true,
                         fillColor: const Color(0xFF18181C),
                         enabledBorder: OutlineInputBorder(
@@ -469,7 +545,21 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                   },
                 ),
               ),
-
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: SegmentedButton<SoulSearchMode>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final mode in SoulSearchMode.values)
+                      ButtonSegment(value: mode, label: Text(mode.label)),
+                  ],
+                  selected: {_searchMode},
+                  onSelectionChanged: (selected) {
+                    _chooseMode(selected.single);
+                    widget.searchFocus?.requestFocus();
+                  },
+                ),
+              ),
               if (_activeVideo != null && _ytController != null) ...[
                 Offstage(
                   offstage: keyboardOpen,

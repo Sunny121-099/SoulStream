@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/app.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
+import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/player_manager.dart';
@@ -27,6 +28,8 @@ void main() {
   const audioServiceChannel = MethodChannel('com.ryanheise.audio_service.methods');
   const audioSessionChannel = MethodChannel('com.ryanheise.audio_session');
   const justAudioChannel = MethodChannel('com.ryanheise.just_audio.methods');
+  const callModeChannel = EventChannel('com.soulstream.app/call_mode');
+  MockStreamHandlerEventSink? callModeEvents;
   var failJustAudioLoad = false;
 
   void registerPlatformMocks() {
@@ -96,6 +99,11 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+          callModeChannel,
+          MockStreamHandler.inline(onListen: (_, sink) => callModeEvents = sink),
+        );
     PlayerManager();
     await DownloadService().ready;
     await WeatherAtmosphere.instance.ready;
@@ -106,6 +114,38 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
+  });
+
+  test('Pauses for a call and resumes only if playback was active', () async {
+    final player = PlayerManager();
+    const song = Song(
+      id: 'call-test',
+      title: 'Rainy Window',
+      artist: 'SoulStream',
+      album: '',
+      imageUrl: '',
+      audioUrl: 'https://example.com/rain.mp3',
+      duration: Duration(seconds: 12),
+      sourceName: 'Test Stream',
+    );
+    await player.playSong(song, queue: const [song]);
+    expect(player.audioPlayer.playing, isTrue);
+
+    callModeEvents!.success(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.audioPlayer.playing, isFalse);
+    callModeEvents!.success(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.audioPlayer.playing, isTrue);
+    expect(player.currentSong?.id, song.id);
+
+    await player.pausePlayback();
+    callModeEvents!.success(true);
+    await Future<void>.delayed(Duration.zero);
+    callModeEvents!.success(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.audioPlayer.playing, isFalse);
+    await player.stopPlayback();
   });
 
   group('Playback errors omit YouTube Music and match ErrorHumor UX', () {
@@ -310,7 +350,7 @@ void main() {
           tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
       expect(identical(homeElementBefore, homeElementAfter), isTrue);
 
-      final drag = await tester.startGesture(tester.getCenter(find.byTooltip('Home')));
+      final drag = await tester.startGesture(const Offset(425, 92));
       await drag.moveBy(const Offset(-90, 0));
       await tester.pump(const Duration(milliseconds: 180));
       expect(find.byType(IndiaMusicScreen), findsOneWidget);
@@ -320,12 +360,36 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 550));
       expect(find.byType(IndiaExploreScreen), findsOneWidget);
+
+      final dock = await tester.startGesture(
+        tester.getCenter(find.byTooltip('Home')),
+      );
+      await dock.moveTo(tester.getCenter(find.byTooltip('Soul')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(IndiaExploreScreen), findsOneWidget);
+      await dock.moveTo(tester.getCenter(find.byTooltip('Account')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(SettingsScreen), findsNothing);
+      await dock.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.byType(SettingsScreen), findsOneWidget);
+
       await tester.tap(find.byTooltip('Home'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 550));
       await tester.tap(find.byTooltip('Search songs or artists'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await tester.tap(find.text('Find music for your mood'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('How are you feeling?'), findsOneWidget);
       expect(tester.testTextInput.isVisible, isTrue);
       await tester.tap(find.byType(BackButton));
       await tester.pump();

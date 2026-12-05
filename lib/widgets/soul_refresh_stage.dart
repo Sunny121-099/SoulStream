@@ -674,6 +674,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
                     bursts: _bursts,
                     caughtCount: _caughtCount,
                     mascotHop: _mascotHop,
+                    pullProgress: progress.clamp(0.0, 1.0),
                     hideStageMascot: showFlyingMascot,
                     reachedThreshold:
                         progress >= 1.0 || _isRefreshing || _justCompleted,
@@ -719,6 +720,7 @@ class _RefreshStageCanvas extends StatelessWidget {
     required this.bursts,
     required this.caughtCount,
     required this.mascotHop,
+    required this.pullProgress,
     required this.hideStageMascot,
     required this.reachedThreshold,
     required this.onTapStage,
@@ -737,6 +739,7 @@ class _RefreshStageCanvas extends StatelessWidget {
   final List<_OrbBurst> bursts;
   final int caughtCount;
   final bool mascotHop;
+  final double pullProgress;
   final bool hideStageMascot;
   final bool reachedThreshold;
   final void Function(Offset localPosition, Size stageSize) onTapStage;
@@ -752,7 +755,8 @@ class _RefreshStageCanvas extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) => onTapStage(details.localPosition, stageSize),
-      child: ClipRect(
+      child: ClipPath(
+        clipper: _RefreshBend(math.min(height * 0.28, 28 * pullProgress)),
         child: Container(
           width: width,
           height: height,
@@ -811,7 +815,9 @@ class _RefreshStageCanvas extends StatelessWidget {
                   ),
                 ),
               Padding(
-                padding: EdgeInsets.only(top: math.min(topInset * 0.55, 22.0)),
+                padding: EdgeInsets.only(
+                  top: math.min(topInset * 0.45, 18.0) + 18 * pullProgress,
+                ),
                 child: OverflowBox(
                   minHeight: 0,
                   maxHeight: double.infinity,
@@ -874,6 +880,23 @@ class _RefreshStageCanvas extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RefreshBend extends CustomClipper<Path> {
+  const _RefreshBend(this.depth);
+
+  final double depth;
+
+  @override
+  Path getClip(Size size) => Path()
+    ..lineTo(0, size.height - depth)
+    ..quadraticBezierTo(size.width / 2, size.height + depth,
+        size.width, size.height - depth)
+    ..lineTo(size.width, 0)
+    ..close();
+
+  @override
+  bool shouldReclip(_RefreshBend oldClipper) => oldClipper.depth != depth;
 }
 
 class _OrbMiniGamePainter extends CustomPainter {

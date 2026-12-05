@@ -225,7 +225,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Library'), findsOneWidget);
-      expect(find.byKey(const Key('exp_card_minutes')), findsOneWidget);
+      final minutes = find.byKey(const Key('exp_card_minutes'));
+      expect(find.descendant(of: minutes, matching: find.byType(SoulStreamLogo)),
+          findsOneWidget);
+      await tester.tap(minutes);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Downloads'), findsOneWidget);
       expect(find.text('Local Music'), findsOneWidget);
       await tester.scrollUntilVisible(

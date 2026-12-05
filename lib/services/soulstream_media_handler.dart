@@ -79,7 +79,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> pause() => player.audioPlayer.pause();
+  Future<void> pause() => player.pausePlayback();
 
   @override
   Future<void> seek(Duration position) => player.seek(position);

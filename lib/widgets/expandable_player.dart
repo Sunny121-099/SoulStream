@@ -355,10 +355,12 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   top: artTop,
                                   width: artW,
                                   height: artH,
-                                  child: Offstage(
-                                    offstage: artOpacity <= 0.01,
-                                    child: Opacity(
-                                      opacity: artOpacity,
+                                  child: AnimatedOpacity(
+                                    duration: t >= 0.999 &&
+                                            !MediaQuery.disableAnimationsOf(context)
+                                        ? const Duration(milliseconds: 220)
+                                        : Duration.zero,
+                                    opacity: artOpacity,
                                       child: DecoratedBox(
                                         decoration: BoxDecoration(
                                           borderRadius:
@@ -422,7 +424,6 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                           ),
                                         ),
                                       ),
-                                    ),
                                   ),
                                 ),
 

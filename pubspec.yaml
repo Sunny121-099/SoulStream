@@ -13,6 +13,7 @@ dependencies:
   http: ^1.2.2
   just_audio: ^0.9.40
   audio_service: ^0.18.19
+  audio_session: ^0.1.25
   geolocator: ^13.0.1
   shared_preferences: ^2.3.2
   youtube_player_iframe: ^5.2.2
@@ -20,6 +21,7 @@ dependencies:
   url_launcher: ^6.3.3
   webview_flutter: ^4.10.0
   crypto: ^3.0.6
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:
