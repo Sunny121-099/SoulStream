@@ -36,11 +36,14 @@ jobs:
             sleep 15
           done
           jq -e '.status == "completed" and .conclusion == "success"' <<<"$run_json" >/dev/null
-          artifact_json="$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/artifacts")"
-          jq -e '[.artifacts[] | select(.name == "SoulStream-Android" and .expired == false)] | length == 1 and .[0].id != 15931596864' <<<"$artifact_json" >/dev/null
-
+          artifact=15932577975
+          artifact_json="$(gh api "repos/$GH_REPO/actions/artifacts/$artifact")"
+          jq -e --arg sha "$SOURCE_SHA" --argjson run "$BUILD_RUN" --argjson id "$artifact" '.id == $id and .name == "SoulStream-Android" and .expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .digest == "sha256:a3a76bf297bce6d1473de7c0afaf359800427f874befb4d645d2033313ca30f0"' <<<"$artifact_json" >/dev/null
           out="$RUNNER_TEMP/soulstream-spotify-preview"
-          gh run download "$BUILD_RUN" --name SoulStream-Android --dir "$out"
+          mkdir -p "$out"
+          gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$out/artifact.zip"
+          printf '%s  %s\n' 'a3a76bf297bce6d1473de7c0afaf359800427f874befb4d645d2033313ca30f0' "$out/artifact.zip" | sha256sum -c -
+          unzip -p "$out/artifact.zip" app-release.apk > "$out/app-release.apk"
           test -s "$out/app-release.apk"
           unzip -tq "$out/app-release.apk"
           notes="$RUNNER_TEMP/spotify-preview-notes.md"
