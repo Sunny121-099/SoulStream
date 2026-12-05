@@ -19,13 +19,11 @@ import '../widgets/timed_lyric_text.dart';
 class YouTubeScreen extends StatefulWidget {
   const YouTubeScreen({
     super.key, this.searchRequest, this.searchFocus, this.onBack,
-    this.preferredMode,
   });
 
   final ValueNotifier<String?>? searchRequest;
   final FocusNode? searchFocus;
   final VoidCallback? onBack;
-  final SoulSearchMode? preferredMode;
 
   @override
   State<YouTubeScreen> createState() => _YouTubeScreenState();
@@ -59,17 +57,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   @override
   void initState() {
     super.initState();
-    _searchMode = widget.preferredMode ?? _searchMode;
     _playerManager.addListener(_onPlayerManagerChanged);
     widget.searchRequest?.addListener(_onSearchRequest);
     _loadStoredSettings();
-  }
-
-  @override
-  void didUpdateWidget(covariant YouTubeScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final mode = widget.preferredMode;
-    if (mode != null && mode != oldWidget.preferredMode) _chooseMode(mode);
   }
 
   void _chooseMode(SoulSearchMode mode) {

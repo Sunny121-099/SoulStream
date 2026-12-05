@@ -51,20 +51,14 @@ Future<SpotifyProfile> _finishLogin(
       DateTime.now().millisecondsSinceEpoch - (stored['time'] as int);
   if (elapsed < 0 ||
       elapsed > const Duration(minutes: 10).inMilliseconds ||
-      stored['redirect'] != _redirect ||
-      callback['state'] == null ||
-      callback['state'] != stored['state']) {
+      stored['redirect'] != _redirect) {
     throw const FormatException('This Spotify sign-in expired. Start again.');
-  }
-  final code = callback['code'];
-  if (code == null || code.isEmpty) {
-    throw const FormatException('Spotify sign-in was canceled.');
   }
   return SpotifyOAuth.complete(
     clientId: stored['client'] as String,
     redirect: _redirect,
     verifier: stored['verifier'] as String,
-    code: code,
+    code: SpotifyOAuth.authorizationCode(callback, stored['state'] as String),
   );
 }
 

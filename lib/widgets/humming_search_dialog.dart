@@ -26,6 +26,32 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
   var _busy = false;
   String? _error;
 
+  Future<void> _openGoogleSongSearch() async {
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      if (widget.player.isPlaying) await widget.player.pausePlayback();
+      if (!mounted) return;
+      final opened = await _channel.invokeMethod<bool>('openGoogleSongSearch');
+      if (!mounted) return;
+      if (opened == true) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _error =
+            'Open the Google app and tap the mic, then Search a song.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Open the Google app and tap the mic, then Search a song.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _start() async {
     setState(() {
       _busy = true;
@@ -108,7 +134,7 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
                   if (!available &&
                       snapshot.connectionState == ConnectionState.done)
                     const Text(
-                        'The song matcher is unavailable on this server.'),
+                        'Identify the tune with Google Song Search, then search SoulStream for the title it finds.'),
                   if (_error case final error?) Text(error),
                   if (_matches?.isEmpty == true)
                     const Text('No match. Try a different part of the melody.'),
@@ -133,6 +159,11 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
               TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Close')),
+              if (!_hasClip && _matches?.isNotEmpty != true)
+                TextButton(
+                  onPressed: _busy ? null : _openGoogleSongSearch,
+                  child: const Text('Open Google Song Search'),
+                ),
               if (available && _matches?.isNotEmpty != true)
                 FilledButton(
                   onPressed: _busy

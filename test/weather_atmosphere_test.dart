@@ -331,7 +331,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 120));
 
       expect(find.byType(SoulStreamLogo), findsNothing);
-      expect(find.byIcon(Icons.location_searching_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.location_searching_rounded), findsNothing);
       expect(find.byTooltip('Search songs or artists'), findsOneWidget);
     });
 

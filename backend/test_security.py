@@ -119,6 +119,30 @@ class AutoMoodsSecurityTest(unittest.TestCase):
         self.assertTrue(ai.call_args.kwargs["short_answer"])
         self.assertIn('"artists":["Example"]', ai.call_args.args[1])
 
+    def test_music_chat_keeps_context_and_returns_a_reply_and_query(self):
+        model_output = '{"reply":"Let’s slow it down.","query":"quiet Hindi acoustic"}'
+        request = {
+            "kind": "mood",
+            "request": "Make it quieter",
+            "time": "Evening",
+            "previous": ["Hindi songs for my drive"],
+            "last_query": "Hindi road trip music",
+        }
+        with patch.object(auto_moods, "ask_gemini", return_value=model_output) as ai:
+            response = self.client.post("/v1/auto-moods/chat", json=request)
+            self.assertEqual(response.json(), {
+                "reply": "Let’s slow it down.",
+                "query": "quiet Hindi acoustic",
+            })
+            self.assertIn('"last_query":"Hindi road trip music"', ai.call_args.args[1])
+            self.assertEqual(ai.call_args.kwargs["response_schema"], auto_moods.CHAT_SCHEMA)
+            ai.assert_awaited_once()
+            response = self.client.post(
+                "/v1/auto-moods/chat", json={**request, "previous": ["Hi"] * 4}
+            )
+            self.assertEqual(response.status_code, 422)
+            ai.assert_awaited_once()
+
     def test_humming_sends_bounded_audio_and_returns_only_track_names(self):
         settings = {
             "ACRCLOUD_HUMMING_HOST": "identify-example.acrcloud.com",

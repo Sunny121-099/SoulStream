@@ -5,6 +5,7 @@ import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
+import '../widgets/soul_refresh_stage.dart';
 import '../widgets/track_actions.dart';
 import 'player_screen.dart';
 
@@ -28,6 +29,16 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
   late var _playlists =
       widget.catalog.explorePlaylists(widget.title, widget.query);
 
+  Future<void> _refresh() async {
+    final next = widget.catalog.explorePlaylists(widget.title, widget.query);
+    setState(() => _playlists = next);
+    try {
+      await next;
+    } catch (_) {
+      // The FutureBuilder shows the retry action.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -35,58 +46,61 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
       body: FutureBuilder<List<YouTubePlaylist>>(
         future: _playlists,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          if (snapshot.connectionState != ConnectionState.done &&
+              !snapshot.hasData) {
             return const GridSkeletonView();
           }
           final playlists = snapshot.data ?? [];
           if (playlists.isEmpty) {
             return SoulStreamErrorState(
               message: ErrorHumor.nextFeedLine(),
-              onRetry: () => setState(() {
-                _playlists = widget.catalog
-                    .explorePlaylists(widget.title, widget.query);
-              }),
+              onRetry: _refresh,
             );
           }
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 175),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 225,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 0.83,
-            ),
-            itemCount: playlists.length,
-            itemBuilder: (context, index) {
-              final playlist = playlists[index];
-              return WeatherSurfaceFrost(
-                borderRadius: 16,
-                strength: 0.55,
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => PlaylistTracksScreen(
-                        catalog: widget.catalog,
-                        playlist: playlist,
-                      ),
-                    )),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: _PlaylistArt(url: playlist.artwork)),
-                        Padding(
-                          padding: const EdgeInsets.all(9),
-                          child: Text(playlist.title,
-                              maxLines: 2, overflow: TextOverflow.ellipsis),
+          return SoulRefreshWrapper(
+            storySubject: 'playlists',
+            onRefresh: _refresh,
+            child: GridView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 175),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 225,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 0.83,
+              ),
+              itemCount: playlists.length,
+              itemBuilder: (context, index) {
+                final playlist = playlists[index];
+                return WeatherSurfaceFrost(
+                  borderRadius: 16,
+                  strength: 0.55,
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () =>
+                          Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => PlaylistTracksScreen(
+                          catalog: widget.catalog,
+                          playlist: playlist,
                         ),
-                      ],
+                      )),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _PlaylistArt(url: playlist.artwork)),
+                          Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: Text(playlist.title,
+                                maxLines: 2, overflow: TextOverflow.ellipsis),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           );
         },
       ),
@@ -126,6 +140,16 @@ class PlaylistTracksScreen extends StatefulWidget {
 class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
   late var _tracks = widget.catalog.playlistTracks(widget.playlist.id);
 
+  Future<void> _refresh() async {
+    final next = widget.catalog.playlistTracks(widget.playlist.id);
+    setState(() => _tracks = next);
+    try {
+      await next;
+    } catch (_) {
+      // The FutureBuilder shows the retry action.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -133,50 +157,51 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
       body: FutureBuilder<YouTubeSearchResult>(
         future: _tracks,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          if (snapshot.connectionState != ConnectionState.done &&
+              !snapshot.hasData) {
             return const TrackListSkeleton();
           }
           final tracks = snapshot.data?.items ?? [];
           if (tracks.isEmpty) {
             return SoulStreamErrorState(
               message: ErrorHumor.nextFeedLine(),
-              onRetry: () {
-                final next = widget.catalog.playlistTracks(widget.playlist.id);
-                setState(() {
-                  _tracks = next;
-                });
-              },
+              onRetry: _refresh,
             );
           }
           final queue = tracks.map((item) => item.toSong()).toList();
-          return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 175),
-            itemCount: tracks.length,
-            itemBuilder: (context, index) {
-              final track = tracks[index];
-              return ListTile(
-                leading: SizedBox.square(
-                  dimension: 48,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: _PlaylistArt(url: track.defaultThumbnail),
+          return SoulRefreshWrapper(
+            storySubject: 'this playlist',
+            onRefresh: _refresh,
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 175),
+              itemCount: tracks.length,
+              itemBuilder: (context, index) {
+                final track = tracks[index];
+                return ListTile(
+                  leading: SizedBox.square(
+                    dimension: 48,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: _PlaylistArt(url: track.defaultThumbnail),
+                    ),
                   ),
-                ),
-                title: Text(track.title,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(track.channelTitle,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: TrackActions(song: queue[index]),
-                onTap: () {
-                  PlayerManager().playSong(queue[index],
-                      queue: queue, queueTitle: widget.playlist.title);
-                  PlayerSheetController.instance.openOrPush(
-                    context,
-                    (_) => const PlayerScreen(),
-                  );
-                },
-              );
-            },
+                  title: Text(track.title,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(track.channelTitle,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: TrackActions(song: queue[index]),
+                  onTap: () {
+                    PlayerManager().playSong(queue[index],
+                        queue: queue, queueTitle: widget.playlist.title);
+                    PlayerSheetController.instance.openOrPush(
+                      context,
+                      (_) => const PlayerScreen(),
+                    );
+                  },
+                );
+              },
+            ),
           );
         },
       ),

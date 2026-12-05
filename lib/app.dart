@@ -16,7 +16,6 @@ import 'screens/spotify_account_stub.dart'
     show resumeSpotifyBrowserSignIn;
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
-import 'services/listening_context.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
@@ -258,10 +257,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   bool _searchOpen = false;
   bool _searchMounted = false;
-  SoulSearchMode? _searchMode;
   int _homePageDepth = 1;
   final _searchFocus = FocusNode();
-  final _soulActivation = ValueNotifier<int>(0);
+  final _soulActive = ValueNotifier<bool>(false);
   final _homeNav = GlobalKey<NavigatorState>();
   final _exploreNav = GlobalKey<NavigatorState>();
   final _autoNav = GlobalKey<NavigatorState>();
@@ -391,10 +389,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       return;
     }
 
-    if (index == 2) {
-      _soulActivation.value++;
-    }
-
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
 
@@ -413,6 +407,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         _searchPortalCtrl.reverse();
       }
     });
+    _soulActive.value = index == 2;
 
     if (reduced) {
       _tabPortalCtrl.value = 1.0;
@@ -530,7 +525,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       if (commit) _currentIndex = target;
       _tabDragTarget = null;
     });
-    if (commit && target == 2) _soulActivation.value++;
+    if (commit) _soulActive.value = target == 2;
     _syncAtmosphereSurface();
   }
 
@@ -541,7 +536,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
-  void _openSearch({bool showKeyboard = false, SoulSearchMode? mode}) {
+  void _openSearch({bool showKeyboard = false}) {
     _cancelTabPreview();
     if (showKeyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -552,7 +547,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     setState(() {
       _searchMounted = true;
       _searchOpen = true;
-      _searchMode = mode;
     });
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -623,7 +617,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _playerManager.removeListener(_onPlayerUpdate);
     _searchFocus.dispose();
     _dockPosition.dispose();
-    _soulActivation.dispose();
+    _soulActive.dispose();
     for (final c in _tabScrollControllers) {
       c.dispose();
     }
@@ -640,9 +634,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
           controller: _tabScrollControllers[0],
           child: IndiaMusicScreen(
             onSearch: () => _openSearch(showKeyboard: true),
-            onMoodSearch: () => _openSearch(
-              showKeyboard: true, mode: SoulSearchMode.mood,
-            ),
           ),
         ),
         observer: _homeNavObserver,
@@ -660,7 +651,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         _autoNav,
         PrimaryScrollController(
           controller: _tabScrollControllers[2],
-          child: SoulTabScreen(activationTrigger: _soulActivation),
+          child: SoulTabScreen(active: _soulActive),
         ),
       ),
       _tabNavigator(
@@ -721,7 +712,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                         child: YouTubeScreen(
                           searchFocus: _searchFocus,
                           onBack: _closeSearch,
-                          preferredMode: _searchOpen ? _searchMode : null,
                         ),
                       ),
                       builder: (context, searchChild) {

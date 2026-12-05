@@ -548,6 +548,16 @@ class YouTubeApiService {
 
   Future<Map<String, String>>? _moodCategories;
 
+  Future<void> refreshExploreCategories() async {
+    final pending = _loadMoodCategories();
+    _moodCategories = pending;
+    try {
+      await pending;
+    } catch (_) {
+      if (identical(_moodCategories, pending)) _moodCategories = null;
+    }
+  }
+
   Future<Map<String, String>> _loadMoodCategories() async {
     final contents = await _browseCatalog('FEmusic_moods_and_genres');
     return {

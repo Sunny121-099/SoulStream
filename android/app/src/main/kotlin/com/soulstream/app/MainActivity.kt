@@ -121,6 +121,7 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getAppVersion" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
+                    "openGoogleSongSearch" -> result.success(openGoogleSongSearch())
                     "startHumming" -> {
                         val permission = Manifest.permission.RECORD_AUDIO
                         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
@@ -270,6 +271,17 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun openGoogleSongSearch(): Boolean {
+        val google = "com.google.android.googlequicksearchbox"
+        val actions = listOf(
+            Intent("$google.MUSIC_SEARCH"),
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        )
+        return actions.any { intent ->
+            runCatching { startActivity(intent.setPackage(google)) }.isSuccess
+        }
     }
 
     private fun launchEqualizer(audioSessionId: Int): Boolean {

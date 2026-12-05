@@ -29,12 +29,11 @@ class _SpotifyAccountScreen extends StatefulWidget {
 }
 
 class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
-  static const _callbackPath = '/spotify/callback';
   static SpotifyProfile? _profile;
 
   final _clientId = TextEditingController(text: SpotifyOAuth.configuredClient);
   HttpServer? _callback;
-  Completer<String>? _authorization;
+  Completer<Map<String, String>?>? _authorization;
   bool _connecting = false;
   String? _notice;
 
@@ -55,7 +54,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
   void dispose() {
     _clientId.dispose();
     final pending = _authorization;
-    if (pending != null && !pending.isCompleted) pending.complete('');
+    if (pending != null && !pending.isCompleted) pending.complete(null);
     unawaited(_callback?.close(force: true));
     super.dispose();
   }
@@ -78,44 +77,59 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
       await prefs.setString(SpotifyOAuth.clientKey, clientId);
       if (!mounted) return;
       final callback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      if (!mounted) {
+        await callback.close(force: true);
+        return;
+      }
       _callback = callback;
-      if (!mounted) return;
-      final redirect = 'http://127.0.0.1:${callback.port}$_callbackPath';
-      final result = Completer<String>();
+      final address =
+          Uri.parse(SpotifyOAuth.androidRedirect).replace(port: callback.port);
+      final redirect = address.toString();
+      final result = Completer<Map<String, String>?>();
       _authorization = result;
       callback.listen((request) async {
+        final parameters = request.uri.queryParameters;
         final valid = request.method == 'GET' &&
-            request.uri.path == _callbackPath &&
-            request.uri.queryParameters['state'] == state &&
+            request.uri.path == address.path &&
+            parameters['state'] == state &&
             !result.isCompleted;
-        final code = valid ? request.uri.queryParameters['code'] : null;
         request.response
           ..statusCode = valid ? HttpStatus.ok : HttpStatus.badRequest
           ..headers.contentType = ContentType.text
           ..headers.set('Cache-Control', 'no-store')
           ..headers.set('Referrer-Policy', 'no-referrer')
-          ..write(code != null
+          ..write(valid && parameters.containsKey('code')
               ? 'Return to SoulStream to finish connecting.'
               : 'No Spotify authorization received.');
-        if (valid) result.complete(code ?? '');
-        await request.response.close();
+        try {
+          await request.response.close();
+        } catch (_) {
+          // The selected browser can close before the response is delivered.
+        }
+        if (valid && !result.isCompleted) result.complete(parameters);
       });
-      final opened = await launchUrl(
-        SpotifyOAuth.authorizationUrl(
-          clientId: clientId, redirect: redirect, verifier: verifier, state: state,
-        ),
-        mode: LaunchMode.externalApplication,
+      final url = SpotifyOAuth.authorizationUrl(
+        clientId: clientId,
+        redirect: redirect,
+        verifier: verifier,
+        state: state,
       );
+      final customTab = await supportsLaunchMode(LaunchMode.inAppBrowserView);
+      if (!mounted) return;
+      final opened = (customTab &&
+              await launchUrl(url, mode: LaunchMode.inAppBrowserView)) ||
+          await launchUrl(url, mode: LaunchMode.externalApplication);
       if (!opened) {
         throw const FormatException('The Spotify sign-in page could not open.');
       }
-      final code = await result.future.timeout(const Duration(minutes: 2));
-      if (!mounted) return;
-      if (code.isEmpty) {
-        throw const FormatException('Spotify authorization was canceled.');
-      }
+      final parameters =
+          await result.future.timeout(const Duration(minutes: 5));
+      if (!mounted || parameters == null) return;
       final profile = await SpotifyOAuth.complete(
-        clientId: clientId, redirect: redirect, verifier: verifier, code: code,
+        clientId: clientId,
+        redirect: redirect,
+        verifier: verifier,
+        code: SpotifyOAuth.authorizationCode(parameters, state),
       );
       if (mounted) setState(() => _profile = profile);
     } on FormatException catch (error) {
@@ -125,7 +139,8 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
       }
     } on TimeoutException {
       if (mounted) {
-        setState(() => _notice = 'Spotify sign-in timed out. Try again.');
+        setState(() => _notice =
+            'Spotify didn’t return to the app. Check the registered callback address.');
       }
     } catch (_) {
       if (mounted) {
@@ -157,14 +172,25 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
               ),
               const SizedBox(height: 8),
               const SelectableText(
-                  'Register this redirect URI in your Spotify app\nhttp://127.0.0.1/spotify/callback'),
+                  'Register this redirect URI in your Spotify app\n${SpotifyOAuth.androidRedirect}'),
               const SizedBox(height: 18),
             ],
             FilledButton(
               onPressed: _connecting ? null : _connect,
-              child: Text(
-                  _connecting ? 'Waiting for Spotify…' : 'Sign in with Spotify'),
+              child: Text(_connecting
+                  ? 'Waiting for Spotify…'
+                  : 'Sign in with Spotify'),
             ),
+            if (_connecting)
+              TextButton(
+                onPressed: () {
+                  final pending = _authorization;
+                  if (pending != null && !pending.isCompleted) {
+                    pending.complete(null);
+                  }
+                },
+                child: const Text('Cancel sign-in'),
+              ),
           ] else ...[
             ListTile(
               contentPadding: EdgeInsets.zero,

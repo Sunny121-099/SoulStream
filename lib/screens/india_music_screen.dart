@@ -20,6 +20,7 @@ import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
 import 'explore_playlists_screen.dart';
+import 'soul_chat_screen.dart';
 import 'youtube_music_signin_screen.dart';
 
 const indiaCollections = [
@@ -139,10 +140,9 @@ enum _ListeningTime {
 }
 
 class IndiaMusicScreen extends StatefulWidget {
-  const IndiaMusicScreen({super.key, required this.onSearch, this.onMoodSearch});
+  const IndiaMusicScreen({super.key, required this.onSearch});
 
   final VoidCallback onSearch;
-  final VoidCallback? onMoodSearch;
 
   @override
   State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
@@ -355,7 +355,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (_refreshing) return;
     _refreshing = true;
     if (rotate) _refreshCount++;
-    unawaited(WeatherAtmosphere.instance.refresh(force: true));
     final nextShelves = _fetchShelves();
     setState(() {
       _shelves = nextShelves;
@@ -948,7 +947,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
                         child: OutlinedButton.icon(
-                          onPressed: widget.onMoodSearch ?? widget.onSearch,
+                          onPressed: () => SoulChatScreen.open(context),
                           icon: const Icon(Icons.auto_awesome_rounded),
                           label: const Text('Find music for your mood'),
                         ),
@@ -1639,9 +1638,13 @@ class _IndiaExploreScreenState extends State<IndiaExploreScreen> {
       backgroundColor: Colors.black,
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-          children: [
+        child: SoulRefreshWrapper(
+          storySubject: 'moods and genres',
+          onRefresh: _catalog.refreshExploreCategories,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
+            children: [
             Text(
               'Explore',
               style: Theme.of(context).textTheme.displaySmall?.copyWith(
@@ -1675,7 +1678,8 @@ class _IndiaExploreScreenState extends State<IndiaExploreScreen> {
                 );
               },
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );

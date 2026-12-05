@@ -276,18 +276,52 @@ class ListeningContext extends ChangeNotifier {
     String input, SoulSearchMode mode, Iterable<String> artists,
   ) async {
     final fallback = mode == SoulSearchMode.song ? input : '$input songs';
+    final context = await _musicRequestContext(input, mode, artists);
+    if (context == null) return fallback;
+    final reply = await _requestAi('search', jsonEncode(context));
+    final query = reply?['query'];
+    return query is String && query.trim().isNotEmpty
+        ? _metadata(query, fallback)
+        : fallback;
+  }
+
+  Future<({String text, String query})?> chatAboutMusic(
+    String input, {
+    required Iterable<String> artists,
+    required Iterable<String> previous,
+    String? lastQuery,
+  }) async {
+    final context = await _musicRequestContext(input, SoulSearchMode.mood, artists);
+    if (context == null) return null;
+    final reply = await _requestAi('chat', jsonEncode({
+      ...context,
+      'previous': previous.take(3).map((text) => _metadata(text, '')).toList(),
+      'last_query': lastQuery == null ? null : _metadata(lastQuery, ''),
+    }));
+    final text = reply?['reply'];
+    final query = reply?['query'];
+    if (text is! String || text.trim().isEmpty || query is! String) return null;
+    return (
+      text: String.fromCharCodes(text.trim().runes.take(320)),
+      query: _metadata(query, ''),
+    );
+  }
+
+  Future<Map<String, Object?>?> _musicRequestContext(
+    String input, SoulSearchMode mode, Iterable<String> artists,
+  ) async {
     await ready;
-    if (!enabled || !hasAiBackend) return fallback;
+    if (!enabled || !hasAiBackend) return null;
     final situation = await readSituation().timeout(
       const Duration(milliseconds: 800),
       onTimeout: () => null,
     );
-    if (!enabled || situation?.powerSaver == true) return fallback;
+    if (!enabled || situation?.powerSaver == true) return null;
     final now = DateTime.now();
     final supportedTime = situation?.period ?? ListeningSituation(
       now: now, output: 'Unknown', powerSaver: false,
     ).period;
-    final query = await _requestAi('search', jsonEncode({
+    return {
       'kind': mode.name,
       'request': String.fromCharCodes(input.runes.take(240)),
       'time': supportedTime,
@@ -297,11 +331,7 @@ class ListeningContext extends ChangeNotifier {
         for (final artist in artists.where((name) => name.trim().isNotEmpty).take(4))
           _metadata(artist, 'Unknown artist'),
       ],
-    }));
-    final value = query?['query'];
-    return value is String && value.trim().isNotEmpty
-        ? String.fromCharCodes(value.trim().runes.take(160))
-        : fallback;
+    };
   }
 
   Future<bool> hummingAvailable() async {
@@ -477,7 +507,7 @@ class ListeningContext extends ChangeNotifier {
       final response = await client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 7));
+          .timeout(Duration(seconds: action == 'chat' ? 13 : 7));
       statusCode = response.statusCode;
       if (statusCode != 200) return null;
       reply =
@@ -513,6 +543,7 @@ class ListeningContext extends ChangeNotifier {
             ('diagnostics', _, String text) =>
               String.fromCharCodes(text.runes.take(280)),
             ('search', _, _) when reply?['query'] is String => reply!['query'],
+            ('chat', _, _) when reply?['reply'] is String => reply!['reply'],
             _ => null,
           },
           statusCode: statusCode,

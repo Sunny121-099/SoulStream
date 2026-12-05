@@ -77,6 +77,7 @@ class _ExchangeTile extends StatelessWidget {
       title: Text(switch (exchange.action) {
         'rank' => 'Song recommendations',
         'search' => 'Music search',
+        'chat' => 'Soul chat',
         _ => 'Issue report summary',
       }),
       subtitle:

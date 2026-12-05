@@ -151,10 +151,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
 
         return GestureDetector(
           onLongPress: () => showWeatherPreviewSheet(context),
-          onTap: widget.onTapForecast ??
-              (!atmosphere.locationActive
-                  ? () => atmosphere.refresh(promptPermission: true, force: true)
-                  : null),
+          onTap: widget.onTapForecast,
           child: ClipRect(
             child: Stack(
               children: [
@@ -208,19 +205,8 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          IconButton(
-                            tooltip: atmosphere.locationActive
-                                ? 'Refresh location'
-                                : 'Turn on location',
-                            icon: Icon(atmosphere.locationActive
-                                ? Icons.my_location_rounded
-                                : Icons.location_searching_rounded),
-                            color: Colors.white,
-                            onPressed: () => atmosphere.refresh(
-                                promptPermission: true, force: true),
-                          ),
                           Container(
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.34),

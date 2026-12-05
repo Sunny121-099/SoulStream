@@ -11,6 +11,7 @@ import 'package:soulstream/app.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
+import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/player_manager.dart';
@@ -20,6 +21,7 @@ import 'package:soulstream/services/youtube_music_auth.dart';
 import 'package:soulstream/services/youtube_public_client.dart';
 import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
+import 'package:soulstream/widgets/humming_search_dialog.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -114,6 +116,44 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
+  });
+
+  testWidgets('Humming opens Google Song Search when Soul matching is unavailable',
+      (tester) async {
+    var opened = false;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(localAudioChannel, (call) async {
+      if (call.method == 'openGoogleSongSearch') {
+        opened = true;
+        return true;
+      }
+      return null;
+    });
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => HummingSearchDialog(player: PlayerManager()),
+                ),
+                child: const Text('Hum a song'),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('Hum a song'));
+        await tester.pumpAndSettle();
+        expect(find.text('Start recording'), findsNothing);
+        await tester.tap(find.text('Open Google Song Search'));
+        await tester.pumpAndSettle();
+        expect(opened, isTrue);
+        expect(find.byType(HummingSearchDialog), findsNothing);
+      },
+      () => MockClient((_) async => http.Response('{}', 404)),
+    );
   });
 
   test('Pauses for a call and resumes only if playback was active', () async {
@@ -389,11 +429,26 @@ void main() {
       await tester.tap(find.text('Find music for your mood'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('How are you feeling?'), findsOneWidget);
-      expect(tester.testTextInput.isVisible, isTrue);
+      expect(find.byType(SoulChatScreen), findsOneWidget);
+      expect(find.text('Ask for music'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 650));
+      expect(find.byType(SoulChatScreen, skipOffstage: false), findsNothing);
+
+      await tester.tap(find.byTooltip('Soul'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.tap(find.text('Chat with Soul AI'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(SoulChatScreen), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.tap(find.byTooltip('Home'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
 
       // Verify PlayerSheetController attached properly and expanding/collapsing
       // the full player preserves background deck state without reparenting.
