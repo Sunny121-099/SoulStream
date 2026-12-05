@@ -209,53 +209,53 @@ class _PlayerScreenState extends State<PlayerScreen>
                               itemCount: queue.length,
                               // ignore: deprecated_member_use
                               onReorder: playerManager.reorderQueue,
+                              proxyDecorator: (child, index, animation) => Material(
+                                type: MaterialType.transparency,
+                                child: child,
+                              ),
                               itemBuilder: (context, index) {
                                 final item = queue[index];
                                 final isCurrent = index == playerManager.currentIndex;
-                                return ListTile(
+                                return Dismissible(
                                   key: ValueKey('${item.id}_$index'),
-                                  leading: ArtworkThumb(song: item, size: 42),
-                                  title: Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: isCurrent
-                                          ? playerManager.artworkColors.primary
-                                          : Colors.white,
-                                      fontWeight: isCurrent
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                    ),
+                                  direction: DismissDirection.endToStart,
+                                  background: Container(
+                                    alignment: Alignment.centerRight,
+                                    padding: const EdgeInsets.only(right: 20),
+                                    color: Colors.red.withValues(alpha: 0.7),
+                                    child: const Icon(Icons.delete_outline, color: Colors.white),
                                   ),
-                                  subtitle: Text(
-                                    item.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.grey[400],
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(
-                                          Icons.close,
-                                          color: Colors.white54,
-                                          size: 18,
-                                        ),
-                                        onPressed: () =>
-                                            playerManager.removeFromQueue(index),
+                                  onDismissed: (_) => playerManager.removeFromQueue(index),
+                                  child: ListTile(
+                                    leading: ArtworkThumb(song: item, size: 42),
+                                    title: Text(
+                                      item.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: isCurrent
+                                            ? playerManager.artworkColors.primary
+                                            : Colors.white,
+                                        fontWeight: isCurrent
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
                                       ),
-                                      const Icon(
-                                        Icons.drag_handle,
-                                        color: Colors.white38,
+                                    ),
+                                    subtitle: Text(
+                                      item.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.grey[400],
+                                        fontSize: 12,
                                       ),
-                                    ],
+                                    ),
+                                    trailing: const Icon(
+                                      Icons.drag_handle_rounded,
+                                      color: Colors.white38,
+                                    ),
+                                    onTap: () => playerManager.playQueueItem(index),
                                   ),
-                                  onTap: () => playerManager.playQueueItem(index),
                                 );
                               },
                             ),

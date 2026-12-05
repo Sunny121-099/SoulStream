@@ -190,6 +190,7 @@ class PlayerManager extends ChangeNotifier {
 
   static const String _favKey = 'favorite_songs';
   static const String _historyKey = 'listening_history';
+  static const String _lastPlayedKey = 'last_played_song_v1';
   static const String _playCountsKey = 'track_play_counts_v1';
   static const String _searchPlaysKey = 'recent_search_plays_v1';
   static const String _playlistsKey = 'user_playlists';
@@ -374,6 +375,18 @@ class PlayerManager extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
 
+      final lastPlayedStr = prefs.getString(_lastPlayedKey);
+      if (lastPlayedStr != null) {
+        try {
+          final data = jsonDecode(lastPlayedStr) as Map<String, dynamic>;
+          final song = Song.fromJson(data['song']);
+          final position = Duration(milliseconds: (data['position'] as num?)?.toInt() ?? 0);
+          _resumePosition = position;
+          _currentSong = song;
+          notifyListeners();
+        } catch (_) {}
+      }
+
       _personalizedRecommendations =
           prefs.getBool('personalized_recommendations') ?? true;
 
@@ -520,6 +533,15 @@ class PlayerManager extends ChangeNotifier {
     }
     UsageTracker().recordPlay();
     _saveList(_historyKey, _history.map((s) => s.toJson()).toList());
+
+    // Persist last played state
+    unawaited(SharedPreferences.getInstance().then((prefs) => prefs.setString(
+      _lastPlayedKey,
+      jsonEncode({
+        'song': song.toJson(),
+        'position': _audioPlayer.position.inMilliseconds,
+      }),
+    )));
   }
 
   Future<void> _savePlayCounts() async {
@@ -1109,6 +1131,10 @@ class PlayerManager extends ChangeNotifier {
       return;
     }
     try {
+      if (_resumePosition != null) {
+        await _audioPlayer.seek(_resumePosition!);
+        _resumePosition = null;
+      }
       await _audioPlayer.play();
     } catch (_) {
       if (_hasLoadedTrack) _handlePlaybackFailure(request, song);

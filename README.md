@@ -7,6 +7,8 @@
 # SoulStream
 
 ### Music discovery shaped by how you listen
+- **Persistent Playback Memory** — remembers your last played track and playback position across sessions.
+- **Enhanced Mini-Player & Slider** — sleek shadow lighting and layered mountain wave ribbons for precise scrubbing.
 
 <br/>
 

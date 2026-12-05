@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
 import '../services/listening_context.dart';
@@ -38,6 +40,50 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
   final _turns = <_MusicTurn>[];
 
   bool get _waiting => _turns.isNotEmpty && _turns.last.reply == null;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final history = prefs.getStringList('soul_chat_history');
+      if (history != null) {
+        setState(() {
+          _turns.addAll(history.map((json) {
+            final map = jsonDecode(json);
+            return (
+              request: map['request'] as String,
+              reply: map['reply'] as String?,
+              query: map['query'] as String?,
+              songs: (map['songs'] as List?)
+                      ?.map((s) => Song.fromJson(Map<String, dynamic>.from(s)))
+                      .toList() ??
+                  [],
+            );
+          }));
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        'soul_chat_history',
+        _turns.map((t) => jsonEncode({
+          'request': t.request,
+          'reply': t.reply,
+          'query': t.query,
+          'songs': t.songs.map((s) => s.toJson()).toList(),
+        })).toList(),
+      );
+    } catch (_) {}
+  }
 
   Future<void> _send(String value) async {
     final message = String.fromCharCodes(value.trim().runes.take(240));
@@ -94,6 +140,7 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
           query: query,
           songs: songs,
         ));
+    _saveHistory();
     _scrollToLatest();
   }
 
