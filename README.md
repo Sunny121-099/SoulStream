@@ -48,12 +48,13 @@ When an Auto Moods server is configured, it sends Gemini a short list of candida
 
 #### Discovery & Streaming
 - **YouTube Music Shelves** — personalized `Listen again`, `Trending for you`, `Forgotten favorites`, `Song mixes`, and `Quick picks` shelves.
-- **Live Search & Quick Replay** — instant query suggestions and live song results as you type with auto-focus keyboard popup, plus a persistent top-10 **Played from Search** list for one-tap replay.
+- **Live Search, Voice & Humming Search** — instant query suggestions and live song results as you type with auto-focus keyboard popup, plus built-in microphone & humming audio recording search.
 - **Explore Moods & Regional Genres** — curated mood tiles and Indian regional language playlists.
 - **Auto Song Mix Queue** — automatically builds an **Up Next** song mix when you start any track.
 
 #### Accounts & Sync
 - **In-App YouTube Music Sign-In** — sign in inside the embedded WebView flow without extra OAuth project setup.
+- **Spotify Integration** — full Spotify account connect & authorization with playlist browsing and track import.
 - **Two-Way Library Sync** — syncs your **Liked** songs and **Playlists** between SoulStream and your YouTube Music account.
 - **ListenBrainz Scrobbling** — optional user-token listen submission right from **Library**.
 - **Offline Downloads** — save available tracks on Android and play them from **Library → Downloads**.
@@ -64,6 +65,7 @@ When an Auto Moods server is configured, it sends Gemini a short list of candida
 
 #### Design & Motion
 - **OLED × Liquid Glass UI** — pitch-black `#000000` canvas with a frosted icon-only navigation capsule, clean greeting header (soul logo streamlined), and floating pill mini-player.
+- **Iconic Soul Headphones Emblem** — custom reactive vector mascot logo (`soulstream_logo.dart` & SVG) with dynamic expressions (`listening`, `gathering`, `excited`, `rainy`, `sunny`, `cold`).
 - **Smooth 3D Tab Deck & Swipe Navigation** — fluid horizontal swipe gestures across bottom tabs with 3D multi-plane dimensional portal peek transitions.
 - **Full-Bleed Edge-to-Edge Player** — full-bleed cover art fading seamlessly into artwork-extracted palette gradients, with swipe-down-to-close gesture support.
 - **120Hz High-Refresh Motion** — requests the highest native display refresh rate on supported Android devices with smooth spring animations.
