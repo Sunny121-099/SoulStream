@@ -23,6 +23,18 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('Migrates the old high preference and keeps the new high independent', () async {
+    SharedPreferences.setMockInitialValues({'soulstream_stream_quality': 'high'});
+    final sources = AudioSources();
+    await sources.ready;
+    expect(sources.streamQuality, AudioQuality.lossless);
+    await sources.setQuality(AudioQuality.high, forDownloads: false);
+    final restored = AudioSources();
+    await restored.ready;
+    expect(restored.streamQuality, AudioQuality.high);
+    expect(restored.downloadQuality, AudioQuality.high);
+  });
+
   test('Starts without servers and persists independent quality choices',
       () async {
     final sources = AudioSources();
@@ -108,8 +120,38 @@ void main() {
         return _hifi(request);
       }),
     );
-    expect(calls, ['addon.example', 'hifi.example', 'hifi.example']);
+    expect(calls, ['hifi.example', 'addon.example', 'hifi.example']);
     expect(result.codec, 'FLAC');
+  });
+
+  test('Follows the HiFi server playback queue', () async {
+    final sources = AudioSources();
+    await sources.setEndpoint(
+        AudioEndpoint.tidal, Uri.https('hifi.example', '/api'));
+    final paths = <String>[];
+    final result = await http.runWithClient(
+      () => sources.candidates(_song, AudioQuality.high).first,
+      () => MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path == '/api/track/') {
+          return http.Response(
+            '{"status":"pending","requestId":"queue-1"}',
+            202,
+            headers: {'Retry-After': '1'},
+          );
+        }
+        if (request.url.path == '/api/playback/requests/queue-1') {
+          return _hifi(http.Request(
+              'GET',
+              Uri.https(
+                  'hifi.example', '/api/track/', {'quality': 'LOSSLESS'})));
+        }
+        return _hifi(request);
+      }),
+    );
+    expect(result.codec, 'FLAC');
+    expect(paths,
+        ['/api/search/', '/api/track/', '/api/playback/requests/queue-1']);
   });
 
   test('Low download quality requests AAC and skips the FLAC add-on', () async {

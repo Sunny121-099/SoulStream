@@ -23,6 +23,14 @@ For production, serve **`auto_moods:app`** at a dedicated HTTPS origin. Set `SOU
 
 The server accepts bounded recommendation metadata or diagnostic counts, sends them to Gemini for the response, and keeps no request bodies. Auto Moods falls back to local ranking when the API is unavailable or its quota is reached.
 
+Deploy the current `auto_moods:app` for Soul chat and Song, Activity, and Mood searches to use Gemini. Soul sends the typed request, optional broad listening context, and up to three recent messages in the open chat. YouTube Music supplies the playable results. The hosted service uses the `soulstream-render` branch and requires a manual deployment.
+
+For in-app Android humming and singing search, create an [ACRCloud humming recognition project](https://www.acrcloud.com/humming-recognition/) and set `ACRCLOUD_HUMMING_HOST`, `ACRCLOUD_HUMMING_KEY`, and `ACRCLOUD_HUMMING_SECRET` on the same server. Set the host to the project's identification hostname without a scheme or path. SoulStream submits a short clip only when the listener taps **Match song**. The search dialog also offers Google Song Search on Android.
+
+Spotify browser sign-in accepts a Spotify Client ID through the `SOULSTREAM_SPOTIFY_CLIENT_ID` build flag or GitHub Actions repository variable. Add `http://127.0.0.1/spotify/callback` for Android. For Flutter Web, add the exact HTTPS app URL or an IP-loopback URL displayed on the sign-in screen. Spotify uses [PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow) and a registered [redirect URI](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri).
+
+For [Spotify Development Mode](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide), the app owner needs an active Premium subscription and listeners need access in the app dashboard.
+
 Run backend tests from this directory with `python -m unittest -v`.
 
 ## Local YouTube Data API companion

@@ -10,7 +10,8 @@ class SpotifyReturnActivity : Activity() {
         super.onCreate(savedInstanceState)
         val returnLink = intent.data
         if (intent.action == Intent.ACTION_VIEW &&
-            returnLink?.scheme == "soulstream" &&
+            returnLink != null &&
+            returnLink.scheme == "soulstream" &&
             returnLink.host == "spotify-return"
         ) {
             startActivity(

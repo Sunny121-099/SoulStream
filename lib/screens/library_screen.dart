@@ -16,6 +16,7 @@ import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
+import '../widgets/soulstream_logo.dart';
 import 'downloads_screen.dart';
 import 'explore_playlists_screen.dart';
 import 'youtube_music_signin_screen.dart';
@@ -735,6 +736,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         bottomSubtitle:
             '${usage.totalPlays} ${usage.totalPlays == 1 ? 'play' : 'plays'} • All time',
         memberSince: usage.memberSinceLabel,
+        onTap: () => _openHistorySheet(context, playerManager),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_song'),
@@ -743,9 +745,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         subtitle: 'TOP SONG',
         bottomSubtitle: topSong?.artist ?? 'Tap any song to begin',
         memberSince: usage.memberSinceLabel,
-        onTap: topSong == null
-            ? null
-            : () => playerManager.playSong(topSong, queue: pool),
+        onTap: () => _openHistorySheet(context, playerManager),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_artist'),
@@ -755,6 +755,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         bottomSubtitle:
             '${usage.totalListeningMinutes} min • $topArtistPlays ${topArtistPlays == 1 ? 'play' : 'plays'}',
         memberSince: usage.memberSinceLabel,
+        onTap: () => _openHistorySheet(context, playerManager),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_album'),
@@ -763,9 +764,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         subtitle: 'TOP ALBUM',
         bottomSubtitle: topAlbumSub,
         memberSince: usage.memberSinceLabel,
-        onTap: topSong == null
-            ? null
-            : () => playerManager.playSong(topSong, queue: pool),
+        onTap: () => _openHistorySheet(context, playerManager),
       ),
     ];
   }
@@ -826,11 +825,7 @@ class _ExperienceStatCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    SizedBox(
-                      width: 28,
-                      height: 18,
-                      child: CustomPaint(painter: _SoulStreamWaveMarkPainter()),
-                    ),
+                    SoulStreamLogo(size: 28, showBackdrop: false),
                   ],
                 ),
                 const Spacer(),
@@ -922,30 +917,6 @@ class _ExperienceStatCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _SoulStreamWaveMarkPainter extends CustomPainter {
-  const _SoulStreamWaveMarkPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeCap = StrokeCap.round;
-
-    for (var i = 0; i < 3; i++) {
-      final y = 3.0 + i * 5.2;
-      final path = Path()
-        ..moveTo(1.5, y)
-        ..quadraticBezierTo(size.width * 0.5, y + 3.2, size.width - 1.5, y - 0.6);
-      canvas.drawPath(path, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _LibraryActionRow extends StatelessWidget {

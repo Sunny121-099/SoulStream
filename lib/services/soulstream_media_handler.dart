@@ -6,8 +6,8 @@ import 'player_manager.dart';
 class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   SoulStreamMediaHandler(this.player) {
     player.addListener(_publish);
-    player.audioPlayer.playbackEventStream.listen((_) => _publish(),
-        onError: (Object _) {});
+    player.audioPlayer.playbackEventStream
+        .listen((_) => _publish(), onError: (Object _) {});
   }
 
   final PlayerManager player;
@@ -79,7 +79,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> pause() => player.audioPlayer.pause();
+  Future<void> pause() => player.pausePlayback();
 
   @override
   Future<void> seek(Duration position) => player.seek(position);
@@ -91,8 +91,10 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() => player.playPrevious();
 
   @override
-  Future<void> stop() async {
-    await player.stopPlayback();
+  Future<void> stop() => _stop(keepSelection: false);
+
+  Future<void> _stop({required bool keepSelection}) async {
+    await player.stopPlayback(keepSelection: keepSelection);
     mediaItem.add(null);
     _publishedMedia = null;
     _publishedState = null;
@@ -100,5 +102,5 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> onTaskRemoved() => stop();
+  Future<void> onTaskRemoved() => _stop(keepSelection: true);
 }

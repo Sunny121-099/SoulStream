@@ -1,15 +1,19 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/lyrics_appearance.dart';
 import 'local_admin_screen.dart';
 import 'spotify_account_stub.dart'
-    if (dart.library.io) 'spotify_account_screen.dart';
+    if (dart.library.io) 'spotify_account_screen.dart'
+    if (dart.library.js_interop) 'spotify_account_web.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
 import '../services/audio_sources.dart';
+import '../services/playback_cache.dart';
 import '../services/player_manager.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
+import '../widgets/app_update_tile.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
 import '../widgets/samsung_weather_canvas.dart';
@@ -24,6 +28,7 @@ class SettingsScreen extends StatelessWidget {
     final ytmAuth = YouTubeMusicAuth();
     final haptics = AppHaptics();
     final audioSources = AudioSources.instance;
+    final cache = PlaybackCache.instance;
     final atmosphere = WeatherAtmosphere.instance;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -44,6 +49,7 @@ class SettingsScreen extends StatelessWidget {
           ytmAuth,
           haptics,
           audioSources,
+          cache,
           atmosphere,
         ]),
         builder: (context, _) => ListView(
@@ -84,12 +90,28 @@ class SettingsScreen extends StatelessWidget {
             _section(context, 'STREAMING', [
               const AudioQualityTile(),
               const AudioQualityTile(forDownloads: true),
+              if (PlaybackCache.supported)
+                PopupMenuButton<int>(
+                  tooltip: 'Audio cache size',
+                  initialValue: cache.limitMb,
+                  onSelected: cache.setLimitMb,
+                  itemBuilder: (_) => [
+                    for (final size in PlaybackCache.limitsMb)
+                      PopupMenuItem(value: size, child: Text(_cacheLabel(size))),
+                  ],
+                  child: ListTile(
+                    leading: const Icon(Icons.storage_rounded, color: Colors.white),
+                    title: const Text('Audio cache size'),
+                    subtitle: const Text('Keep recently played tracks ready for replay'),
+                    trailing: Text(_cacheLabel(cache.limitMb)),
+                  ),
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.data_saver_on_outlined,
                     color: Colors.white),
                 title: const Text('Data saver',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Prefer cached audio when available',
+                subtitle: const Text('Use lower-bitrate audio and skip preloading',
                     style: TextStyle(color: Colors.white54)),
                 value: player.dataSaverMode,
                 onChanged: (_) => player.toggleDataSaverMode(),
@@ -281,7 +303,7 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: player.setPersonalizedRecommendations,
               ),
               const ListeningContextSettings(),
-              if (LocalAdminTile.available) const LocalAdminTile(),
+              const LocalAdminTile(),
             ]),
             _section(context, 'APPEARANCE & WEATHER', [
               ListTile(
@@ -383,6 +405,23 @@ class SettingsScreen extends StatelessWidget {
                 value: atmosphere.multiWaveSlider,
                 onChanged: atmosphere.setMultiWaveSlider,
               ),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                SwitchListTile(
+                  secondary: const Icon(Icons.graphic_eq_rounded),
+                  title: const Text('Beat-reactive waves'),
+                  subtitle: const Text(
+                    'Use this app’s playback signal. Android calls this permission Microphone.',
+                  ),
+                  value: player.beatWaves,
+                  onChanged: (value) async {
+                    final enabled = await player.setBeatWaves(value);
+                    if (!enabled && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Android permission is needed for beat-reactive waves.'),
+                      ));
+                    }
+                  },
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.sentiment_satisfied_alt_outlined,
                     color: Colors.white),
@@ -395,6 +434,8 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: atmosphere.setFunnyErrors,
               ),
             ]),
+            if (AppUpdateTile.available)
+              _section(context, 'APP', [const AppUpdateTile()]),
           ],
         ),
       ),
@@ -444,6 +485,12 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (saved == true) await sources.setEndpoint(type, AudioSources.parseEndpoint(input));
+  }
+
+  String _cacheLabel(int mb) {
+    if (mb == 0) return 'Off';
+    if (mb >= 1024) return '${mb ~/ 1024} GB';
+    return '$mb MB';
   }
 
   Widget _section(BuildContext context, String title, List<Widget> controls) {

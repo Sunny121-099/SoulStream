@@ -177,7 +177,12 @@ Future<void> main() async {
       return;
     }
     final aiRequest = request.method == 'POST' &&
-        const {'/v1/auto-moods/rank', '/v1/auto-moods/diagnostics'}
+        const {
+          '/v1/auto-moods/rank',
+          '/v1/auto-moods/diagnostics',
+          '/v1/auto-moods/search',
+          '/v1/auto-moods/chat',
+        }
             .contains(request.uri.path);
     if (request.method != 'GET' && !aiRequest) {
       response.statusCode = HttpStatus.methodNotAllowed;

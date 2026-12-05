@@ -1,7 +1,11 @@
+import base64
+import hashlib
+import hmac
 import os
 import unittest
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 import auto_moods
@@ -97,6 +101,82 @@ class AutoMoodsSecurityTest(unittest.TestCase):
                     response = self.client.post("/v1/auto-moods/rank", json=self.ranking)
                     self.assertEqual(response.status_code, 429)
                     upstream.assert_not_called()
+
+    def test_music_search_uses_one_short_prompt_with_optional_context(self):
+        with patch.object(auto_moods, "ask_gemini", return_value="  road trip songs  ") as ai:
+            response = self.client.post(
+                "/v1/auto-moods/search",
+                json={
+                    "kind": "activity",
+                    "request": "Road trip",
+                    "time": "Morning",
+                    "weather": "rain",
+                    "artists": ["Example"],
+                },
+            )
+        self.assertEqual(response.json(), {"query": "road trip songs"})
+        ai.assert_awaited_once()
+        self.assertTrue(ai.call_args.kwargs["short_answer"])
+        self.assertIn('"artists":["Example"]', ai.call_args.args[1])
+
+    def test_music_chat_keeps_context_and_returns_a_reply_and_query(self):
+        model_output = '{"reply":"Let’s slow it down.","query":"quiet Hindi acoustic"}'
+        request = {
+            "kind": "mood",
+            "request": "Make it quieter",
+            "time": "Evening",
+            "previous": ["Hindi songs for my drive"],
+            "last_query": "Hindi road trip music",
+        }
+        with patch.object(auto_moods, "ask_gemini", return_value=model_output) as ai:
+            response = self.client.post("/v1/auto-moods/chat", json=request)
+            self.assertEqual(response.json(), {
+                "reply": "Let’s slow it down.",
+                "query": "quiet Hindi acoustic",
+            })
+            self.assertIn('"last_query":"Hindi road trip music"', ai.call_args.args[1])
+            self.assertEqual(ai.call_args.kwargs["response_schema"], auto_moods.CHAT_SCHEMA)
+            ai.assert_awaited_once()
+            response = self.client.post(
+                "/v1/auto-moods/chat", json={**request, "previous": ["Hi"] * 4}
+            )
+            self.assertEqual(response.status_code, 422)
+            ai.assert_awaited_once()
+
+    def test_humming_sends_bounded_audio_and_returns_only_track_names(self):
+        settings = {
+            "ACRCLOUD_HUMMING_HOST": "identify-example.acrcloud.com",
+            "ACRCLOUD_HUMMING_KEY": "test-project",
+            "ACRCLOUD_HUMMING_SECRET": "test-secret",
+        }
+        audio = b"\0\0\0\x18ftyp" + bytes(160)
+        path = "/v1/auto-moods/humming"
+        with patch.dict(os.environ, settings):
+            self.assertEqual(self.client.get(path).json(), {"available": True})
+            with patch.object(auto_moods.httpx, "AsyncClient") as client:
+                post = client.return_value.__aenter__.return_value.post
+                post.return_value = httpx.Response(
+                    200,
+                    request=httpx.Request("POST", "https://identify-example.acrcloud.com/v1/identify"),
+                    json={
+                        "status": {"code": 0},
+                        "metadata": {"humming": [
+                            {"title": "A song", "artists": [{"name": "An artist"}], "acrid": "internal"},
+                        ]},
+                    },
+                )
+                headers = {"content-type": "audio/mp4"}
+                too_large = self.client.post(path, content=audio * 2000, headers=headers)
+                self.assertEqual(too_large.status_code, 413)
+                post.assert_not_called()
+                response = self.client.post(path, content=audio, headers=headers)
+        self.assertEqual(response.json(), {"matches": [{"title": "A song", "artist": "An artist"}]})
+        post.assert_awaited_once()
+        fields = post.call_args.kwargs["data"]
+        material = f"POST\n/v1/identify\ntest-project\naudio\n1\n{fields['timestamp']}"
+        signature = hmac.new(b"test-secret", material.encode(), hashlib.sha1).digest()
+        self.assertEqual(fields["signature"], base64.b64encode(signature).decode())
+        self.assertEqual(post.call_args.kwargs["files"]["sample"][1], audio)
 
     def test_public_app_has_no_youtube_account_routes(self):
         self.assertEqual(self.client.get("/playlists").status_code, 404)

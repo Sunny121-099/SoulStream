@@ -17,9 +17,11 @@ class AudioQualityTile extends StatelessWidget {
             forDownloads ? sources.downloadQuality : sources.streamQuality;
         final title = forDownloads ? 'Download quality' : 'Streaming quality';
         final description = switch ((forDownloads, value)) {
-          (false, AudioQuality.high) => 'Prefer lossless for new playback',
-          (false, AudioQuality.low) => 'Use smaller YouTube Music streams',
-          (true, AudioQuality.high) => 'Prefer FLAC, ALAC or WAV',
+          (false, AudioQuality.high) => 'Prefer streams above 120 kbps',
+          (false, AudioQuality.low) => 'Prefer streams below 120 kbps',
+          (false, AudioQuality.lossless) => 'Prefer FLAC, ALAC or WAV',
+          (true, AudioQuality.high || AudioQuality.lossless) =>
+            'Prefer FLAC, ALAC or WAV',
           (true, AudioQuality.low) => 'Save smaller audio files',
         };
         return ListTile(
@@ -42,7 +44,11 @@ class AudioQualityTile extends StatelessWidget {
               }
             },
             items: [
-              for (final quality in AudioQuality.values)
+              for (final quality in [
+                AudioQuality.low,
+                AudioQuality.high,
+                if (!forDownloads) AudioQuality.lossless
+              ])
                 DropdownMenuItem(value: quality, child: Text(quality.label)),
             ],
           ),

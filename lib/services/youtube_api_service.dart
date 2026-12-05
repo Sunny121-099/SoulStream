@@ -13,6 +13,7 @@ class YouTubeVideoItem {
   final String channelTitle;
   final String thumbnailUrl;
   final Duration duration;
+  final String album;
 
   const YouTubeVideoItem({
     required this.videoId,
@@ -20,6 +21,7 @@ class YouTubeVideoItem {
     required this.channelTitle,
     required this.thumbnailUrl,
     this.duration = Duration.zero,
+    this.album = '',
   });
 
   String get defaultThumbnail {
@@ -44,7 +46,7 @@ class YouTubeVideoItem {
         id: 'yt_$videoId',
         title: title,
         artist: channelTitle,
-        album: '',
+        album: album,
         imageUrl: defaultThumbnail,
         audioUrl: 'https://music.youtube.com/watch?v=$videoId',
         duration: duration,
@@ -58,6 +60,7 @@ class YouTubeVideoItem {
         channelTitle: song.artist,
         thumbnailUrl: song.imageUrl,
         duration: song.duration,
+        album: song.album,
       );
 }
 
@@ -143,6 +146,37 @@ class YouTubeApiService {
     return const YouTubeSearchResult();
   }
 
+  static ({String artist, String album}) _browseCredits(Object? runs) {
+    final artists = <String>{};
+    var album = '';
+    if (runs is List) {
+      for (final run in runs.whereType<Map>()) {
+        final text = run['text'];
+        final endpoint = run['navigationEndpoint'];
+        if (text is! String || text.trim().isEmpty || endpoint is! Map) {
+          continue;
+        }
+        final browse = endpoint['browseEndpoint'];
+        if (browse is! Map) continue;
+        final id = browse['browseId'];
+        final context = browse['browseEndpointContextSupportedConfigs'];
+        final config = context is Map
+            ? context['browseEndpointContextMusicConfig']
+            : null;
+        final type = config is Map ? config['pageType'] : null;
+        if (type == 'MUSIC_PAGE_TYPE_ALBUM' ||
+            (id is String && id.startsWith('MPRE'))) {
+          album = text.trim();
+        } else if (type == 'MUSIC_PAGE_TYPE_ARTIST' ||
+            type == 'MUSIC_PAGE_TYPE_USER_CHANNEL' ||
+            (id is String && id.startsWith('UC'))) {
+          artists.add(text.trim());
+        }
+      }
+    }
+    return (artist: artists.join(', '), album: album);
+  }
+
   static List<YouTubeHomeShelf> parseHomeShelves(Object? data) {
     final shelves = <YouTubeHomeShelf>[];
     final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
@@ -191,6 +225,7 @@ class YouTubeApiService {
             final title = readRuns(twoRow['title']);
             if (title.isNotEmpty) {
               final subtitle = readRuns(twoRow['subtitle']);
+              final credits = _browseCredits(read(twoRow, ['subtitle', 'runs']));
               final thumbs = read(twoRow, [
                 'thumbnailRenderer',
                 'musicThumbnailRenderer',
@@ -205,9 +240,11 @@ class YouTubeApiService {
                 () => YouTubeVideoItem(
                   videoId: id,
                   title: title,
-                  channelTitle:
-                      subtitle.isNotEmpty ? subtitle : 'YouTube Music',
+                  channelTitle: credits.artist.isNotEmpty
+                      ? credits.artist
+                      : subtitle.isNotEmpty ? subtitle : 'YouTube Music',
                   thumbnailUrl: image is String ? image : '',
+                  album: credits.album,
                 ),
               );
             }
@@ -242,7 +279,7 @@ class YouTubeApiService {
         final items = extractShelfItems(carousel['contents']);
         if (items.isNotEmpty) {
           shelves.add(YouTubeHomeShelf(
-            title: title.isNotEmpty ? title : 'Recommended for you',
+            title: title.isNotEmpty ? title : 'YouTube Music picks',
             items: items,
           ));
         }
@@ -255,7 +292,7 @@ class YouTubeApiService {
         final items = extractShelfItems(shelf['contents']);
         if (items.isNotEmpty) {
           shelves.add(YouTubeHomeShelf(
-            title: title.isNotEmpty ? title : 'Recommended for you',
+            title: title.isNotEmpty ? title : 'YouTube Music picks',
             items: items,
           ));
         }
@@ -511,6 +548,16 @@ class YouTubeApiService {
 
   Future<Map<String, String>>? _moodCategories;
 
+  Future<void> refreshExploreCategories() async {
+    final pending = _loadMoodCategories();
+    _moodCategories = pending;
+    try {
+      await pending;
+    } catch (_) {
+      if (identical(_moodCategories, pending)) _moodCategories = null;
+    }
+  }
+
   Future<Map<String, String>> _loadMoodCategories() async {
     final contents = await _browseCatalog('FEmusic_moods_and_genres');
     return {
@@ -685,6 +732,13 @@ class YouTubeApiService {
             ]);
         final title = column(0);
         final artist = column(1);
+        final flex = row['flexColumns'];
+        final credits = _browseCredits([
+          if (flex is List)
+            for (final col in flex.skip(1))
+              if (read(col, ['musicResponsiveListItemFlexColumnRenderer',
+                  'text', 'runs']) case List runs) ...runs,
+        ]);
         if (title is! String || title.trim().isEmpty) return;
         final images = read(row, [
           'thumbnail',
@@ -704,11 +758,14 @@ class YouTubeApiService {
             () => YouTubeVideoItem(
                   videoId: id,
                   title: title,
-                  channelTitle: artist is String && artist.isNotEmpty
+                  channelTitle: credits.artist.isNotEmpty
+                      ? credits.artist
+                      : artist is String && artist.isNotEmpty
                       ? artist
                       : 'YouTube Music',
                   thumbnailUrl: image is String ? image : '',
                   duration: duration,
+                  album: credits.album,
                 ));
       }
     }

@@ -21,6 +21,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.KeyStore
@@ -29,8 +30,28 @@ class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
     private val permissionRequestCode = 4109
     private val adminCredentialRequestCode = 4110
+    private val playbackPulseRequestCode = 4111
+    private val hummingRequestCode = 4112
     private var pendingScanResult: MethodChannel.Result? = null
     private var adminCredentialResult: MethodChannel.Result? = null
+    private val updateDownloads by lazy { AppUpdateDownloads(this) }
+    private val playbackPulse = PlaybackPulse()
+    private var playbackPulsePermission: MethodChannel.Result? = null
+    private var hummingPermission: MethodChannel.Result? = null
+    private val hummingRecorder by lazy { HummingRecorder(applicationContext) }
+    private var removeCallObserver: (() -> Unit)? = null
+
+    override fun onDestroy() {
+        removeCallObserver?.invoke()
+        hummingRecorder.discard()
+        playbackPulse.release()
+        super.onDestroy()
+    }
+
+    override fun onStop() {
+        hummingRecorder.discard()
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,11 +95,92 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/call_mode")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+                    removeCallObserver?.invoke()
+                    val audio = getSystemService(AudioManager::class.java) ?: return
+                    fun emit(mode: Int) {
+                        events.success(mode == AudioManager.MODE_RINGTONE ||
+                            mode == AudioManager.MODE_IN_CALL ||
+                            mode == AudioManager.MODE_IN_COMMUNICATION)
+                    }
+                    val listener = AudioManager.OnModeChangedListener { emit(it) }
+                    audio.addOnModeChangedListener(mainExecutor, listener)
+                    removeCallObserver = { audio.removeOnModeChangedListener(listener) }
+                    emit(audio.mode)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    removeCallObserver?.invoke()
+                    removeCallObserver = null
+                }
+            })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getAppVersion" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
+                    "openGoogleSongSearch" -> result.success(openGoogleSongSearch())
+                    "startHumming" -> {
+                        val permission = Manifest.permission.RECORD_AUDIO
+                        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(runCatching { hummingRecorder.start() }.isSuccess)
+                        } else if (hummingPermission == null) {
+                            hummingPermission = result
+                            ActivityCompat.requestPermissions(this, arrayOf(permission), hummingRequestCode)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "finishHumming" -> result.success(runCatching { hummingRecorder.take() }.getOrNull())
+                    "cancelHumming" -> {
+                        hummingPermission?.success(false)
+                        hummingPermission = null
+                        hummingRecorder.discard()
+                        result.success(null)
+                    }
+                    "getAppBuild" -> {
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(mapOf("name" to info.versionName,
+                            "code" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)))
+                    }
+                    "allowPlaybackPulse" -> {
+                        val permission = Manifest.permission.RECORD_AUDIO
+                        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(true)
+                        } else if (playbackPulsePermission == null) {
+                            playbackPulsePermission = result
+                            ActivityCompat.requestPermissions(this, arrayOf(permission), playbackPulseRequestCode)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "playbackPulse" -> {
+                        val level = runCatching { playbackPulse.read(call.argument<Int>("sessionId") ?: 0) }.getOrDefault(0.0)
+                        result.success(level)
+                    }
+                    "startAppUpdate", "appUpdateStatus", "installAppUpdate" -> {
+                        try {
+                            when (call.method) {
+                                "startAppUpdate" -> {
+                                    updateDownloads.start(call.argument<String>("url").orEmpty())
+                                    result.success(null)
+                                }
+                                "appUpdateStatus" -> result.success(updateDownloads.status())
+                                else -> {
+                                    updateDownloads.install()
+                                    result.success(null)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            result.error("app_update", "Could not complete the update action.", null)
+                        }
+                    }
+                    "isLocalAdminAvailable" -> result.success(isLocalAdminAvailable())
                     "unlockLocalAdmin" -> unlockLocalAdmin(result)
                     "scanLocalAudio" -> handleScanLocalAudio(result)
+                    "getPlaybackCacheDir" -> result.success(File(cacheDir, "playback").absolutePath)
                     "getDownloadsDir" -> {
                         val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
                         val dir = File(base, "SoulStreamDownloads")
@@ -172,6 +274,17 @@ class MainActivity : AudioServiceActivity() {
             }
     }
 
+    private fun openGoogleSongSearch(): Boolean {
+        val google = "com.google.android.googlequicksearchbox"
+        val actions = listOf(
+            Intent("$google.MUSIC_SEARCH"),
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        )
+        return actions.any { intent ->
+            runCatching { startActivity(intent.setPackage(google)) }.isSuccess
+        }
+    }
+
     private fun launchEqualizer(audioSessionId: Int): Boolean {
         return try {
             val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
@@ -210,16 +323,20 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun isLocalAdminAvailable(): Boolean {
+        val debugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return debugBuild || BuildConfig.LOCAL_ADMIN_ENABLED
+    }
+
     @Suppress("DEPRECATION")
     private fun unlockLocalAdmin(result: MethodChannel.Result) {
-        val debugBuild = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (!debugBuild || adminCredentialResult != null) {
+        if (!isLocalAdminAvailable() || adminCredentialResult != null) {
             result.success(false)
             return
         }
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard == null || !keyguard.isDeviceSecure) {
-            result.success(false)
+            result.error("no_device_lock", "Set a screen lock in Android Settings.", null)
             return
         }
         val confirmation = keyguard.createConfirmDeviceCredentialIntent(
@@ -254,6 +371,18 @@ class MainActivity : AudioServiceActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == hummingRequestCode) {
+            val pending = hummingPermission
+            hummingPermission = null
+            if (pending != null) {
+                val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+                pending.success(granted && runCatching { hummingRecorder.start() }.isSuccess)
+            }
+        }
+        if (requestCode == playbackPulseRequestCode) {
+            playbackPulsePermission?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            playbackPulsePermission = null
+        }
         if (requestCode == permissionRequestCode) {
             val result = pendingScanResult
             pendingScanResult = null

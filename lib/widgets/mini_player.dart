@@ -176,17 +176,28 @@ class MiniPlayer extends StatelessWidget {
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 22),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: ValueListenableBuilder<Duration>(
-                            valueListenable: playerManager.positionListenable,
-                            builder: (context, position, _) => LinearProgressIndicator(
-                              value: duration > Duration.zero
-                                  ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
-                                  : 0,
-                              backgroundColor: Colors.white.withValues(alpha: 0.08),
-                              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white70),
-                              minHeight: 1.5,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.3),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: ValueListenableBuilder<Duration>(
+                              valueListenable: playerManager.positionListenable,
+                              builder: (context, position, _) => LinearProgressIndicator(
+                                value: duration > Duration.zero
+                                    ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+                                    : 0,
+                                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                                valueColor: const AlwaysStoppedAnimation<Color>(Colors.white70),
+                                minHeight: 1.5,
+                              ),
                             ),
                           ),
                         ),

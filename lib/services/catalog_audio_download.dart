@@ -10,52 +10,73 @@ bool isGoogleAudioUrl(Uri uri) =>
     uri.userInfo.isEmpty &&
     !uri.hasPort;
 
+Future<http.Response> _read(http.Client client, Uri uri) {
+  final request = http.Request('GET', uri)..followRedirects = false;
+  return client
+      .send(request)
+      .then(http.Response.fromStream)
+      .timeout(const Duration(seconds: 8));
+}
+
+/// A complete packed-audio playlist with segment URLs rewritten for local use.
+Future<({String manifest, List<Uri> segments})> readCatalogPlaylist(
+    http.Client client, Uri uri) async {
+  if (!isGoogleAudioUrl(uri)) {
+    throw const FormatException('Unexpected media host');
+  }
+  final response = await _read(client, uri);
+  final lines = response.body.split('\n').map((line) => line.trim()).toList();
+  if (response.statusCode != 200 ||
+      lines.firstOrNull != '#EXTM3U' ||
+      !lines.contains('#EXT-X-ENDLIST') ||
+      lines.any((line) =>
+          line.startsWith('#') &&
+          (line.contains('URI=') ||
+              line.startsWith('#EXT-X-KEY') ||
+              line.startsWith('#EXT-X-BYTERANGE') ||
+              line.startsWith('#EXT-X-MAP')))) {
+    throw const FormatException('Expected a complete packed audio playlist');
+  }
+  final segments = <Uri>[];
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final segment = uri.resolve(line);
+    if (!isGoogleAudioUrl(segment) || segments.length >= 400) {
+      throw const FormatException('Unexpected audio segment');
+    }
+    lines[i] = 'segment-${segments.length}.aac';
+    segments.add(segment);
+  }
+  if (segments.isEmpty) throw const FormatException('Empty audio playlist');
+  return (manifest: '${lines.join('\n')}\n', segments: segments);
+}
+
+Stream<Uint8List> readCatalogSegments(
+    http.Client client, List<Uri> segments) async* {
+  for (var start = 0; start < segments.length; start += 3) {
+    final group = await Future.wait(
+        segments.skip(start).take(3).map((segment) => _read(client, segment)));
+    for (final segment in group) {
+      if (segment.statusCode != 200 ||
+          segment.bodyBytes.length > 2 * 1024 * 1024) {
+        throw const FormatException('Audio segment could not be saved');
+      }
+      yield segment.bodyBytes;
+    }
+  }
+}
+
 /// Reads packed AAC from a complete, unencrypted YouTube Music audio playlist.
 Stream<List<int>> readCatalogAac(String videoId,
     {required bool lowQuality}) async* {
   final audio = await resolveCatalogAudio(videoId, lowQuality: lowQuality);
-  if (!isGoogleAudioUrl(audio.uri)) {
-    throw const FormatException('Unexpected media host');
-  }
   final client = http.Client();
   try {
-    Future<http.Response> read(Uri uri) async {
-      final request = http.Request('GET', uri)..followRedirects = false;
-      return client
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 8));
-    }
-
-    final response = await read(audio.uri);
-    final lines = response.body.split('\n').map((line) => line.trim()).toList();
-    if (response.statusCode != 200 ||
-        lines.firstOrNull != '#EXTM3U' ||
-        !lines.contains('#EXT-X-ENDLIST') ||
-        lines.any((line) =>
-            line.startsWith('#EXT-X-KEY') ||
-            line.startsWith('#EXT-X-BYTERANGE') ||
-            line.startsWith('#EXT-X-MAP'))) {
-      throw const FormatException('Expected a complete packed audio playlist');
-    }
-    final segments = lines
-        .where((line) => line.isNotEmpty && !line.startsWith('#'))
-        .map(audio.uri.resolve)
-        .toList(growable: false);
-    if (segments.isEmpty ||
-        segments.length > 400 ||
-        !segments.every(isGoogleAudioUrl)) {
-      throw const FormatException('Unexpected audio segments');
-    }
-    for (var start = 0; start < segments.length; start += 3) {
-      final group = await Future.wait(segments.skip(start).take(3).map(read));
-      for (final segment in group) {
-        if (segment.statusCode != 200 ||
-            segment.bodyBytes.length > 2 * 1024 * 1024) {
-          throw const FormatException('Audio segment could not be saved');
-        }
-        yield stripPackedAacMetadata(segment.bodyBytes);
-      }
+    final playlist = await readCatalogPlaylist(client, audio.uri);
+    await for (final segment
+        in readCatalogSegments(client, playlist.segments)) {
+      yield stripPackedAacMetadata(segment);
     }
   } finally {
     client.close();

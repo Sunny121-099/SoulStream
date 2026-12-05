@@ -16,6 +16,7 @@ import '../widgets/design_effects.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../widgets/track_actions.dart';
+import 'soul_chat_screen.dart';
 
 /// Backward-compatible alias for tests referencing the previous tab name.
 typedef AutoTabScreen = SoulTabScreen;
@@ -25,10 +26,10 @@ typedef AutoTabScreen = SoulTabScreen;
 class SoulTabScreen extends StatefulWidget {
   const SoulTabScreen({
     super.key,
-    this.activationTrigger,
+    this.active,
   });
 
-  final ValueListenable<int>? activationTrigger;
+  final ValueListenable<bool>? active;
 
   @override
   State<SoulTabScreen> createState() => _SoulTabScreenState();
@@ -46,7 +47,9 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
   String? _loadError;
   SoulAiRecommendationPlan? _plan;
   final Map<String, List<YouTubeVideoItem>> _sections = {};
-  int _lastActivationCount = -1;
+  Future<void>? _refreshTask;
+  (String, int, String, String)? _environment;
+  bool get _active => widget.active?.value ?? true;
 
   @override
   void initState() {
@@ -54,40 +57,46 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
     _atmosphere.addListener(_onEnvironmentChanged);
     _soulAi.addListener(_onEnvironmentChanged);
     RecommendationCopy.instance.addListener(_onEnvironmentChanged);
-    widget.activationTrigger?.addListener(_onActivated);
-    final activation = widget.activationTrigger?.value ?? 0;
-    _lastActivationCount = activation;
-    unawaited(_curateAll(promptPermission: activation > 0));
+    widget.active?.addListener(_onEnvironmentChanged);
+    if (_active) unawaited(_refreshPicks());
   }
 
   @override
   void didUpdateWidget(covariant SoulTabScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.activationTrigger != widget.activationTrigger) {
-      oldWidget.activationTrigger?.removeListener(_onActivated);
-      widget.activationTrigger?.addListener(_onActivated);
+    if (oldWidget.active != widget.active) {
+      oldWidget.active?.removeListener(_onEnvironmentChanged);
+      widget.active?.addListener(_onEnvironmentChanged);
+      _onEnvironmentChanged();
     }
   }
 
   @override
   void dispose() {
-    widget.activationTrigger?.removeListener(_onActivated);
+    widget.active?.removeListener(_onEnvironmentChanged);
     _atmosphere.removeListener(_onEnvironmentChanged);
     _soulAi.removeListener(_onEnvironmentChanged);
     RecommendationCopy.instance.removeListener(_onEnvironmentChanged);
     super.dispose();
   }
 
-  void _onActivated() {
-    final value = widget.activationTrigger?.value ?? 0;
-    if (value == _lastActivationCount) return;
-    _lastActivationCount = value;
-    unawaited(_curateAll(promptPermission: true));
+  void _onEnvironmentChanged() {
+    if (!mounted || !_active) return;
+    if (_refreshTask == null && _environment != _environmentKey()) {
+      unawaited(_refreshPicks());
+      return;
+    }
+    setState(() {});
   }
 
-  void _onEnvironmentChanged() {
-    if (!mounted) return;
-    setState(() {});
+  (String, int, String, String) _environmentKey() {
+    final weather = _resolvedWeather();
+    return (
+      weather.cityName,
+      weather.weatherCode,
+      weather.placeType.name,
+      WeatherData.fineTimeSlot(_atmosphere.effectiveClock()),
+    );
   }
 
   WeatherData _resolvedWeather() {
@@ -117,15 +126,23 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
       final granted = permission == LocationPermission.whileInUse ||
           permission == LocationPermission.always;
       if (mounted) setState(() => _permissionMissing = !granted);
-      if (granted) {
-        await _atmosphere.refresh(promptPermission: promptPermission);
+      if (granted && promptPermission) {
+        await _atmosphere.refresh(promptPermission: true, force: true);
       }
     } catch (_) {
       // Safe fallback in unit tests or headless environments.
     }
   }
 
-  Future<void> _curateAll({required bool promptPermission}) async {
+  Future<void> _refreshLocation() async {
+    await _requestLocationIfNeeded(promptPermission: true);
+    if (mounted && _active) await _refreshPicks();
+  }
+
+  Future<void> _refreshPicks() =>
+      _refreshTask ??= _curateAll().whenComplete(() => _refreshTask = null);
+
+  Future<void> _curateAll() async {
     if (!mounted) return;
     setState(() {
       _loading = true;
@@ -136,10 +153,11 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
       await _atmosphere.ready;
       await _soulAi.ready;
       await _listening.ready;
-      await _requestLocationIfNeeded(promptPermission: promptPermission);
+      await _requestLocationIfNeeded(promptPermission: false);
 
       final clock = _atmosphere.effectiveClock();
       final weather = _resolvedWeather();
+      _environment = _environmentKey();
       final effect = weather.effectType(clock);
 
       final personalized = _player.personalizedRecommendations;
@@ -239,7 +257,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
         bottom: false,
         child: SoulRefreshWrapper(
           storySubject: 'Soul picks',
-          onRefresh: () => _curateAll(promptPermission: true),
+          onRefresh: _refreshPicks,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 178),
@@ -251,8 +269,14 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                 loading: _loading,
                 onRefresh: () {
                   AppHaptics().tabTap();
-                  unawaited(_curateAll(promptPermission: true));
+                  unawaited(_refreshLocation());
                 },
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => SoulChatScreen.open(context),
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                label: const Text('Chat with Soul AI'),
               ),
               const SizedBox(height: 16),
               if (_loadError != null && _sections.values.every((v) => v.isEmpty))
@@ -260,7 +284,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   padding: const EdgeInsets.only(top: 12),
                   child: SoulStreamErrorState(
                     message: _loadError!,
-                    onRetry: () => _curateAll(promptPermission: true),
+                    onRetry: _refreshPicks,
                   ),
                 )
               else ...[
@@ -273,7 +297,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   tracks: _sections['mix'] ?? const [],
                   loading: _loading && (_sections['mix']?.isEmpty ?? true),
                   player: _player,
-                  onRetry: () => _curateAll(promptPermission: true),
+                  onRetry: _refreshPicks,
                 ),
                 const SizedBox(height: 16),
                 _SoulSectionCard(
@@ -287,7 +311,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   tracks: _sections['time'] ?? const [],
                   loading: _loading && (_sections['time']?.isEmpty ?? true),
                   player: _player,
-                  onRetry: () => _curateAll(promptPermission: true),
+                  onRetry: _refreshPicks,
                 ),
                 const SizedBox(height: 16),
                 _SoulSectionCard(
@@ -299,7 +323,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   tracks: _sections['location'] ?? const [],
                   loading: _loading && (_sections['location']?.isEmpty ?? true),
                   player: _player,
-                  onRetry: () => _curateAll(promptPermission: true),
+                  onRetry: _refreshPicks,
                 ),
                 const SizedBox(height: 16),
                 _SoulSectionCard(
@@ -311,7 +335,7 @@ class _SoulTabScreenState extends State<SoulTabScreen> {
                   tracks: _sections['weather'] ?? const [],
                   loading: _loading && (_sections['weather']?.isEmpty ?? true),
                   player: _player,
-                  onRetry: () => _curateAll(promptPermission: true),
+                  onRetry: _refreshPicks,
                 ),
               ],
             ],

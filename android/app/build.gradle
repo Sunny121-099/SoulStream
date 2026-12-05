@@ -4,6 +4,8 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def releaseKeystorePath = System.getenv("SOULSTREAM_ANDROID_KEYSTORE_PATH")
+
 android {
     namespace = "com.soulstream.app"
     compileSdk = 36
@@ -18,6 +20,10 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.soulstream.app"
         minSdkVersion = flutter.minSdkVersion
@@ -25,6 +31,19 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled true
+        buildConfigField "boolean", "LOCAL_ADMIN_ENABLED",
+            (project.findProperty("soulstreamLocalAdmin") == "true").toString()
+    }
+
+    signingConfigs {
+        if (releaseKeystorePath) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword System.getenv("SOULSTREAM_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("SOULSTREAM_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("SOULSTREAM_ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -38,7 +57,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig = signingConfigs.debug
+            signingConfig = releaseKeystorePath ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

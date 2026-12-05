@@ -1,4 +1,4 @@
-# Spotify sign-in setup
+# Spotify sign-in setup for Android
 
 SoulStream users sign in on Spotify's website. They never supply a Client ID or
 share their Spotify password with SoulStream. Configure the app once:
@@ -17,7 +17,7 @@ share their Spotify password with SoulStream. Configure the app once:
    Premium subscription and can allow up to five users from the dashboard.
    A public APK does not remove these restrictions. See Spotify's
    [Developer Access update](https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security).
-5. On Android, open **Settings → Connect Spotify → Sign in with Spotify**.
+5. On Android, open **Settings → Sign in with Spotify**.
    After granting consent, tap **Return to SoulStream**. Confirm that your
    profile/top artists load. Also check denial, retry, and disconnect.
 

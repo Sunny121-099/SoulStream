@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+Future<void> resumeSpotifyBrowserSignIn(BuildContext context) async {}
+
 class SpotifyAccountTile extends StatelessWidget {
   const SpotifyAccountTile({super.key});
 

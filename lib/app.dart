@@ -1,26 +1,26 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 
 import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
-import 'screens/downloads_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/spotify_account_stub.dart'
+    if (dart.library.js_interop) 'screens/spotify_account_web.dart'
+    show resumeSpotifyBrowserSignIn;
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
-import 'services/download_service.dart';
-import 'services/local_audio_service.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
 import 'widgets/design_effects.dart';
+import 'widgets/app_update_tile.dart';
 import 'widgets/expandable_player.dart';
 import 'widgets/samsung_weather_canvas.dart';
 
@@ -249,13 +249,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     with TickerProviderStateMixin {
   int _currentIndex = 0;
   int? _previousIndex;
+  int? _tabDragTarget;
+  final _visitedTabs = <int>{0};
+  double _tabSwipeDistance = 0;
+  final _dockPosition = ValueNotifier<double?>(null);
   final PlayerManager _playerManager = PlayerManager();
 
   bool _searchOpen = false;
   bool _searchMounted = false;
   int _homePageDepth = 1;
-  final _searchRequest = ValueNotifier<String?>(null);
-  final _soulActivation = ValueNotifier<int>(0);
+  final _searchFocus = FocusNode();
+  final _soulActive = ValueNotifier<bool>(false);
   final _homeNav = GlobalKey<NavigatorState>();
   final _exploreNav = GlobalKey<NavigatorState>();
   final _autoNav = GlobalKey<NavigatorState>();
@@ -271,7 +275,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     vsync: this,
     duration: const Duration(milliseconds: 520),
   )..addStatusListener((status) {
-      if (status == AnimationStatus.completed && mounted) {
+      if (status == AnimationStatus.completed && mounted && _previousIndex != null) {
         setState(() => _previousIndex = null);
       }
       _syncAtmosphereSurface();
@@ -289,8 +293,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     ..addListener(_onPlayerExpandTick)
     ..addStatusListener((_) => _syncAtmosphereSurface());
 
-  bool _checkedOfflineLaunch = false;
   bool _playerExpanded = false;
+  Timer? _updatePromptTimer;
+  late final AppLifecycleListener _updateLifecycle;
+
+  bool get _canPresentUpdate =>
+      mounted && !_searchOpen && !_playerExpanded &&
+      _rootPageDepth.value == 1 &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _checkPendingUpdate() {
+    if (AppUpdateTile.hasPendingPrompt && _canPresentUpdate) {
+      unawaited(AppUpdateTile.promptIfAvailable(
+        context, canPrompt: () => _canPresentUpdate,
+      ));
+    }
+  }
 
   void _onPlayerExpandTick() {
     final sheet = PlayerSheetController.instance;
@@ -327,6 +345,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   void _syncAtmosphereSurface() {
     final full = _currentIndex == 0 &&
+        _tabDragTarget == null &&
         !_searchOpen &&
         !_playerExpanded &&
         _homePageDepth <= 1 &&
@@ -334,12 +353,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     final atmosphere = WeatherAtmosphere.instance;
     atmosphere.setOnHomeTab(full);
     atmosphere.setOverlayPaused(
-      _tabPortalCtrl.isAnimating ||
+      _tabDragTarget != null || _tabPortalCtrl.isAnimating ||
           _playerExpandCtrl.isAnimating ||
           _playerExpanded ||
           _searchOpen,
     );
     PlayerSheetController.instance.canExpandInPlace = _rootPageDepth.value <= 1;
+    _checkPendingUpdate();
   }
 
   void _scrollTabToTop(int index) {
@@ -354,6 +374,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 
   void _selectTab(int index) {
+    _cancelTabPreview();
     if (index == _currentIndex && !_searchOpen) {
       final nav = switch (index) {
         0 => _homeNav,
@@ -368,10 +389,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       return;
     }
 
-    if (index == 2) {
-      _soulActivation.value++;
-    }
-
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
 
@@ -383,11 +400,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     setState(() {
       _previousIndex = _currentIndex;
       _currentIndex = index;
+      _visitedTabs.add(index);
       if (_searchOpen) {
         _searchOpen = false;
+        _searchFocus.unfocus();
         _searchPortalCtrl.reverse();
       }
     });
+    _soulActive.value = index == 2;
 
     if (reduced) {
       _tabPortalCtrl.value = 1.0;
@@ -399,9 +419,130 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
-  void _openSearch([String? query]) {
-    _searchRequest.value = null;
-    _searchRequest.value = query;
+  Widget _swipeBetweenTabs(Widget child) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: (_) {
+        if (_searchOpen || _playerExpanded) return;
+        _cancelTabPreview();
+        if (_previousIndex != null) _tabPortalCtrl.value = 1;
+        _tabSwipeDistance = 0;
+      },
+      onHorizontalDragUpdate: (details) {
+        if (_searchOpen || _playerExpanded) return;
+        _tabSwipeDistance += details.primaryDelta ?? 0;
+        final next = _currentIndex + (_tabSwipeDistance < 0 ? 1 : -1);
+        final target =
+            _tabSwipeDistance != 0 &&
+                next >= 0 &&
+                next < _tabScrollControllers.length
+            ? next
+            : null;
+        if (_tabDragTarget != target) {
+          setState(() {
+            _tabDragTarget = target;
+            if (target != null) _visitedTabs.add(target);
+          });
+          _syncAtmosphereSurface();
+        }
+        _tabPortalCtrl.value = target == null
+            ? 0
+            : (_tabSwipeDistance.abs() / MediaQuery.sizeOf(context).width)
+                  .clamp(0.0, 0.999);
+      },
+      onHorizontalDragEnd: (details) {
+        final velocity = details.primaryVelocity ?? 0;
+        final flick =
+            velocity.abs() >= 380 && velocity.sign == _tabSwipeDistance.sign;
+        unawaited(_settleTabSwipe(flick || _tabPortalCtrl.value >= 0.28));
+      },
+      onHorizontalDragCancel: () => unawaited(_settleTabSwipe(false)),
+      child: child,
+    );
+  }
+
+  Widget _scrubbableDock() => LayoutBuilder(
+    builder: (context, constraints) {
+      final direction = Directionality.of(context);
+      void move(double x) {
+        final count = _GlassNavDock._tabs.length;
+        final width = math.max(1, constraints.maxWidth - 2 * _GlassNavDock.horizontalPadding);
+        final slot = (x - _GlassNavDock.horizontalPadding) /
+            width * count - 0.5;
+        final index = direction == TextDirection.rtl ? count - 1 - slot : slot;
+        _dockPosition.value = index.clamp(0.0, (count - 1).toDouble());
+      }
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: (details) {
+          _cancelTabPreview();
+          move(details.localPosition.dx);
+        },
+        onHorizontalDragUpdate: (details) => move(details.localPosition.dx),
+        onHorizontalDragCancel: () => _dockPosition.value = null,
+        onHorizontalDragEnd: (_) {
+          final index = _dockPosition.value?.round();
+          _dockPosition.value = null;
+          if (index != null && index != _currentIndex) {
+            AppHaptics().tabTap();
+            _selectTab(index);
+          }
+        },
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_dockPosition, _tabPortalCtrl]),
+          builder: (context, _) => _GlassNavDock(
+            selectedIndex: _currentIndex,
+            previewIndex: _dockPosition.value ??
+                (_tabDragTarget == null ? null : lerpDouble(
+                  _currentIndex, _tabDragTarget, _tabPortalCtrl.value,
+                )),
+            onSelected: _selectTab,
+          ),
+        ),
+      );
+    },
+  );
+
+  Future<void> _settleTabSwipe(bool commit) async {
+    final target = _tabDragTarget;
+    if (target == null) return;
+    try {
+      await _tabPortalCtrl
+          .animateTo(
+            commit ? 1 : 0,
+            duration: const Duration(milliseconds: 210),
+            curve: Curves.easeOutCubic,
+          )
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted || _tabDragTarget != target) return;
+    setState(() {
+      if (commit) _currentIndex = target;
+      _tabDragTarget = null;
+    });
+    if (commit) _soulActive.value = target == 2;
+    _syncAtmosphereSurface();
+  }
+
+  void _cancelTabPreview() {
+    if (_tabDragTarget == null) return;
+    _tabPortalCtrl.stop();
+    setState(() => _tabDragTarget = null);
+    _syncAtmosphereSurface();
+  }
+
+  void _openSearch({bool showKeyboard = false}) {
+    _cancelTabPreview();
+    if (showKeyboard) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchOpen) _searchFocus.requestFocus();
+      });
+    }
     if (_searchOpen) return;
     setState(() {
       _searchMounted = true;
@@ -419,6 +560,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   void _closeSearch() {
     if (!_searchOpen) return;
+    _searchFocus.unfocus();
     setState(() => _searchOpen = false);
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -430,42 +572,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
-  Future<void> _checkOfflineLaunch() async {
-    if (_checkedOfflineLaunch || kIsWeb) return;
-    _checkedOfflineLaunch = true;
-    var offline = false;
-    try {
-      final result = await InternetAddress.lookup('music.youtube.com')
-          .timeout(const Duration(seconds: 2));
-      offline = result.isEmpty;
-    } catch (_) {
-      offline = true;
-    }
-    if (!offline || !mounted) return;
-    final downloads = DownloadService();
-    await downloads.ready;
-    if (!mounted) return;
-    setState(() {
-      _currentIndex = 3; // Library tab housing Downloads & Local Music
-    });
-    _syncAtmosphereSurface();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      if (downloads.downloads.isNotEmpty) {
-        _libraryNav.currentState?.push(
-          MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
-        );
-        return;
-      }
-      final local = await LocalAudioService().scanDeviceMusic();
-      if (local.songs.isNotEmpty && mounted) {
-        _libraryNav.currentState?.push(
-          MaterialPageRoute<void>(builder: (_) => const LocalMusicScreen()),
-        );
-      }
-    });
-  }
-
   @override
   void initState() {
     super.initState();
@@ -475,9 +581,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
     _playerManager.addListener(_onPlayerUpdate);
     _rootPageDepth.addListener(_syncAtmosphereSurface);
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _syncAtmosphereSurface());
-    unawaited(_checkOfflineLaunch());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncAtmosphereSurface();
+      unawaited(resumeSpotifyBrowserSignIn(context));
+    });
+    _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
+    _updatePromptTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      unawaited(AppUpdateTile.promptIfAvailable(
+        context, canPrompt: () => _canPresentUpdate,
+      ));
+    });
   }
 
   void _onPlayerUpdate() {
@@ -489,6 +604,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
+    _updatePromptTimer?.cancel();
+    _updateLifecycle.dispose();
     PlayerSheetController.instance.detach(
       onExpand: _expandPlayer,
       onCollapse: _collapsePlayer,
@@ -498,8 +615,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _playerExpandCtrl.dispose();
     _rootPageDepth.removeListener(_syncAtmosphereSurface);
     _playerManager.removeListener(_onPlayerUpdate);
-    _searchRequest.dispose();
-    _soulActivation.dispose();
+    _searchFocus.dispose();
+    _dockPosition.dispose();
+    _soulActive.dispose();
     for (final c in _tabScrollControllers) {
       c.dispose();
     }
@@ -514,7 +632,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         _homeNav,
         PrimaryScrollController(
           controller: _tabScrollControllers[0],
-          child: IndiaMusicScreen(onSearch: () => _openSearch()),
+          child: IndiaMusicScreen(
+            onSearch: () => _openSearch(showKeyboard: true),
+          ),
         ),
         observer: _homeNavObserver,
       ),
@@ -531,7 +651,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         _autoNav,
         PrimaryScrollController(
           controller: _tabScrollControllers[2],
-          child: SoulTabScreen(activationTrigger: _soulActivation),
+          child: SoulTabScreen(active: _soulActive),
         ),
       ),
       _tabNavigator(
@@ -571,20 +691,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _DimensionalTabDeck(
+                  _swipeBetweenTabs(_DimensionalTabDeck(
                     currentIndex: _currentIndex,
                     previousIndex: _previousIndex,
+                    swipeTarget: _tabDragTarget,
                     animation: _tabPortalCtrl,
                     accentColor: accentColor,
                     paused: _playerExpanded || _searchOpen,
-                    children: tabChildren,
-                  ),
+                    children: [
+                      for (var index = 0; index < tabChildren.length; index++)
+                        _visitedTabs.contains(index)
+                            ? tabChildren[index]
+                            : const SizedBox.shrink(),
+                    ],
+                  )),
                   if (_searchMounted)
                     AnimatedBuilder(
                       animation: _searchPortalCtrl,
                       child: RepaintBoundary(
                         child: YouTubeScreen(
-                          searchRequest: _searchRequest,
+                          searchFocus: _searchFocus,
                           onBack: _closeSearch,
                         ),
                       ),
@@ -659,10 +785,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   child: WeatherSurfaceFrost(
                     borderRadius: 999,
                     strength: 0.75,
-                    child: _GlassNavDock(
-                      selectedIndex: _currentIndex,
-                      onSelected: _selectTab,
-                    ),
+                    child: _scrubbableDock(),
                   ),
                 ),
                 builder: (context, dockChild) {
@@ -738,6 +861,7 @@ class _DimensionalTabDeck extends StatelessWidget {
   const _DimensionalTabDeck({
     required this.currentIndex,
     required this.previousIndex,
+    required this.swipeTarget,
     required this.animation,
     required this.accentColor,
     required this.paused,
@@ -746,6 +870,7 @@ class _DimensionalTabDeck extends StatelessWidget {
 
   final int currentIndex;
   final int? previousIndex;
+  final int? swipeTarget;
   final Animation<double> animation;
   final Color accentColor;
   final bool paused;
@@ -758,7 +883,8 @@ class _DimensionalTabDeck extends StatelessWidget {
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final transitioning = previousIndex != null &&
+        final sliding = swipeTarget != null;
+        final transitioning = !sliding && previousIndex != null &&
             previousIndex != currentIndex &&
             animation.isAnimating;
         final rawT = transitioning ? animation.value : 1.0;
@@ -779,6 +905,7 @@ class _DimensionalTabDeck extends StatelessWidget {
               _buildLayer(
                 index: i,
                 transitioning: transitioning,
+                slideProgress: sliding ? animation.value : null,
                 ease: ease,
                 dir: dir,
                 dist: dist,
@@ -812,20 +939,27 @@ class _DimensionalTabDeck extends StatelessWidget {
   Widget _buildLayer({
     required int index,
     required bool transitioning,
+    required double? slideProgress,
     required double ease,
     required double dir,
     required int dist,
     required double screenW,
   }) {
-    final isIncoming = index == currentIndex;
-    final isOutgoing = transitioning && index == previousIndex;
+    final isIncoming = index == (swipeTarget ?? currentIndex);
+    final isOutgoing = slideProgress == null
+        ? transitioning && index == previousIndex
+        : index == currentIndex;
     final visible = isIncoming || isOutgoing;
-    final interactive = isIncoming && !paused;
+    final interactive = isIncoming && !paused && swipeTarget == null;
 
     Matrix4 matrix = Matrix4.identity();
     double opacity = visible ? 1.0 : 0.0;
 
-    if (transitioning) {
+    if (slideProgress != null && visible) {
+      final direction = (swipeTarget! - currentIndex).sign;
+      final x = isIncoming ? 1 - slideProgress : -slideProgress;
+      matrix = Matrix4.translationValues(direction * screenW * x, 0, 0);
+    } else if (transitioning) {
       final rotAmp = 0.28 + dist * 0.045;
       if (isOutgoing) {
         final scale = lerpDouble(1.0, 0.76, ease)!;
@@ -880,11 +1014,14 @@ class _DimensionalTabDeck extends StatelessWidget {
 class _GlassNavDock extends StatelessWidget {
   const _GlassNavDock({
     required this.selectedIndex,
+    this.previewIndex,
     required this.onSelected,
   });
 
   final int selectedIndex;
+  final double? previewIndex;
   final ValueChanged<int> onSelected;
+  static const double horizontalPadding = 8;
 
   static const _tabs = [
     (
@@ -916,7 +1053,8 @@ class _GlassNavDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillAlignX = -1.0 + (2.0 * selectedIndex / (_tabs.length - 1));
+    final shownIndex = previewIndex ?? selectedIndex;
+    final pillAlignX = -1.0 + (2.0 * shownIndex / (_tabs.length - 1));
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
@@ -924,7 +1062,7 @@ class _GlassNavDock extends StatelessWidget {
           filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
             decoration: BoxDecoration(
               color: const Color(0xC2141418),
               borderRadius: BorderRadius.circular(999),
@@ -933,8 +1071,8 @@ class _GlassNavDock extends StatelessWidget {
             child: Stack(
               children: [
                 AnimatedAlign(
-                  alignment: Alignment(pillAlignX, 0),
-                  duration: AppHaptics().uiDuration,
+                  alignment: AlignmentDirectional(pillAlignX, 0),
+                  duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
                   curve: Curves.easeOutExpo,
                   child: FractionallySizedBox(
                     widthFactor: 1 / _tabs.length,

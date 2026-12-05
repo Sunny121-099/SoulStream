@@ -74,9 +74,12 @@ class _ExchangeTile extends StatelessWidget {
     final data = jsonDecode(exchange.sent) as Map<String, dynamic>;
     final reply = exchange.reply;
     return ExpansionTile(
-      title: Text(exchange.action == 'rank'
-          ? 'Song recommendations'
-          : 'Issue report summary'),
+      title: Text(switch (exchange.action) {
+        'rank' => 'Song recommendations',
+        'search' => 'Music search',
+        'chat' => 'Soul chat',
+        _ => 'Issue report summary',
+      }),
       subtitle:
           Text('$time · ${status == null ? 'No response' : 'HTTP $status'}'),
       expandedCrossAxisAlignment: CrossAxisAlignment.start,

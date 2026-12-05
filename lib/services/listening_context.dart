@@ -25,6 +25,15 @@ typedef GeminiActivity = ({bool recording, List<GeminiExchange> exchanges});
 
 const soulBackendUrl = 'https://soulstream-auto-moods-api.onrender.com';
 
+enum SoulSearchMode {
+  song('Song'),
+  activity('Activity'),
+  mood('Mood');
+
+  const SoulSearchMode(this.label);
+  final String label;
+}
+
 class ListeningSituation {
   const ListeningSituation({
     required this.now,
@@ -263,6 +272,108 @@ class ListeningContext extends ChangeNotifier {
     );
   }
 
+  Future<String> musicSearchQuery(
+    String input, SoulSearchMode mode, Iterable<String> artists,
+  ) async {
+    final fallback = mode == SoulSearchMode.song ? input : '$input songs';
+    final context = await _musicRequestContext(input, mode, artists);
+    if (context == null) return fallback;
+    final reply = await _requestAi('search', jsonEncode(context));
+    final query = reply?['query'];
+    return query is String && query.trim().isNotEmpty
+        ? _metadata(query, fallback)
+        : fallback;
+  }
+
+  Future<({String text, String query})?> chatAboutMusic(
+    String input, {
+    required Iterable<String> artists,
+    required Iterable<String> previous,
+    String? lastQuery,
+  }) async {
+    final context = await _musicRequestContext(input, SoulSearchMode.mood, artists);
+    if (context == null) return null;
+    final reply = await _requestAi('chat', jsonEncode({
+      ...context,
+      'previous': previous.take(3).map((text) => _metadata(text, '')).toList(),
+      'last_query': lastQuery == null ? null : _metadata(lastQuery, ''),
+    }));
+    final text = reply?['reply'];
+    final query = reply?['query'];
+    if (text is! String || text.trim().isEmpty || query is! String) return null;
+    return (
+      text: String.fromCharCodes(text.trim().runes.take(320)),
+      query: _metadata(query, ''),
+    );
+  }
+
+  Future<Map<String, Object?>?> _musicRequestContext(
+    String input, SoulSearchMode mode, Iterable<String> artists,
+  ) async {
+    await ready;
+    if (!enabled || !hasAiBackend) return null;
+    final situation = await readSituation().timeout(
+      const Duration(milliseconds: 800),
+      onTimeout: () => null,
+    );
+    if (!enabled || situation?.powerSaver == true) return null;
+    final now = DateTime.now();
+    final supportedTime = situation?.period ?? ListeningSituation(
+      now: now, output: 'Unknown', powerSaver: false,
+    ).period;
+    return {
+      'kind': mode.name,
+      'request': String.fromCharCodes(input.runes.take(240)),
+      'time': supportedTime,
+      'weather': situation?.weather == null ? null : (situation!.rainy ? 'rain' : 'other'),
+      'terrain': situation?.highland == true ? 'highland' : null,
+      'artists': [
+        for (final artist in artists.where((name) => name.trim().isNotEmpty).take(4))
+          _metadata(artist, 'Unknown artist'),
+      ],
+    };
+  }
+
+  Future<bool> hummingAvailable() async {
+    final backend = _backend;
+    if (backend == null) return false;
+    try {
+      final response = await http.get(
+        backend.replace(path: '/v1/auto-moods/humming'),
+      ).timeout(const Duration(seconds: 5));
+      return response.statusCode == 200 && jsonDecode(response.body)['available'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<({String title, String artist})>> matchHumming(Uint8List clip) async {
+    final backend = _backend;
+    if (backend == null) throw StateError('Voice search is unavailable');
+    final client = http.Client();
+    try {
+      final request = http.Request(
+        'POST', backend.replace(path: '/v1/auto-moods/humming'),
+      )
+        ..followRedirects = false
+        ..headers['content-type'] = 'audio/mp4'
+        ..bodyBytes = clip;
+      final response = await client.send(request).then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw StateError('Voice search is unavailable');
+      }
+      final matches = jsonDecode(utf8.decode(response.bodyBytes))['matches'] as List;
+      return [
+        for (final match in matches.take(3))
+          if (match case {'title': final String title, 'artist': final String artist})
+            (title: title, artist: artist),
+      ];
+    } finally {
+      client.close();
+    }
+  }
+
   Future<YouTubeHomeShelf?> recommend(
     List<YouTubeVideoItem> candidates,
     List<String> favoriteArtists, {
@@ -396,7 +507,7 @@ class ListeningContext extends ChangeNotifier {
       final response = await client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 7));
+          .timeout(Duration(seconds: action == 'chat' ? 13 : 7));
       statusCode = response.statusCode;
       if (statusCode != 200) return null;
       reply =
@@ -431,6 +542,8 @@ class ListeningContext extends ChangeNotifier {
               values.whereType<int>().take(10).toList(),
             ('diagnostics', _, String text) =>
               String.fromCharCodes(text.runes.take(280)),
+            ('search', _, _) when reply?['query'] is String => reply!['query'],
+            ('chat', _, _) when reply?['reply'] is String => reply!['reply'],
             _ => null,
           },
           statusCode: statusCode,

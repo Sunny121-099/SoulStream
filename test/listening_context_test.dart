@@ -66,6 +66,35 @@ void main() {
     expect(restored.preferredArtists, context.preferredArtists);
   });
 
+  test('Soul chat sends recent context after opt-in and reads a grounded query',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final context = ListeningContext(backendUrl: 'https://moods.example.test');
+    addTearDown(context.dispose);
+    const previous = ['Hindi songs for my drive'];
+    Future<({String text, String query})?> ask() => context.chatAboutMusic(
+      'Make it quieter',
+      artists: ['Example artist'],
+      previous: previous,
+      lastQuery: 'Hindi road trip',
+    );
+    expect(await ask(), isNull);
+    await context.setEnabled(true);
+    final answer = await http.runWithClient(
+      ask,
+      () => MockClient((request) async {
+        expect(request.url.path, '/v1/auto-moods/chat');
+        final body = jsonDecode(request.body) as Map;
+        expect(body['previous'], previous);
+        expect(body['last_query'], 'Hindi road trip');
+        expect(body['artists'], ['Example artist']);
+        return http.Response('{"reply":"A slower set for your drive.","query":"quiet Hindi acoustic"}', 200);
+      }),
+    );
+    expect(answer?.text, 'A slower set for your drive.');
+    expect(answer?.query, 'quiet Hindi acoustic');
+  });
+
   test('Context ranking accepts only catalog candidates and keeps local picks',
       () async {
     SharedPreferences.setMockInitialValues({});

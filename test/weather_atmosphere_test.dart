@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/screens/auto_tab_screen.dart';
+import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
 import 'package:soulstream/services/soul_ai_service.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
@@ -225,7 +227,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Library'), findsOneWidget);
-      expect(find.byKey(const Key('exp_card_minutes')), findsOneWidget);
+      final minutes = find.byKey(const Key('exp_card_minutes'));
+      expect(find.descendant(of: minutes, matching: find.byType(SoulStreamLogo)),
+          findsOneWidget);
+      await tester.tap(minutes);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Downloads'), findsOneWidget);
       expect(find.text('Local Music'), findsOneWidget);
       await tester.scrollUntilVisible(
@@ -301,11 +312,9 @@ void main() {
     });
 
     testWidgets(
-        'SamsungWeatherBanner renders HomeSoulMascot instead of static location icon',
+        'SamsungWeatherBanner keeps the search control visible',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
-      final refreshController = SoulRefreshController();
-      addTearDown(refreshController.dispose);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -315,7 +324,6 @@ void main() {
               children: [
                 SamsungWeatherBanner(
                   onSearch: () {},
-                  refreshController: refreshController,
                 ),
               ],
             ),
@@ -324,15 +332,29 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 120));
 
-      expect(find.byType(HomeSoulMascot), findsOneWidget);
-      expect(find.byIcon(Icons.my_location_rounded), findsNothing);
-      expect(find.byIcon(Icons.location_off_outlined), findsNothing);
+      expect(find.byType(SoulStreamLogo), findsNothing);
+      expect(find.byIcon(Icons.location_searching_rounded), findsNothing);
+      expect(find.byTooltip('Search songs or artists'), findsOneWidget);
+    });
 
-      await tester.tap(find.byType(HomeSoulMascot));
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(find.textContaining('Checking your sky'), findsOneWidget);
-
-      await tester.pump(const Duration(seconds: 3));
+    testWidgets('Home places Quick Picks above the mood shortcut',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'home_shelves_cache_v4': jsonEncode({
+          'signedIn': false,
+          'savedAt': DateTime.now().millisecondsSinceEpoch,
+          'quickPicks': [
+            {'id': 'quick', 'title': 'Quick song'},
+          ],
+        }),
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: IndiaMusicScreen(onSearch: () {}),
+      ));
+      await tester.pump(const Duration(milliseconds: 200));
+      final quickPicks = find.text('Quick Picks');
+      final mood = find.text('Find music for your mood');
+      expect(tester.getTopLeft(quickPicks).dy, lessThan(tester.getTopLeft(mood).dy));
     });
 
     testWidgets(
