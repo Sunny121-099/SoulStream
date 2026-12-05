@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/spotify_android_callback.dart';
 import '../services/spotify_oauth.dart';
 
 class SpotifyAccountTile extends StatelessWidget {
@@ -31,28 +31,13 @@ class _SpotifyAccountScreen extends StatefulWidget {
 class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
   static SpotifyProfile? _profile;
 
-  final _clientId = TextEditingController(text: SpotifyOAuth.configuredClient);
   HttpServer? _callback;
   Completer<Map<String, String>?>? _authorization;
   bool _connecting = false;
   String? _notice;
 
   @override
-  void initState() {
-    super.initState();
-    if (SpotifyOAuth.configuredClient.isEmpty) unawaited(_loadClient());
-  }
-
-  Future<void> _loadClient() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (mounted && _clientId.text.isEmpty) {
-      _clientId.text = prefs.getString(SpotifyOAuth.clientKey) ?? '';
-    }
-  }
-
-  @override
   void dispose() {
-    _clientId.dispose();
     final pending = _authorization;
     if (pending != null && !pending.isCompleted) pending.complete(null);
     unawaited(_callback?.close(force: true));
@@ -61,11 +46,8 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
 
   Future<void> _connect() async {
     if (_connecting) return;
-    final clientId = _clientId.text.trim();
-    if (!SpotifyOAuth.validClient(clientId)) {
-      setState(() => _notice = 'Enter the Client ID from your Spotify app.');
-      return;
-    }
+    const clientId = SpotifyOAuth.configuredClient;
+    if (!SpotifyOAuth.validClient(clientId)) return;
     setState(() {
       _connecting = true;
       _notice = null;
@@ -73,9 +55,6 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
     final verifier = SpotifyOAuth.nonce();
     final state = SpotifyOAuth.nonce();
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(SpotifyOAuth.clientKey, clientId);
-      if (!mounted) return;
       final callback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       if (!mounted) {
         await callback.close(force: true);
@@ -87,20 +66,27 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
       final redirect = address.toString();
       final result = Completer<Map<String, String>?>();
       _authorization = result;
+      var consumed = false;
       callback.listen((request) async {
         final parameters = request.uri.queryParameters;
         final valid = request.method == 'GET' &&
-            request.uri.path == address.path &&
-            parameters['state'] == state &&
-            !result.isCompleted;
+            !consumed &&
+            !result.isCompleted &&
+            SpotifyAndroidCallback.matches(request.uri, address.path, state);
+        if (valid) consumed = true;
         request.response
           ..statusCode = valid ? HttpStatus.ok : HttpStatus.badRequest
-          ..headers.contentType = ContentType.text
+          ..headers.contentType = valid ? ContentType.html : ContentType.text
           ..headers.set('Cache-Control', 'no-store')
           ..headers.set('Referrer-Policy', 'no-referrer')
-          ..write(valid && parameters.containsKey('code')
-              ? 'Return to SoulStream to finish connecting.'
-              : 'No Spotify authorization received.');
+          ..headers.set('Content-Security-Policy',
+              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+          ..write(valid
+              ? SpotifyAndroidCallback.returnPage(
+                  accepted: parameters.containsKey('code'),
+                  android: Platform.isAndroid,
+                )
+              : 'Invalid Spotify callback.');
         try {
           await request.response.close();
         } catch (_) {
@@ -163,24 +149,19 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           if (profile == null) ...[
-            if (SpotifyOAuth.configuredClient.isEmpty) ...[
-              TextField(
-                controller: _clientId,
-                autocorrect: false,
-                decoration:
-                    const InputDecoration(labelText: 'Spotify Client ID'),
-              ),
-              const SizedBox(height: 8),
-              const SelectableText(
-                  'Register this redirect URI in your Spotify app\n${SpotifyOAuth.androidRedirect}'),
-              const SizedBox(height: 18),
-            ],
-            FilledButton(
-              onPressed: _connecting ? null : _connect,
-              child: Text(_connecting
-                  ? 'Waiting for Spotify…'
-                  : 'Sign in with Spotify'),
+            const Text(
+              'Sign in on Spotify’s website. SoulStream never sees your password.',
             ),
+            const SizedBox(height: 18),
+            if (!SpotifyOAuth.validClient(SpotifyOAuth.configuredClient))
+              const Text('Spotify sign-in is not available in this build.')
+            else
+              FilledButton(
+                onPressed: _connecting ? null : _connect,
+                child: Text(_connecting
+                    ? 'Waiting for Spotify…'
+                    : 'Sign in with Spotify'),
+              ),
             if (_connecting)
               TextButton(
                 onPressed: () {
