@@ -180,6 +180,7 @@ class MainActivity : AudioServiceActivity() {
                     "isLocalAdminAvailable" -> result.success(isLocalAdminAvailable())
                     "unlockLocalAdmin" -> unlockLocalAdmin(result)
                     "scanLocalAudio" -> handleScanLocalAudio(result)
+                    "getPlaybackCacheDir" -> result.success(File(cacheDir, "playback").absolutePath)
                     "getDownloadsDir" -> {
                         val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
                         val dir = File(base, "SoulStreamDownloads")

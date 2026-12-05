@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/screens/auto_tab_screen.dart';
+import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
 import 'package:soulstream/services/soul_ai_service.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
@@ -310,7 +312,7 @@ void main() {
     });
 
     testWidgets(
-        'SamsungWeatherBanner keeps location and search controls without a logo',
+        'SamsungWeatherBanner keeps the search control visible',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
 
@@ -333,6 +335,26 @@ void main() {
       expect(find.byType(SoulStreamLogo), findsNothing);
       expect(find.byIcon(Icons.location_searching_rounded), findsNothing);
       expect(find.byTooltip('Search songs or artists'), findsOneWidget);
+    });
+
+    testWidgets('Home places Quick Picks above the mood shortcut',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'home_shelves_cache_v4': jsonEncode({
+          'signedIn': false,
+          'savedAt': DateTime.now().millisecondsSinceEpoch,
+          'quickPicks': [
+            {'id': 'quick', 'title': 'Quick song'},
+          ],
+        }),
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: IndiaMusicScreen(onSearch: () {}),
+      ));
+      await tester.pump(const Duration(milliseconds: 200));
+      final quickPicks = find.text('Quick Picks');
+      final mood = find.text('Find music for your mood');
+      expect(tester.getTopLeft(quickPicks).dy, lessThan(tester.getTopLeft(mood).dy));
     });
 
     testWidgets(

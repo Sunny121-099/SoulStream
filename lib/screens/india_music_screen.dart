@@ -511,13 +511,16 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final personalized = _personalized;
     final result = await _loadShelves(onHomeReady: (home) {
       if (!mounted || request != _request || _hasMusic(_lastShelves)) return;
+      final quick = home
+          .where((shelf) => shelf.title.trim().toLowerCase() == 'quick picks')
+          .firstOrNull;
       setState(() {
         _lastShelves = (
-          ytmHome: home,
+          ytmHome: home.where((shelf) => shelf != quick).toList(),
           trendingForYou: const [],
           forgottenFavorites: const [],
           songMixes: const [],
-          quickPicks: const [],
+          quickPicks: quick?.items ?? const [],
           personal: const [],
           discover: const [],
           accountTaste: const [],
@@ -929,9 +932,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           future: _shelves,
           builder: (context, snapshot) {
             final shelves = _lastShelves;
-            final showTrendingGrid = shelves != null &&
-                shelves.quickPicks.isEmpty && shelves.personal.isEmpty &&
-                shelves.ytmHome.isEmpty;
+            final useTrendingForQuickPicks = shelves != null &&
+                shelves.quickPicks.isEmpty && shelves.trendingForYou.isNotEmpty;
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
@@ -944,6 +946,14 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (shelves != null)
+                        _quickShelf(
+                          context,
+                          'Quick Picks',
+                          useTrendingForQuickPicks
+                              ? shelves.trendingForYou
+                              : shelves.quickPicks,
+                        ),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
                         child: OutlinedButton.icon(
@@ -972,10 +982,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           onRetry: () => _refresh(rotate: true),
                         ),
                       ] else ...[
-                        if (shelves.quickPicks.isNotEmpty)
-                          _quickShelf(context, 'Quick picks', shelves.quickPicks)
-                        else if (showTrendingGrid)
-                          _quickShelf(context, 'Trending now', shelves.trendingForYou),
                         _shelf(context, 'Made for you', shelves.personal,
                             featured: shelves.quickPicks.isEmpty),
                         if (_contextShelf case final shelf?)
@@ -988,7 +994,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                             shelves.ytmHome[i].items,
                             featured: shelves.personal.isEmpty && i == 0,
                           ),
-                        if (!showTrendingGrid)
+                        if (!useTrendingForQuickPicks)
                           _shelf(context, 'Trending for you', shelves.trendingForYou),
                         _shelf(
                           context,

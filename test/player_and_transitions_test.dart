@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
+import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
@@ -31,7 +33,28 @@ void main() {
   const audioSessionChannel = MethodChannel('com.ryanheise.audio_session');
   const justAudioChannel = MethodChannel('com.ryanheise.just_audio.methods');
   const callModeChannel = EventChannel('com.soulstream.app/call_mode');
+  const resumedSong = Song(
+    id: 'resume-track',
+    title: 'Saved position',
+    artist: 'SoulStream',
+    album: '',
+    imageUrl: '',
+    audioUrl: 'https://example.test/resume.mp3',
+    duration: Duration(seconds: 12),
+  );
+  const queuedSong = Song(
+    id: 'resume-queue',
+    title: 'Next song',
+    artist: 'SoulStream',
+    album: '',
+    imageUrl: '',
+    audioUrl: 'https://example.test/next.mp3',
+    duration: Duration(seconds: 12),
+  );
   MockStreamHandlerEventSink? callModeEvents;
+  Directory? cacheDirectory;
+  Duration? lastLoadPosition;
+  Uri? lastLoadUri;
   var failJustAudioLoad = false;
 
   void registerPlatformMocks() {
@@ -39,6 +62,7 @@ void main() {
         .setMockMethodCallHandler(localAudioChannel, (call) async {
       return switch (call.method) {
         'getDownloadsDir' => '',
+        'getPlaybackCacheDir' => cacheDirectory?.path,
         'scanLocalAudio' => const <Map<String, dynamic>>[],
         _ => null,
       };
@@ -76,20 +100,28 @@ void main() {
             .setMockMethodCallHandler(
                 MethodChannel('com.ryanheise.just_audio.methods.$id'),
                 (inner) async {
-          if (inner.method == 'load') {
-            if (failJustAudioLoad) {
-              throw PlatformException(code: 'abort', message: 'Network failed');
+          if (inner.method == 'load' || inner.method == 'seek') {
+            final args = inner.arguments as Map;
+            final loading = inner.method == 'load';
+            final failed = loading && failJustAudioLoad;
+            final position = (args[loading ? 'initialPosition' : 'position'] as int?) ?? 0;
+            if (loading) {
+              lastLoadPosition = Duration(microseconds: position);
+              lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
             }
             events?.success(<String, dynamic>{
-              'processingState': 3,
-              'updateTime': 0,
-              'updatePosition': 0,
+              'processingState': failed ? 2 : 3,
+              'updateTime': DateTime.now().millisecondsSinceEpoch,
+              'updatePosition': position,
               'bufferedPosition': 0,
               'duration': 12000000,
               'icyMetadata': null,
               'currentIndex': 0,
               'androidAudioSessionId': 0,
             });
+            if (failed) {
+              throw PlatformException(code: 'abort', message: 'Network failed');
+            }
           }
           return <String, dynamic>{};
         });
@@ -99,7 +131,16 @@ void main() {
   }
 
   setUpAll(() async {
-    SharedPreferences.setMockInitialValues({});
+    cacheDirectory = await Directory.systemTemp.createTemp('soulstream-playback-');
+    SharedPreferences.setMockInitialValues({
+      'last_played_song_v1': jsonEncode({
+        'song': resumedSong.toJson(),
+        'position': 4200,
+        'duration': 12000,
+        'queue': [resumedSong.toJson(), queuedSong.toJson()],
+        'queueTitle': 'Saved queue',
+      }),
+    });
     registerPlatformMocks();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockStreamHandler(
@@ -107,15 +148,62 @@ void main() {
           MockStreamHandler.inline(onListen: (_, sink) => callModeEvents = sink),
         );
     PlayerManager();
+    final cache = PlaybackCache.instance;
+    await http.runWithClient(
+      () => cache.remember(resumedSong, 'stream', (
+        uri: Uri.parse(resumedSong.audioUrl),
+        source: 'Test stream',
+        codec: 'MP3',
+        bitrate: null,
+        bitDepth: null,
+        sampleRate: null,
+      )),
+      () => MockClient((_) async => http.Response.bytes(
+        [0xff, 0xfb, 0x90, 0x64], 200,
+        headers: {'content-type': 'audio/mpeg'},
+      )),
+    );
     await DownloadService().ready;
     await WeatherAtmosphere.instance.ready;
     await YouTubeMusicAuth().ensureLoaded();
     await AudioSources.instance.ready;
   });
 
+  tearDownAll(() async {
+    await cacheDirectory?.delete(recursive: true);
+  });
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
+  });
+
+  test('Restores the saved queue and resumes the cached track at its position',
+      () async {
+    final player = PlayerManager();
+    expect(player.currentSong?.id, resumedSong.id);
+    expect(player.positionListenable.value, const Duration(milliseconds: 4200));
+    expect(player.queue.map((song) => song.id), [resumedSong.id, queuedSong.id]);
+    expect(player.queueTitle, 'Saved queue');
+    expect(player.isPlaying, isFalse);
+
+    await player.togglePlayPause();
+    expect(lastLoadPosition, const Duration(milliseconds: 4200));
+    expect(lastLoadUri?.scheme, 'file');
+    await player.pausePlayback();
+    await player.seek(const Duration(milliseconds: 7350));
+    await player.stopPlayback(keepSelection: true);
+    expect(player.currentSong?.id, resumedSong.id);
+    expect(player.positionListenable.value, const Duration(milliseconds: 7350));
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(prefs.getString('last_played_song_v1')!) as Map;
+    expect(saved['position'], 7350);
+    await player.togglePlayPause();
+    expect(lastLoadPosition, const Duration(milliseconds: 7350));
+    expect(lastLoadUri?.scheme, 'file');
+    await player.stopPlayback();
+    await PlaybackCache.instance.setLimitMb(0);
   });
 
   testWidgets('Humming opens Google Song Search when Soul matching is unavailable',
@@ -508,22 +596,25 @@ void main() {
         duration: Duration(minutes: 2, seconds: 50),
         sourceName: 'Test Stream',
       );
-      failJustAudioLoad = true;
-      try {
-        unawaited(player.playSong(
-          failingSong,
-          queue: const [failingSong],
-          queueTitle: 'Chill Mix',
-        ));
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-      } finally {
-        failJustAudioLoad = false;
+      Future<void> failPlayback() async {
+        failJustAudioLoad = true;
+        try {
+          unawaited(player.playSong(
+            failingSong,
+            queue: const [failingSong],
+            queueTitle: 'Chill Mix',
+          ));
+          for (var frame = 0; frame < 10 && player.lastFailedSong == null; frame++) {
+            await tester.pump(const Duration(milliseconds: 40));
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          }
+          await tester.pump(const Duration(milliseconds: 300));
+        } finally {
+          failJustAudioLoad = false;
+        }
       }
 
+      await failPlayback();
       expect(find.byType(PlaybackErrorToast), findsOneWidget);
       expect(
         find.descendant(
@@ -549,21 +640,7 @@ void main() {
 
       // Trigger another error and verify tapping Retry clears the toast and
       // replays the failed song with the original queueTitle intact.
-      failJustAudioLoad = true;
-      try {
-        unawaited(player.playSong(
-          failingSong,
-          queue: const [failingSong],
-          queueTitle: 'Chill Mix',
-        ));
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-      } finally {
-        failJustAudioLoad = false;
-      }
+      await failPlayback();
       expect(find.byType(PlaybackErrorToast), findsOneWidget);
       await tester.tap(find.text('Retry'));
       await tester.pump();

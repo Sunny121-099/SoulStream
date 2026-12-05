@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
 import '../services/audio_sources.dart';
+import '../services/playback_cache.dart';
 import '../services/player_manager.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
@@ -27,6 +28,7 @@ class SettingsScreen extends StatelessWidget {
     final ytmAuth = YouTubeMusicAuth();
     final haptics = AppHaptics();
     final audioSources = AudioSources.instance;
+    final cache = PlaybackCache.instance;
     final atmosphere = WeatherAtmosphere.instance;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -47,6 +49,7 @@ class SettingsScreen extends StatelessWidget {
           ytmAuth,
           haptics,
           audioSources,
+          cache,
           atmosphere,
         ]),
         builder: (context, _) => ListView(
@@ -87,6 +90,22 @@ class SettingsScreen extends StatelessWidget {
             _section(context, 'STREAMING', [
               const AudioQualityTile(),
               const AudioQualityTile(forDownloads: true),
+              if (PlaybackCache.supported)
+                PopupMenuButton<int>(
+                  tooltip: 'Audio cache size',
+                  initialValue: cache.limitMb,
+                  onSelected: cache.setLimitMb,
+                  itemBuilder: (_) => [
+                    for (final size in PlaybackCache.limitsMb)
+                      PopupMenuItem(value: size, child: Text(_cacheLabel(size))),
+                  ],
+                  child: ListTile(
+                    leading: const Icon(Icons.storage_rounded, color: Colors.white),
+                    title: const Text('Audio cache size'),
+                    subtitle: const Text('Keep recently played tracks ready for replay'),
+                    trailing: Text(_cacheLabel(cache.limitMb)),
+                  ),
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.data_saver_on_outlined,
                     color: Colors.white),
@@ -466,6 +485,12 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (saved == true) await sources.setEndpoint(type, AudioSources.parseEndpoint(input));
+  }
+
+  String _cacheLabel(int mb) {
+    if (mb == 0) return 'Off';
+    if (mb >= 1024) return '${mb ~/ 1024} GB';
+    return '$mb MB';
   }
 
   Widget _section(BuildContext context, String title, List<Widget> controls) {
