@@ -48,7 +48,7 @@ When an Auto Moods server is configured, it sends Gemini a short list of candida
 
 #### Discovery & Streaming
 - **YouTube Music Shelves** — personalized `Listen again`, `Trending for you`, `Forgotten favorites`, `Song mixes`, and `Quick picks` shelves.
-- **Live Search & Quick Replay** — instant query suggestions and live song results as you type, plus a persistent top-10 **Played from Search** list for one-tap replay.
+- **Live Search & Quick Replay** — instant query suggestions and live song results as you type with auto-focus keyboard popup, plus a persistent top-10 **Played from Search** list for one-tap replay.
 - **Explore Moods & Regional Genres** — curated mood tiles and Indian regional language playlists.
 - **Auto Song Mix Queue** — automatically builds an **Up Next** song mix when you start any track.
 
@@ -57,21 +57,24 @@ When an Auto Moods server is configured, it sends Gemini a short list of candida
 - **Two-Way Library Sync** — syncs your **Liked** songs and **Playlists** between SoulStream and your YouTube Music account.
 - **ListenBrainz Scrobbling** — optional user-token listen submission right from **Library**.
 - **Offline Downloads** — save available tracks on Android and play them from **Library → Downloads**.
+- **In-App Auto Updater** — direct GitHub releases update checker with background download manager and progress tracking.
 
     </td>
     <td width="50%" valign="top">
 
 #### Design & Motion
-- **OLED × Liquid Glass UI** — pitch-black `#000000` canvas with a frosted icon-only navigation capsule and floating pill mini-player.
+- **OLED × Liquid Glass UI** — pitch-black `#000000` canvas with a frosted icon-only navigation capsule, clean greeting header (soul logo streamlined), and floating pill mini-player.
+- **Smooth 3D Tab Deck & Swipe Navigation** — fluid horizontal swipe gestures across bottom tabs with 3D multi-plane dimensional portal peek transitions.
 - **Full-Bleed Edge-to-Edge Player** — full-bleed cover art fading seamlessly into artwork-extracted palette gradients, with swipe-down-to-close gesture support.
 - **120Hz High-Refresh Motion** — requests the highest native display refresh rate on supported Android devices with smooth spring animations.
 - **Adjustable Haptic Engine** — customizable vibration strength (`Off`, `Soft`, `Sweet`, `Strong`) with live tap-to-preview, tab taps, and sweet heart/transport pulses.
 
 #### Lyrics & Playback Controls
+- **Audio Quality Selector** — quick streaming bitrate adjustment directly in Now Playing (`Low <120kbps`, `High 120kbps`, `Lossless`).
+- **Comprehensive Track Info** — detailed music metadata sheet displaying artists, album, source transport, audio codec, bitrate, sample rate, track ID, playback speed, crossfade, and lyric sync status.
 - **Word-Synced Lyrics** — live line and syllable/word highlighting powered by **LyricsPlus** with **LRCLIB** fallback.
 - **Background Playback** — foreground `audio_service` notification and lockscreen transport controls.
 - **Playback Tweaks** — `0.5×–2.0×` speed, `0–8s` crossfade, skip silence, Data Saver, sleep timer / stop-after-track, and Android system equalizer integration.
-- **Track Info Sheet** — inspect audio codec, bitrate, source transport, and lyric sync mode directly from the player.
 
     </td>
   </tr>
