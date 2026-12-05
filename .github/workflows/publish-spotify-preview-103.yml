@@ -1,0 +1,57 @@
+name: Publish Spotify Android preview 103
+on:
+  push:
+    branches: [release/spotify-android-preview-103]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-preview:
+    if: github.repository == 'Sunny121-099/SoulStream' && github.ref == 'refs/heads/release/spotify-android-preview-103'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Sunny121-099/SoulStream
+      BUILD_RUN: '47516272277'
+      SOURCE_SHA: '615048ac3c3dc285177339b555fcb50d7dfb3537'
+      PREVIEW_TAG: 'spotify-android-preview-103'
+    steps:
+      - name: Get the rebuilt APK and publish a pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$PREVIEW_TAG" >/dev/null 2>&1; then
+            echo 'Preview already exists; leaving it unchanged.'
+            exit 0
+          fi
+          for attempt in $(seq 1 60); do
+            run_json="$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN")"
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .run_attempt == 2' <<<"$run_json" >/dev/null
+            if [[ "$(jq -r '.status' <<<"$run_json")" == "completed" ]]; then
+              break
+            fi
+            sleep 15
+          done
+          jq -e '.status == "completed" and .conclusion == "success"' <<<"$run_json" >/dev/null
+          artifact_json="$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/artifacts")"
+          jq -e '[.artifacts[] | select(.name == "SoulStream-Android" and .expired == false)] | length == 1 and .[0].id != 15931596864' <<<"$artifact_json" >/dev/null
+
+          out="$RUNNER_TEMP/soulstream-spotify-preview"
+          gh run download "$BUILD_RUN" --name SoulStream-Android --dir "$out"
+          test -s "$out/app-release.apk"
+          unzip -tq "$out/app-release.apk"
+          notes="$RUNNER_TEMP/spotify-preview-notes.md"
+          cat >"$notes" <<'RELEASE_NOTES'
+          Android test build from [Spotify sign-in PR #3](https://github.com/Sunny121-099/SoulStream/pull/3), rebuilt in [Build APK #103, attempt 2](https://github.com/Sunny121-099/SoulStream/actions/runs/47516272277/attempts/2).
+
+          - Opens Spotify's sign-in page without asking app users for a Client ID.
+          - Adds **Return to SoulStream** after browser consent.
+          - This is a test pre-release. A live Spotify login on Android has not yet been verified. The Spotify developer app must be configured for sign-in.
+          - If Android refuses to install this over your current copy, do not uninstall your existing copy just to test this build.
+          RELEASE_NOTES
+          gh release create "$PREVIEW_TAG" "$out/app-release.apk#SoulStream Spotify Android preview APK" \
+            --target "$SOURCE_SHA" --title "SoulStream Spotify Android Preview" \
+            --prerelease --latest=false --notes-file "$notes"
