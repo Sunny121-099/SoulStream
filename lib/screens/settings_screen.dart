@@ -18,6 +18,7 @@ import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import 'youtube_music_signin_screen.dart';
+import '../services/app_logo_service.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -305,7 +306,8 @@ class SettingsScreen extends StatelessWidget {
               const ListeningContextSettings(),
               const LocalAdminTile(),
             ]),
-            _section(context, 'APPEARANCE & WEATHER', [
+            _section(context, 'APP ICON', [const AppLogoPickerSection()]),
+              _section(context, 'APPEARANCE & WEATHER', [
               ListTile(
                 leading: const Icon(Icons.wb_twilight_rounded, color: Colors.white),
                 title: const Text('Weather & sky preview',
