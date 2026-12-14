@@ -72,7 +72,8 @@ When an Auto Moods server is configured, it sends Gemini a short list of candida
 - **Full-Bleed Edge-to-Edge Player** — full-bleed cover art fading seamlessly into artwork-extracted palette gradients, with swipe-down-to-close gesture support.
 - **120Hz High-Refresh Motion** — requests the highest native display refresh rate on supported Android devices with smooth spring animations.
 - **Adjustable Haptic Engine** — customizable vibration strength (`Off`, `Soft`, `Sweet`, `Strong`) with live tap-to-preview, tab taps, and sweet heart/transport pulses.
-
+- **Customizable App Icons** — choose between 4 tactile-matte app icon themes (`Obsidian Coral`, `Obsidian Amber`, `Obsidian Mint`, `Bold Coral`) in **Account / Settings** under **APP ICON**, dynamically updating both the in-app logo and the Android home-screen launcher icon.
+- 
 #### Lyrics & Playback Controls
 - **Audio Quality Selector** — quick streaming bitrate adjustment directly in Now Playing (`Low <120kbps`, `High 120kbps`, `Lossless`).
 - **Comprehensive Track Info** — detailed music metadata sheet displaying artists, album, source transport, audio codec, bitrate, sample rate, track ID, playback speed, crossfade, and lyric sync status.
