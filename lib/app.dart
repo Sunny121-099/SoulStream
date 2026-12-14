@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
@@ -16,6 +17,7 @@ import 'screens/spotify_account_stub.dart'
     show resumeSpotifyBrowserSignIn;
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
+import 'services/app_preferences.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
@@ -317,6 +319,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     if (expanded != _playerExpanded) {
       _playerExpanded = expanded;
       _syncAtmosphereSurface();
+      if (!kIsWeb) {
+        if (expanded && AppPreferences.instance.hideStatusBarInPlayer) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        } else if (!expanded) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        }
+      }
       if (mounted) setState(() {});
     }
   }
