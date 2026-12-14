@@ -4,6 +4,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
 import '../services/app_logo_service.dart';
+import '../services/app_preferences.dart';
+import '../services/lyrics_service.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
@@ -250,6 +252,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       IconData icon,
       VoidCallback onTap,
     })>[
+      (
+        title: 'Lyrics sources',
+        subtitle: 'Reorder lyrics providers & prioritize syllable lyrics',
+        keywords: 'lyrics sources lyricsplus lrclib syllable reorder provider',
+        icon: Icons.subtitles_outlined,
+        onTap: () => _openPage(context, const _AppearanceSettingsPage()),
+      ),
+      (
+        title: 'Hide status bar in player',
+        subtitle: 'Hides clock, battery and notification icons in full player',
+        keywords: 'hide status bar player fullscreen immersive clock battery',
+        icon: Icons.fullscreen_rounded,
+        onTap: () => _openPage(context, const _MiscSettingsPage()),
+      ),
       (
         title: 'Downloads',
         subtitle: 'Download quality, Wi-Fi only & auto-download liked songs',
@@ -721,7 +737,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
 
     return _SettingsSubPageScaffold(
       title: 'Appearance',
-      listenable: Listenable.merge([atmosphere, player]),
+      listenable: Listenable.merge([atmosphere, player, AppHaptics(), LyricsSourcesConfig.instance]),
       children: [
         _settingsCard([
           ValueListenableBuilder<LyricsStyle>(
@@ -874,10 +890,157 @@ class _AppearanceSettingsPage extends StatelessWidget {
             value: atmosphere.funnyErrors,
             onChanged: atmosphere.setFunnyErrors,
           ),
+          SwitchListTile(
+            secondary: const Icon(Icons.motion_photos_off_outlined, color: Colors.white),
+            title: const Text('Reduce animation', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text('Tones down transitions and turns off visual effects', style: TextStyle(color: Colors.white54)),
+            value: !AppHaptics().fluidMotion,
+            onChanged: (reduce) {
+              AppHaptics().setFluidMotion(!reduce);
+              if (reduce) atmosphere.setEffectIntensity(0.0);
+            },
+          ),
+        ]),
+        const SizedBox(height: 22),
+        _sectionHeader('LYRICS'),
+        _settingsCard([
+          ListTile(
+            leading: const Icon(Icons.format_list_numbered_rounded, color: Colors.white),
+            title: const Text('Lyrics sources', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(
+              () {
+                final enabled = LyricsSourcesConfig.instance.order
+                    .where((p) => LyricsSourcesConfig.instance.isEnabled(p))
+                    .map((p) => p.label)
+                    .toList();
+                return enabled.isEmpty ? 'None enabled' : enabled.join(', ');
+              }(),
+              style: const TextStyle(color: Colors.white54),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+            onTap: () => _showLyricsSourcesSheet(context),
+          ),
         ]),
       ],
     );
   }
+}
+
+void _showLyricsSourcesSheet(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF141418),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      return SafeArea(
+        child: ListenableBuilder(
+          listenable: LyricsSourcesConfig.instance,
+          builder: (ctx, _) {
+            final config = LyricsSourcesConfig.instance;
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Lyrics sources',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Drag to reorder. First match wins unless syllable lyrics are prioritized.',
+                      style: TextStyle(fontSize: 13, color: Colors.white54),
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: ReorderableListView.builder(
+                        shrinkWrap: true,
+                        buildDefaultDragHandles: false,
+                        itemCount: config.order.length,
+                        onReorder: config.reorder,
+                        itemBuilder: (ctx, index) {
+                          final p = config.order[index];
+                          final enabled = config.isEnabled(p);
+                          return ListTile(
+                            key: ValueKey(p),
+                            contentPadding: EdgeInsets.zero,
+                            leading: ReorderableDragStartListener(
+                              index: index,
+                              child: const Icon(
+                                Icons.drag_handle_rounded,
+                                color: Colors.white54,
+                              ),
+                            ),
+                            title: Text(
+                              p.label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                            subtitle: Text(
+                              p.subtitle,
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 12,
+                              ),
+                            ),
+                            trailing: Checkbox(
+                              value: enabled,
+                              onChanged: (_) => config.toggle(p),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const Divider(color: Colors.white12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Prioritize syllable lyrics',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      value: config.prioritizeSyllable,
+                      onChanged: config.setPrioritizeSyllable,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton(
+                          onPressed: config.resetToDefault,
+                          child: const Text('Reset to default'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Done'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
 }
 
 class _HapticsSettingsPage extends StatelessWidget {
@@ -1150,8 +1313,25 @@ class _MiscSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return _SettingsSubPageScaffold(
       title: 'Miscellaneous',
-      listenable: AppLogoService.currentLogo,
+      listenable: Listenable.merge([AppLogoService.currentLogo, AppPreferences.instance]),
       children: [
+        _sectionHeader('PLAYER'),
+        _settingsCard([
+          SwitchListTile(
+            secondary: const Icon(Icons.fullscreen_rounded, color: Colors.white),
+            title: const Text(
+              'Hide status bar in player',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: const Text(
+              'Hides clock, battery and notification icons in full player',
+              style: TextStyle(color: Colors.white54),
+            ),
+            value: AppPreferences.instance.hideStatusBarInPlayer,
+            onChanged: AppPreferences.instance.setHideStatusBarInPlayer,
+          ),
+        ]),
+        const SizedBox(height: 22),
         _sectionHeader('APP ICON'),
         _settingsCard([
           const AppLogoPickerSection(),
