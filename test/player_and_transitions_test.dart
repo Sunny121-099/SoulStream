@@ -308,6 +308,39 @@ void main() {
     await handler.stop();
   });
 
+  testWidgets('Short outages keep the session active, permanent failures release it',
+      (tester) async {
+    const offline = Song(
+      id: 'offline',
+      title: 'Offline',
+      artist: 'SoulStream',
+      album: '',
+      imageUrl: '',
+      audioUrl: 'https://music.youtube.com/watch?v=offline',
+      youtubeVideoId: 'offline',
+      duration: Duration(minutes: 3),
+    );
+    final player = PlayerManager();
+    try {
+      await http.runWithClient(() async {
+        unawaited(player.playSong(offline, queue: const [offline]));
+        await tester.pump();
+        for (final seconds in [2, 4, 8, 16, 30]) {
+          expect(player.isWaitingToRetry, isTrue);
+          expect(handler.playbackState.value.playing, isTrue);
+          expect(handler.playbackState.value.processingState,
+              AudioProcessingState.buffering);
+          await tester.pump(Duration(seconds: seconds));
+        }
+        expect(player.isWaitingToRetry, isFalse);
+        expect(handler.playbackState.value.playing, isFalse);
+        expect(player.lastFailedSong, offline);
+      }, () => MockClient((_) async => http.Response('', 503)));
+    } finally {
+      await tester.runAsync(() => player.stopPlayback());
+    }
+  });
+
   testWidgets('Humming opens Google Song Search when Soul matching is unavailable',
       (tester) async {
     var opened = false;

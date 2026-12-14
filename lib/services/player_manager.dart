@@ -92,7 +92,10 @@ class PlayerManager extends ChangeNotifier {
   Timer? _retryTimer;
   bool get isWaitingToRetry => _retryTimer != null;
   Timer? _bufferTimer;
+  // Never hold the playback wake lock indefinitely on a broken stream.
+  static const _retryDelaysSeconds = [2, 4, 8, 16, 30];
   int _retryAttempt = 0;
+  Duration _retryStart = Duration.zero;
   bool _recordedCurrentTrack = false;
   bool _extendMix = false;
 
@@ -275,6 +278,10 @@ class PlayerManager extends ChangeNotifier {
     _audioPlayer.positionStream.listen((position) {
       if (!_hasLoadedTrack) return;
       _position.value = position;
+      if (_retryAttempt > 0 && _isPlaying &&
+          position >= _retryStart + const Duration(seconds: 10)) {
+        _retryAttempt = 0;
+      }
       if (_isPlaying && _checkpointClock.elapsed >= const Duration(seconds: 4)) {
         unawaited(_savePlayback(position: position));
       }
@@ -1067,6 +1074,7 @@ class PlayerManager extends ChangeNotifier {
     _playWhenReady = true;
     _hasLoadedTrack = false;
     _retryAttempt = retryAttempt;
+    _retryStart = startPosition ?? Duration.zero;
     if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
@@ -1305,26 +1313,26 @@ class PlayerManager extends ChangeNotifier {
       _playbackCache.discard(cached);
       _useCachedSource(null);
     }
-    if (!_playWhenReady || !song.isYouTubeMusic ||
-        _downloadService.resolveLocalPath(song) != null) {
-      _reportPlaybackError(song);
-      return;
+    if (_playWhenReady &&
+        _retryAttempt < _retryDelaysSeconds.length &&
+        song.isYouTubeMusic &&
+        _downloadService.resolveLocalPath(song) == null) {
+      _youtube.invalidateAudio(song.youtubeVideoId,
+          lowQuality: _dataSaverMode ||
+              AudioSources.instance.streamQuality == AudioQuality.low);
+      final attempt = _retryAttempt + 1;
+      final delay = Duration(seconds: _retryDelaysSeconds[_retryAttempt]);
+      _retryTimer = Timer(delay, () {
+        if (request != _playbackRequest) return;
+        unawaited(_playSong(
+          song,
+          queue: _queue,
+          useMusicProviders: attempt.isEven,
+          retryAttempt: attempt,
+          startAt: _resumePosition,
+        ));
+      });
     }
-    _youtube.invalidateAudio(song.youtubeVideoId,
-        lowQuality: _dataSaverMode ||
-            AudioSources.instance.streamQuality == AudioQuality.low);
-    final attempt = _retryAttempt + 1;
-    final delay = Duration(seconds: min(30, 1 << min(attempt, 5)));
-    _retryTimer = Timer(delay, () {
-      if (request != _playbackRequest) return;
-      unawaited(_playSong(
-        song,
-        queue: _queue,
-        useMusicProviders: attempt.isEven,
-        retryAttempt: attempt,
-        startAt: _resumePosition,
-      ));
-    });
     if (_audioPlayer.playing) {
       unawaited(_audioPlayer.pause().catchError((Object _) {}));
     }
@@ -1408,9 +1416,7 @@ class PlayerManager extends ChangeNotifier {
       return;
     }
     if (_retryTimer != null) {
-      _retryTimer?.cancel();
-      _retryTimer = null;
-      clearError();
+      await pausePlayback();
       return;
     }
     if (!_hasLoadedTrack) {
