@@ -26,7 +26,8 @@ class LyricsSourcesConfig extends ChangeNotifier {
 
   Set<LyricsProvider> _enabled = Set.of(LyricsProvider.values);
   Set<LyricsProvider> get enabled => Set.unmodifiable(_enabled);
-
+  bool isEnabled(LyricsProvider p) => _enabled.contains(p);
+  
   bool _prioritizeSyllable = true;
   bool get prioritizeSyllable => _prioritizeSyllable;
 
