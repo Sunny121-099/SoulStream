@@ -26,6 +26,12 @@ class DownloadService extends ChangeNotifier {
   static const MethodChannel _channel =
       MethodChannel('com.soulstream.app/local_audio');
   static const String _downloadsPref = 'downloaded_songs_v1';
+  static const String _wifiOnlyPref = 'download_wifi_only_v1';
+  static const String _downloadLikedPref = 'download_liked_songs_v1';
+  bool _wifiOnly = false;
+  bool _downloadLiked = false;
+  bool get wifiOnly => _wifiOnly;
+  bool get downloadLiked => _downloadLiked;
 
   final Map<String, Song> _downloads = {};
   final _coverReads = <String, Future<Uint8List?>>{};
@@ -80,9 +86,41 @@ class DownloadService extends ChangeNotifier {
 
   String? resolveLocalPath(Song song) => _downloads[song.id]?.audioUrl;
 
+  Future<void> setWifiOnly(bool value) async {
+    if (_wifiOnly == value) return;
+    _wifiOnly = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_wifiOnlyPref, value);
+    } catch (_) {}
+  }
+
+  Future<void> setDownloadLiked(bool value) async {
+    if (_downloadLiked == value) return;
+    _downloadLiked = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_downloadLikedPref, value);
+    } catch (_) {}
+  }
+
+  Future<bool> isOnWifi() async {
+    if (!supported) return true;
+    try {
+      return await _channel.invokeMethod<bool>('isOnWifi') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _wifiOnly = prefs.getBool(_wifiOnlyPref) ?? false;
+      _downloadLiked = prefs.getBool(_downloadLikedPref) ?? false;
+      notifyListeners();
       final raw = prefs.getString(_downloadsPref);
       if (raw == null) return;
       final List list = jsonDecode(raw);
@@ -331,6 +369,7 @@ class DownloadService extends ChangeNotifier {
       Song song, Future<bool> Function(String) transfer) async {
     await _ready;
     if (isDownloading(song) || isDownloaded(song)) return false;
+    if (_wifiOnly && !await isOnWifi()) return false;
 
     _inProgress[song.id] = null;
     _activeSongs[song.id] = song;
