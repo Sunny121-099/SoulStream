@@ -1,5 +1,126 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum LyricsProvider {
+  lyricsPlus('LyricsPlus', 'Syllable by syllable, word-level timings'),
+  lrclibExact('LRCLIB', 'Exact track match, synced and plain lyrics'),
+  lrclibSearch('LRCLIB Search', 'Fuzzy search fallback across catalogue');
+
+  final String label;
+  final String subtitle;
+  const LyricsProvider(this.label, this.subtitle);
+}
+
+class LyricsSourcesConfig extends ChangeNotifier {
+  LyricsSourcesConfig._();
+  static final instance = LyricsSourcesConfig._();
+
+  static const _orderKey = 'lyrics_sources_order_v1';
+  static const _enabledKey = 'lyrics_sources_enabled_v1';
+  static const _prioritizeSyllableKey = 'lyrics_prioritize_syllable_v1';
+
+  List<LyricsProvider> _order = List.of(LyricsProvider.values);
+  List<LyricsProvider> get order => List.unmodifiable(_order);
+
+  Set<LyricsProvider> _enabled = Set.of(LyricsProvider.values);
+  Set<LyricsProvider> get enabled => Set.unmodifiable(_enabled);
+
+  bool _prioritizeSyllable = true;
+  bool get prioritizeSyllable => _prioritizeSyllable;
+
+  Future<void> init() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedOrder = prefs.getStringList(_orderKey);
+      if (savedOrder != null && savedOrder.isNotEmpty) {
+        final parsed = <LyricsProvider>[];
+        for (final name in savedOrder) {
+          for (final p in LyricsProvider.values) {
+            if (p.name == name && !parsed.contains(p)) {
+              parsed.add(p);
+            }
+          }
+        }
+        for (final p in LyricsProvider.values) {
+          if (!parsed.contains(p)) parsed.add(p);
+        }
+        _order = parsed;
+      }
+
+      final savedEnabled = prefs.getStringList(_enabledKey);
+      if (savedEnabled != null) {
+        final parsed = <LyricsProvider>{};
+        for (final name in savedEnabled) {
+          for (final p in LyricsProvider.values) {
+            if (p.name == name) parsed.add(p);
+          }
+        }
+        _enabled = parsed;
+      }
+
+      _prioritizeSyllable = prefs.getBool(_prioritizeSyllableKey) ?? true;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _orderKey,
+        _order.map((e) => e.name).toList(),
+      );
+      await prefs.setStringList(
+        _enabledKey,
+        _enabled.map((e) => e.name).toList(),
+      );
+      await prefs.setBool(_prioritizeSyllableKey, _prioritizeSyllable);
+    } catch (_) {}
+  }
+
+  Future<void> reorder(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 || oldIndex >= _order.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= _order.length || oldIndex == newIndex) {
+      return;
+    }
+    final item = _order.removeAt(oldIndex);
+    _order.insert(newIndex, item);
+    LyricsService.clearCache();
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> toggle(LyricsProvider p) async {
+    if (_enabled.contains(p)) {
+      _enabled.remove(p);
+    } else {
+      _enabled.add(p);
+    }
+    LyricsService.clearCache();
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setPrioritizeSyllable(bool v) async {
+    if (_prioritizeSyllable == v) return;
+    _prioritizeSyllable = v;
+    LyricsService.clearCache();
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> resetToDefault() async {
+    _order = List.of(LyricsProvider.values);
+    _enabled = Set.of(LyricsProvider.values);
+    _prioritizeSyllable = true;
+    LyricsService.clearCache();
+    notifyListeners();
+    await _save();
+  }
+}
 
 class LyricWord {
   final Duration timestamp;
@@ -38,6 +159,8 @@ class LyricsResult {
 class LyricsService {
   static final Map<String, LyricsResult> _cache = {};
 
+  static void clearCache() => _cache.clear();
+
   Future<LyricsResult> fetchLyrics({
     required String title,
     required String artist,
@@ -49,6 +172,48 @@ class LyricsService {
     final cached = _cache[key];
     if (cached != null) return cached;
 
+    final config = LyricsSourcesConfig.instance;
+    LyricsResult? fallback;
+
+    for (final provider in config.order) {
+      if (!config.enabled.contains(provider)) continue;
+
+      LyricsResult result;
+      switch (provider) {
+        case LyricsProvider.lyricsPlus:
+          result = await _fetchLyricsPlus(
+            title: title,
+            artist: artist,
+            album: album,
+            duration: duration,
+          );
+        case LyricsProvider.lrclibExact:
+          result = await _fetchLrclibExact(title: title, artist: artist);
+        case LyricsProvider.lrclibSearch:
+          result = await _fetchLrclibSearch(title: title, artist: artist);
+      }
+
+      if (result.isEmpty) continue;
+      final hasWords = result.syncedLines.any((l) => l.words.isNotEmpty);
+      if (!config.prioritizeSyllable || hasWords) {
+        return _cache[key] = result;
+      }
+      fallback ??= result;
+    }
+
+    if (fallback != null) {
+      return _cache[key] = fallback;
+    }
+
+    return const LyricsResult();
+  }
+
+  Future<LyricsResult> _fetchLyricsPlus({
+    required String title,
+    required String artist,
+    String album = '',
+    Duration duration = Duration.zero,
+  }) async {
     try {
       final uri = Uri.https('lyricsplus.prjktla.my.id', '/v2/lyrics/get', {
         'title': title,
@@ -59,13 +224,16 @@ class LyricsService {
       });
       final response = await http.get(uri).timeout(const Duration(seconds: 4));
       if (response.statusCode == 200) {
-        final result = parseLyricsPlus(jsonDecode(response.body));
-        if (!result.isEmpty) return _cache[key] = result;
+        return parseLyricsPlus(jsonDecode(response.body));
       }
-    } catch (_) {
-      // The alternate provider can still return lyrics.
-    }
+    } catch (_) {}
+    return const LyricsResult();
+  }
 
+  Future<LyricsResult> _fetchLrclibExact({
+    required String title,
+    required String artist,
+  }) async {
     try {
       final exactUri = Uri.https('lrclib.net', '/api/get', {
         'track_name': title,
@@ -77,14 +245,17 @@ class LyricsService {
 
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final result = _fromApiMap(data);
-        if (!result.isEmpty) {
-          _cache[key] = result;
-          return result;
-        }
+        return _fromApiMap(data);
       }
+    } catch (_) {}
+    return const LyricsResult();
+  }
 
-      // Fallback search if exact match wasn't found.
+  Future<LyricsResult> _fetchLrclibSearch({
+    required String title,
+    required String artist,
+  }) async {
+    try {
       final searchUri = Uri.https('lrclib.net', '/api/search', {
         'q': '$title $artist',
       });
@@ -96,13 +267,10 @@ class LyricsService {
         final list = jsonDecode(searchResp.body);
         if (list is List && list.isNotEmpty) {
           final first = Map<String, dynamic>.from(list.first as Map);
-          final result = _fromApiMap(first);
-          _cache[key] = result;
-          return result;
+          return _fromApiMap(first);
         }
       }
     } catch (_) {}
-
     return const LyricsResult();
   }
 
