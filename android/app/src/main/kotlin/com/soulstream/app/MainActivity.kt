@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -12,6 +13,8 @@ import android.media.audiofx.AudioEffect
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -149,6 +152,17 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "isOnWifi" -> {
+                        try {
+                            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                            val network = cm.activeNetwork
+                            val caps = cm.getNetworkCapabilities(network)
+                            val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                            result.success(onWifi)
+                        } catch (_: Exception) {
+                            result.success(true)
+                        }
+                    }
                     "getAppVersion" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
                     "openGoogleSongSearch" -> result.success(openGoogleSongSearch())
                     "startHumming" -> {
