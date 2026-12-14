@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/app_haptics.dart';
 import '../services/app_logo_service.dart';
 import '../services/audio_sources.dart';
+import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/playback_cache.dart';
 import '../services/player_manager.dart';
@@ -145,6 +146,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 22),
               _settingsCard([
                 _navTile(
+                  icon: Icons.download_for_offline_outlined,
+                  title: 'Downloads',
+                  subtitle: 'Quality, Wi-Fi only & auto-download likes',
+                  onTap: () =>
+                      _openPage(context, const _DownloadsSettingsPage()),
+                ),
+                _navTile(
                   icon: Icons.play_circle_outline_rounded,
                   title: 'Playback',
                   subtitle: 'Speed, crossfade, silence, sleep timer & EQ',
@@ -242,6 +250,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       IconData icon,
       VoidCallback onTap,
     })>[
+      (
+        title: 'Downloads',
+        subtitle: 'Download quality, Wi-Fi only & auto-download liked songs',
+        keywords: 'downloads offline wifi liked songs quality',
+        icon: Icons.download_for_offline_outlined,
+        onTap: () => _openPage(context, const _DownloadsSettingsPage()),
+      ),
       (
         title: 'Sources',
         subtitle: 'Audio servers & endpoints',
@@ -412,6 +427,58 @@ class _SourcesSettingsPage extends StatelessWidget {
   }
 }
 
+class _DownloadsSettingsPage extends StatelessWidget {
+  const _DownloadsSettingsPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final downloads = DownloadService();
+    return _SettingsSubPageScaffold(
+      title: 'Downloads',
+      listenable: downloads,
+      children: [
+        _settingsCard([
+          const AudioQualityTile(forDownloads: true),
+          SwitchListTile(
+            secondary: const Icon(Icons.wifi_rounded, color: Colors.white),
+            title: const Text('Download over Wi-Fi only',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text(
+              'Block downloads when connected on mobile data',
+              style: TextStyle(color: Colors.white54),
+            ),
+            value: downloads.wifiOnly,
+            onChanged: downloads.setWifiOnly,
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.favorite_outline_rounded,
+                color: Colors.white),
+            title: const Text('Download liked songs',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text(
+              'Automatically save songs you like for offline listening',
+              style: TextStyle(color: Colors.white54),
+            ),
+            value: downloads.downloadLiked,
+            onChanged: (enabled) async {
+              await downloads.setDownloadLiked(enabled);
+              if (enabled) {
+                for (final song in PlayerManager().favorites) {
+                  if (downloads.canSaveTrack(song) &&
+                      !downloads.isDownloaded(song) &&
+                      !downloads.isDownloading(song)) {
+                    downloads.downloadSong(song);
+                  }
+                }
+              }
+            },
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
 class _PlaybackSettingsPage extends StatelessWidget {
   const _PlaybackSettingsPage();
 
@@ -519,6 +586,15 @@ class _PlaybackSettingsPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54)),
             value: player.skipSilence,
             onChanged: (_) => player.toggleSkipSilence(),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.nights_stay_outlined, color: Colors.white),
+            title: const Text('Fade out before pausing',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text('Smoothly lowers volume before pausing',
+                style: TextStyle(color: Colors.white54)),
+            value: player.fadeOutOnPause,
+            onChanged: player.setFadeOutOnPause,
           ),
           ListTile(
             leading: const Icon(Icons.bedtime_outlined, color: Colors.white),
