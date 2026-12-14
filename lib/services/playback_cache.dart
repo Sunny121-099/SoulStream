@@ -30,6 +30,8 @@ class PlaybackCache extends ChangeNotifier {
   Directory? _directory;
   int _limitMb = 512;
   int get limitMb => _limitMb;
+  int get usedBytes => _entries.values.fold(0, (sum, entry) => sum + entry.bytes);
+  int get cachedCount => _entries.length;
   int get _limitBytes => _limitMb * 1024 * 1024;
   final _entries = <String, _CacheEntry>{};
   final _queued = <String>{};
@@ -74,6 +76,24 @@ class PlaybackCache extends ChangeNotifier {
     _limitMb = value;
     notifyListeners();
     await _enqueue(() async => _makeRoom(0));
+  }
+
+  Future<int> clearAll() async {
+    await ready;
+    var freed = 0;
+    await _enqueue(() async {
+      final keys = _entries.keys.toList();
+      for (final key in keys) {
+        final entry = _entries[key];
+        if (entry == null || entry.audio.uri == _inUse) continue;
+        if (await _delete(entry.directory)) {
+          freed += entry.bytes;
+          _entries.remove(key);
+        }
+      }
+    });
+    notifyListeners();
+    return freed;
   }
 
   Future<ProviderAudio?> find(Song song, String variant) async {
