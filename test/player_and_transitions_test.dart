@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:audio_service/audio_service.dart'
+    show AudioProcessingState, MediaControl;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,7 @@ import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
+import 'package:soulstream/services/soulstream_media_handler.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_music_auth.dart';
 import 'package:soulstream/services/youtube_public_client.dart';
@@ -54,6 +57,9 @@ void main() {
   MockStreamHandlerEventSink? callModeEvents;
   Directory? cacheDirectory;
   Duration? lastLoadPosition;
+  Duration? lastSeekPosition;
+  var trackDuration = const Duration(seconds: 12);
+  late SoulStreamMediaHandler handler;
   Uri? lastLoadUri;
   var failJustAudioLoad = false;
 
@@ -108,13 +114,15 @@ void main() {
             if (loading) {
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
+            } else {
+              lastSeekPosition = Duration(microseconds: position);
             }
             events?.success(<String, dynamic>{
               'processingState': failed ? 2 : 3,
               'updateTime': DateTime.now().millisecondsSinceEpoch,
               'updatePosition': position,
               'bufferedPosition': 0,
-              'duration': 12000000,
+              'duration': trackDuration.inMicroseconds,
               'icyMetadata': null,
               'currentIndex': 0,
               'androidAudioSessionId': 0,
@@ -147,7 +155,7 @@ void main() {
           callModeChannel,
           MockStreamHandler.inline(onListen: (_, sink) => callModeEvents = sink),
         );
-    PlayerManager();
+    handler = SoulStreamMediaHandler(PlayerManager());
     final cache = PlaybackCache.instance;
     await http.runWithClient(
       () => cache.remember(resumedSong, 'stream', (
@@ -174,6 +182,8 @@ void main() {
   });
 
   setUp(() {
+    lastSeekPosition = null;
+    trackDuration = const Duration(seconds: 12);
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
   });
@@ -204,6 +214,98 @@ void main() {
     expect(lastLoadUri?.scheme, 'file');
     await player.stopPlayback();
     await PlaybackCache.instance.setLimitMb(0);
+  });
+
+  test('Previous at 2:30 restarts in place, then goes back near the start',
+      () async {
+    final player = PlayerManager();
+    trackDuration = const Duration(minutes: 4);
+    await player.playSong(queuedSong, queue: const [resumedSong, queuedSong]);
+    await player.seek(const Duration(minutes: 2, seconds: 30));
+    final plays = player.playCountFor(queuedSong);
+
+    await handler.skipToPrevious();
+    expect(lastSeekPosition, Duration.zero);
+    expect(player.currentIndex, 1);
+    expect(player.currentSong, queuedSong);
+    expect(player.playCountFor(queuedSong), plays);
+    expect(player.audioPlayer.playing, isTrue);
+
+    await player.playPrevious();
+    expect(player.currentIndex, 0);
+    expect(player.currentSong, resumedSong);
+    expect(handler.playbackState.value.controls, contains(MediaControl.skipToPrevious));
+
+    await player.pausePlayback();
+    await player.seek(const Duration(seconds: 1));
+    await player.playPrevious();
+    expect(player.audioPlayer.position, Duration.zero);
+    expect(player.audioPlayer.playing, isFalse);
+    await player.stopPlayback();
+  });
+
+  test('Previous respects the three-second boundary and restored position',
+      () async {
+    final player = PlayerManager();
+    await player.playSong(queuedSong, queue: const [resumedSong, queuedSong]);
+    await player.pausePlayback();
+    await player.seek(const Duration(seconds: 3));
+    await player.stopPlayback(keepSelection: true);
+    await player.playPrevious();
+    expect(player.currentSong, queuedSong);
+    expect(player.positionListenable.value, Duration.zero);
+    expect(player.audioPlayer.playing, isFalse);
+
+    await player.seek(const Duration(milliseconds: 2999));
+    await player.playPrevious();
+    expect(player.currentSong, resumedSong);
+    await player.stopPlayback();
+  });
+
+  test('Locking the screen keeps playback active across source changes',
+      () async {
+    final player = PlayerManager();
+    Future<void> lifecycle(AppLifecycleState state) async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      await messenger.handlePlatformMessage(
+        SystemChannels.lifecycle.name,
+        SystemChannels.lifecycle.codec.encodeMessage(state.toString()),
+        null,
+      );
+    }
+
+    await lifecycle(AppLifecycleState.resumed);
+    await player.playSong(resumedSong, queue: const [resumedSong, queuedSong]);
+    await lifecycle(AppLifecycleState.paused);
+    try {
+      expect(player.audioPlayer.playing, isTrue);
+      final next = handler.skipToNext();
+      expect(handler.playbackState.value.processingState, AudioProcessingState.loading);
+      expect(handler.playbackState.value.playing, isTrue);
+      await next;
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(player.currentSong, queuedSong);
+      await handler.pause();
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.playbackState.value.playing, isFalse);
+    } finally {
+      await lifecycle(AppLifecycleState.resumed);
+    }
+    expect(player.audioPlayer.playing, isFalse);
+    await handler.stop();
+  });
+
+  test('Pausing from the notification while loading cancels auto-start',
+      () async {
+    final player = PlayerManager();
+    final loading = player.playSong(resumedSong);
+    expect(handler.playbackState.value.playing, isTrue);
+    expect(handler.playbackState.value.controls, contains(MediaControl.pause));
+    await handler.pause();
+    await loading;
+    expect(player.audioPlayer.playing, isFalse);
+    expect(handler.playbackState.value.playing, isFalse);
+    await handler.stop();
   });
 
   testWidgets('Humming opens Google Song Search when Soul matching is unavailable',

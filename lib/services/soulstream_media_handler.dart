@@ -17,7 +17,15 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   void _publish() {
     final audio = player.audioPlayer;
     final song = player.currentSong;
-    if (song == null) return;
+    if (song == null) {
+      if (_publishedMedia != null) {
+        _publishedMedia = null;
+        _publishedState = null;
+        mediaItem.add(null);
+        playbackState.add(PlaybackState());
+      }
+      return;
+    }
     final key = (song, player.duration);
     if (_publishedMedia != key) {
       _publishedMedia = key;
@@ -33,20 +41,22 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
       ));
     }
 
-    final processing = player.isLoadingTrack
-        ? AudioProcessingState.loading
-        : switch (audio.processingState) {
-            ProcessingState.idle => AudioProcessingState.idle,
-            ProcessingState.loading => AudioProcessingState.loading,
-            ProcessingState.buffering => AudioProcessingState.buffering,
-            ProcessingState.ready => AudioProcessingState.ready,
-            ProcessingState.completed => AudioProcessingState.completed,
-          };
-    final previous = player.currentIndex > 0;
+    final playing = player.playbackRequested;
+    final processing = switch (audio.processingState) {
+      _ when player.isLoadingTrack => AudioProcessingState.loading,
+      _ when player.isWaitingToRetry => AudioProcessingState.buffering,
+      ProcessingState.idle when playing => AudioProcessingState.buffering,
+      ProcessingState.idle => AudioProcessingState.idle,
+      ProcessingState.loading => AudioProcessingState.loading,
+      ProcessingState.buffering => AudioProcessingState.buffering,
+      ProcessingState.ready => AudioProcessingState.ready,
+      ProcessingState.completed => AudioProcessingState.completed,
+    };
+    final previous = !song.isLiveRadio || player.currentIndex > 0;
     final next = player.currentIndex + 1 < player.queue.length;
     final state = Object.hash(
         key,
-        audio.playing,
+        playing,
         processing,
         audio.speed,
         previous,
@@ -57,7 +67,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
     _publishedState = state;
     final controls = [
       if (previous) MediaControl.skipToPrevious,
-      audio.playing ? MediaControl.pause : MediaControl.play,
+      playing ? MediaControl.pause : MediaControl.play,
       if (next) MediaControl.skipToNext,
     ];
     playbackState.add(PlaybackState(
@@ -66,7 +76,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
           List.generate(controls.length, (index) => index),
       systemActions: const {MediaAction.seek},
       processingState: processing,
-      playing: audio.playing,
+      playing: playing,
       updatePosition: audio.position,
       bufferedPosition: audio.bufferedPosition,
       speed: audio.speed,
@@ -75,7 +85,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> play() async {
-    if (!player.isPlaying) await player.togglePlayPause();
+    if (!player.playbackRequested) await player.togglePlayPause();
   }
 
   @override
