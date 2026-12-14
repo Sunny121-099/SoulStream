@@ -203,6 +203,19 @@ class PlayerManager extends ChangeNotifier {
   static const String _playlistsKey = 'user_playlists';
   static const String _crossfadeKey = 'crossfade_seconds';
   static const String _dataSaverKey = 'data_saver_mode';
+  static const String _fadeOutKey = 'fade_out_on_pause';
+  bool _fadeOutOnPause = false;
+  bool get fadeOutOnPause => _fadeOutOnPause;
+
+  Future<void> setFadeOutOnPause(bool value) async {
+    if (_fadeOutOnPause == value) return;
+    _fadeOutOnPause = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_fadeOutKey, value);
+    } catch (_) {}
+  }
   static const int _maxHistoryItems = 200;
   static const int maxRecentSearchPlays = 10;
 
@@ -347,7 +360,22 @@ class PlayerManager extends ChangeNotifier {
       _retryTimer = null;
       clearError();
     }
+    if (_fadeOutOnPause && _audioPlayer.playing) {
+      const steps = 10;
+      for (var i = steps - 1; i >= 0; i--) {
+        if (request != _playbackRequest || !_audioPlayer.playing) break;
+        try {
+          await _audioPlayer.setVolume(i / steps);
+        } catch (_) {}
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
     await _audioPlayer.pause();
+    if (_fadeOutOnPause) {
+      try {
+        await _audioPlayer.setVolume(1.0);
+      } catch (_) {}
+    }
     if (request == _playbackRequest) await _savePlayback();
   }
 
@@ -398,6 +426,7 @@ class PlayerManager extends ChangeNotifier {
   Future<void> _loadLibraryData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _fadeOutOnPause = prefs.getBool(_fadeOutKey) ?? false;
 
       final lastPlayedStr = prefs.getString(_lastPlayedKey);
       if (lastPlayedStr != null && _playbackRequest == 0) {
@@ -590,6 +619,9 @@ class PlayerManager extends ChangeNotifier {
     }
     _saveList(_favKey, _favorites.map((s) => s.toJson()).toList());
     notifyListeners();
+    if (nowLiked && _downloadService.downloadLiked && _downloadService.canSaveTrack(song)) {
+      unawaited(_downloadService.downloadSong(song));
+    }
     if (song.isYouTubeMusic && YouTubeMusicAuth().isSignedIn) {
       unawaited(_youtube.setVideoLikeStatus(song.youtubeVideoId, liked: nowLiked));
     }
