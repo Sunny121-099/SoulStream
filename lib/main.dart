@@ -7,6 +7,7 @@ import 'services/app_haptics.dart';
 import 'services/player_manager.dart';
 import 'services/soulstream_media_handler.dart';
 import 'services/youtube_music_auth.dart';
+import 'services/app_logo_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,5 +28,6 @@ Future<void> main() async {
   await AppHaptics().ensureLoaded();
   await YouTubeMusicAuth().ensureLoaded();
   await UsageTracker().init();
+  await AppLogoService.init();
   runApp(const SoulStreamApp());
 }
