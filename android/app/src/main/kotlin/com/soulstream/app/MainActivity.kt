@@ -3,6 +3,7 @@ package com.soulstream.app
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -117,6 +118,34 @@ class MainActivity : AudioServiceActivity() {
                     removeCallObserver = null
                 }
             })
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/app_icon")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setIcon") {
+                    val alias = call.argument<String>("alias")
+                    val allAliases = call.argument<List<String>>("allAliases").orEmpty()
+                    if (alias.isNullOrEmpty()) {
+                        result.error("invalid_alias", "Alias is required.", null)
+                        return@setMethodCallHandler
+                    }
+                    packageManager.setComponentEnabledSetting(
+                        ComponentName(packageName, packageName + alias),
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                    for (other in allAliases) {
+                        if (other != alias) {
+                            packageManager.setComponentEnabledSetting(
+                                ComponentName(packageName, packageName + other),
+                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                    }
+                    result.success(true)
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
