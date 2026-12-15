@@ -12,4 +12,8 @@
     <color name="colorOnSurface">#000000</color>
     <color name="colorBackground">#FFFFFF</color>
     <color name="colorOnBackground">#000000</color>
+    <color name="ic_bg_soul_coral">#141518</color>
+    <color name="ic_bg_soul_amber">#141518</color>
+    <color name="ic_bg_soul_mint">#111519</color>
+    <color name="ic_bg_soul_bold_coral">#E84D42</color>
 </resources>

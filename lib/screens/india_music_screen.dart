@@ -189,7 +189,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<YouTubeVideoItem> _contextCandidates = const [];
   List<String> _contextArtists = const [];
   Set<String> _contextHeardTracks = const {};
-  static const _cacheKey = 'home_shelves_cache_v4';
+  static const _cacheKey = 'home_shelves_cache_v5';
   static const _cacheFreshness = Duration(minutes: 15);
   static const _cacheMaxAge = Duration(hours: 24);
   static _HomeShelves? _memoryShelves;
@@ -208,6 +208,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   var _request = 0;
   var _signedIn = false;
   late bool _personalized;
+  bool _hadLocalTaste = false;
+
+  bool get _hasLocalTaste =>
+      _personalized &&
+      (_player.history.any((s) => s.isYouTubeMusic) ||
+          _player.favorites.any((s) => s.isYouTubeMusic) ||
+          _player.mostPlayedLovedSongs.any((s) => s.isYouTubeMusic));
   var _refreshCount = 0;
   var _recommendations = GlobalKey<HomeRecommendationsState>();
   final _previousPicks = <HomeMood, List<Song>>{};
@@ -219,6 +226,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _artists = _recommendationArtists();
     _signedIn = _auth.isSignedIn;
     _personalized = _player.personalizedRecommendations;
+    _hadLocalTaste = _hasLocalTaste;
     final cached = _memoryShelves;
     final savedAt = _memorySavedAt;
     final matchesPreferences = _memorySignedIn == _signedIn &&
@@ -325,7 +333,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (_lastRecSig == sig) return;
     _lastRecSig = sig;
     final artists = _recommendationArtists();
-    if (!listEquals(artists, _artists)) _artists = artists;
+    final artistsChanged = !listEquals(artists, _artists);
+    if (artistsChanged) _artists = artists;
     if (!_player.personalizedRecommendations) {
       RecommendationCopy.instance.clear();
     }
@@ -344,9 +353,25 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         _personalized = sig.$1;
         _previousPicks.clear();
         _recommendations = GlobalKey<HomeRecommendationsState>();
+        _hadLocalTaste = _hasLocalTaste;
         _lastShelves = null;
         _shelves = _loadInitialShelves();
       });
+    } else {
+      final hasTaste = _hasLocalTaste;
+      if (!_signedIn &&
+          _personalized &&
+          mounted &&
+          (hasTaste != _hadLocalTaste || (hasTaste && artistsChanged))) {
+        setState(() {
+          _hadLocalTaste = hasTaste;
+          _memoryShelves = null;
+          _lastShelves = null;
+          _shelves = _fetchShelves();
+        });
+      } else {
+        _hadLocalTaste = hasTaste;
+      }
     }
   }
 
@@ -443,14 +468,15 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   Future<({_HomeShelves shelves, DateTime savedAt})?> _readCachedShelves(
-      bool signedIn, bool personalized) async {
+      bool signedIn, bool personalized, bool hasLocalTaste) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cacheKey);
       if (raw == null) return null;
       final data = jsonDecode(raw) as Map<String, dynamic>;
       if (data['signedIn'] != signedIn ||
-          (data['personalized'] ?? true) != personalized) {
+          (data['personalized'] ?? true) != personalized ||
+          (data['hasLocalTaste'] ?? false) != hasLocalTaste) {
         return null;
       }
       final savedAt =
@@ -507,7 +533,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final request = ++_request;
     final signedIn = _signedIn;
     final personalized = _personalized;
-    final cached = await _readCachedShelves(signedIn, personalized);
+    final hasLocalTaste = _hasLocalTaste;
+    final cached = await _readCachedShelves(signedIn, personalized, hasLocalTaste);
     if (cached != null &&
         mounted &&
         request == _request &&
@@ -527,6 +554,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (request != _request || !mounted) return _emptyHomeShelves;
     final signedIn = _signedIn;
     final personalized = _personalized;
+    final hasLocalTaste = _hasLocalTaste;
     final result = await _loadShelves(onHomeReady: (home) {
       if (!mounted || request != _request || _hasMusic(_lastShelves)) return;
       final quick = home
@@ -549,7 +577,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       final now = DateTime.now();
       _lastShelves = result;
       _rememberShelves(result, signedIn: signedIn, personalized: personalized, savedAt: now);
-      unawaited(_saveShelves(result, signedIn: signedIn, personalized: personalized, savedAt: now));
+      unawaited(_saveShelves(result, signedIn: signedIn, personalized: personalized, hasLocalTaste: hasLocalTaste, savedAt: now));
       _contextSeedTime = null;
       _contextChanged();
     } else if (mounted && request == _request) {
@@ -685,7 +713,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   Future<void> _saveShelves(_HomeShelves shelves,
-      {required bool signedIn, required bool personalized, required DateTime savedAt}) async {
+      {required bool signedIn,
+      required bool personalized,
+      required bool hasLocalTaste,
+      required DateTime savedAt}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
@@ -694,6 +725,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           'savedAt': savedAt.millisecondsSinceEpoch,
           'signedIn': signedIn,
           'personalized': personalized,
+          'hasLocalTaste': hasLocalTaste,
           'ytmHome': shelves.ytmHome
               .map((shelf) => {
                     'title': shelf.title,
@@ -728,8 +760,176 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }) async {
     final signedIn = _signedIn;
     final personalized = _personalized;
+    final hasLocalTaste = _hasLocalTaste;
     final artistSeeds = _artists;
     final rotation = _refreshCount;
+    final forgottenQuery = artistSeeds.isNotEmpty
+        ? '${artistSeeds.last} classic hits'
+        : 'evergreen Bollywood Hindi hits';
+    if (!signedIn) {
+      if (!hasLocalTaste) {
+        final mixesFuture = _catalog
+            .explorePlaylists('Song mixes', 'Hindi English Punjabi song mix')
+            .onError((_, __) => <YouTubePlaylist>[]);
+        final searchResults = await Future.wait([
+          _catalog.searchCatalog('Hindi Bollywood top hits'),
+          _catalog.searchCatalog('English pop top hits'),
+          _catalog.searchCatalog('Punjabi top hits'),
+          _catalog.searchCatalog(forgottenQuery),
+        ]);
+        final songMixes = await mixesFuture;
+        final hindiItems = searchResults[0].items;
+        final englishItems = searchResults[1].items;
+        final punjabiItems = searchResults[2].items;
+        final forgottenItems = searchResults[3].items;
+        final maxLen = [
+          hindiItems.length,
+          englishItems.length,
+          punjabiItems.length,
+        ].reduce(max);
+        final interleaved = <YouTubeVideoItem>[];
+        final interleavedSeen = <String>{};
+        for (var i = 0; i < maxLen; i++) {
+          for (final list in [hindiItems, englishItems, punjabiItems]) {
+            if (i < list.length && interleavedSeen.add(list[i].videoId)) {
+              interleaved.add(list[i]);
+            }
+          }
+        }
+        if (rotation > 0 && interleaved.length > 1) {
+          final daily = DateTime.now().millisecondsSinceEpoch ~/
+              const Duration(days: 1).inMilliseconds;
+          interleaved.shuffle(Random(daily ^ rotation));
+        }
+        final quickPicks = interleaved.take(12).toList(growable: false);
+        final quickSeen = quickPicks.map((t) => t.videoId).toSet();
+        final trendingForYou =
+            interleaved.skip(12).take(10).toList(growable: false);
+        final forgottenSeen = <String>{
+          ...quickSeen,
+          for (final t in trendingForYou) t.videoId,
+        };
+        final forgottenFavorites = <YouTubeVideoItem>[
+          for (final track in forgottenItems)
+            if (forgottenSeen.add(track.videoId)) track,
+        ].take(10).toList();
+        final loveSeeds = <YouTubeVideoItem>[
+          if (hindiItems.isNotEmpty) hindiItems.first,
+          if (englishItems.isNotEmpty) englishItems.first,
+          if (punjabiItems.isNotEmpty) punjabiItems.first,
+        ];
+        final discover = await _weeklyDiscover(
+          'weekly_discover_starter_v2',
+          loveSeeds,
+          {...quickSeen},
+        );
+        return (
+          ytmHome: const <YouTubeHomeShelf>[],
+          trendingForYou: trendingForYou,
+          forgottenFavorites: forgottenFavorites,
+          songMixes: songMixes,
+          quickPicks: quickPicks,
+          personal: const <YouTubeVideoItem>[],
+          discover: discover,
+          accountTaste: const <YouTubeVideoItem>[],
+        );
+      }
+
+      final localSeedSeen = <String>{};
+      final localSeeds = <YouTubeVideoItem>[
+        for (final song in [
+          ..._player.mostPlayedLovedSongs,
+          ..._player.favorites,
+          ..._player.history,
+        ])
+          if (song.isYouTubeMusic && localSeedSeen.add(song.youtubeVideoId))
+            YouTubeVideoItem.fromSong(song),
+      ];
+      final mixesFuture = _catalog
+          .explorePlaylists(
+            'Song mixes',
+            artistSeeds.isNotEmpty
+                ? '${artistSeeds.first} song mix'
+                : 'Hindi English Punjabi song mix',
+          )
+          .onError((_, __) => <YouTubePlaylist>[]);
+      final upNextFuture = Future.wait(
+        localSeeds.take(2).map(
+              (seed) => _catalog
+                  .fetchUpNextMix(
+                    seed.videoId,
+                    fallbackQuery: '${seed.channelTitle} ${seed.title}',
+                  )
+                  .onError((_, __) => const <YouTubeVideoItem>[]),
+            ),
+      );
+      final artistSearchFuture = _catalog.searchCatalog(
+        artistSeeds.isNotEmpty
+            ? '${artistSeeds.first} top songs'
+            : 'Hindi English Punjabi hits',
+      );
+      final forgottenFuture = _catalog.searchCatalog(forgottenQuery);
+      final upNextLists = await upNextFuture;
+      final artistSearch = await artistSearchFuture;
+      final forgottenSearch = await forgottenFuture;
+      final songMixes = await mixesFuture;
+
+      final relatedTracks = <YouTubeVideoItem>[
+        for (final list in upNextLists) ...list,
+      ];
+      final quickPicks = <YouTubeVideoItem>[];
+      final quickSeen = <String>{};
+      for (final song in _player.mostPlayedLovedSongs
+          .where((s) => s.isYouTubeMusic)
+          .take(4)) {
+        if (quickPicks.length >= 12) break;
+        if (quickSeen.add(song.youtubeVideoId)) {
+          quickPicks.add(YouTubeVideoItem.fromSong(song));
+        }
+      }
+      for (final track in [...relatedTracks, ...artistSearch.items]) {
+        if (quickPicks.length >= 12) break;
+        if (quickSeen.add(track.videoId)) {
+          quickPicks.add(track);
+        }
+      }
+      final trendingSeen = <String>{...quickSeen};
+      final trendingForYou = <YouTubeVideoItem>[];
+      for (final track in [...relatedTracks, ...artistSearch.items]) {
+        if (trendingForYou.length >= 10) break;
+        if (trendingSeen.add(track.videoId)) {
+          trendingForYou.add(track);
+        }
+      }
+      final olderHistory = _player.history
+          .where((song) => song.isYouTubeMusic)
+          .skip(4)
+          .map(YouTubeVideoItem.fromSong);
+      final forgottenSeen = <String>{
+        ...quickSeen,
+        for (final t in trendingForYou) t.videoId,
+      };
+      final forgottenFavorites = <YouTubeVideoItem>[
+        for (final track in olderHistory.followedBy(forgottenSearch.items))
+          if (forgottenSeen.add(track.videoId)) track,
+      ].take(10).toList();
+      final heard = _player.history.map((song) => song.youtubeVideoId);
+      final discover = await _weeklyDiscover(
+        'weekly_discover_local_$personalized',
+        localSeeds,
+        {...quickSeen, ...heard},
+      );
+      return (
+        ytmHome: const <YouTubeHomeShelf>[],
+        trendingForYou: trendingForYou,
+        forgottenFavorites: forgottenFavorites,
+        songMixes: songMixes,
+        quickPicks: quickPicks,
+        personal: const <YouTubeVideoItem>[],
+        discover: discover,
+        accountTaste: const <YouTubeVideoItem>[],
+      );
+    }
     final ytmHomeFuture = _catalog.fetchHomeShelves().then((home) {
       if (home.any((shelf) => shelf.items.isNotEmpty)) onHomeReady(home);
       return home;
@@ -745,9 +945,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       'Song mixes',
       'YouTube Music song mix',
     ).onError((_, __) => <YouTubePlaylist>[]);
-    final forgottenQuery = artistSeeds.isNotEmpty
-        ? '${artistSeeds.last} classic hits'
-        : 'evergreen Bollywood Hindi hits';
     final now = DateTime.now();
     const discovery = [
       'Bollywood latest hits India', 'Punjabi top hits India',
