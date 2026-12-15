@@ -9,12 +9,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
 import '../services/diagnostics.dart';
 import '../services/download_service.dart';
+import '../services/home_recommendations.dart';
 import '../services/listening_context.dart';
 import '../services/local_audio_service.dart';
 import '../services/recommendation_copy.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/home_recommendations.dart';
 import '../widgets/samsung_weather_canvas.dart';
+import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
@@ -370,12 +373,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   void _warmLeadingTrack() {
     final shelves = _lastShelves;
     if (shelves == null) return;
-    final track = shelves.quickPicks.firstOrNull ??
-        shelves.personal.firstOrNull ??
-        shelves.ytmHome.firstOrNull?.items.firstOrNull ??
-        shelves.trendingForYou.firstOrNull ??
-        shelves.forgottenFavorites.firstOrNull;
-    if (track != null) unawaited(_player.warmHomeTrack(track.videoId));
+    final track = _quickPicks(shelves).firstOrNull;
+    if (track != null) unawaited(_player.warmHomeTrack(track.youtubeVideoId));
   }
 
   bool _hasMusic(_HomeShelves? shelves) => shelves != null &&
@@ -932,8 +931,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           future: _shelves,
           builder: (context, snapshot) {
             final shelves = _lastShelves;
-            final useTrendingForQuickPicks = shelves != null &&
-                shelves.quickPicks.isEmpty && shelves.trendingForYou.isNotEmpty;
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
@@ -946,13 +943,19 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (shelves != null)
-                        _quickShelf(
-                          context,
-                          'Quick Picks',
-                          useTrendingForQuickPicks
-                              ? shelves.trendingForYou
-                              : shelves.quickPicks,
+                      if (shelves != null && _hasMusic(shelves))
+                        HomeRecommendations(
+                          key: ValueKey((_signedIn, _personalized)),
+                          picks: _quickPicks(shelves),
+                          refreshCount: _refreshCount,
+                          loadMood: _loadMood,
+                          onRefresh: () => _refresh(rotate: true),
+                          onPlay: (song, queue, title) => _player.playSong(
+                            song, queue: queue, queueTitle: title,
+                          ),
+                          onMore: (song) => SongTile.showMenu(
+                            context, song: song, playerManager: _player,
+                          ),
                         ),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
@@ -994,14 +997,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                             shelves.ytmHome[i].items,
                             featured: shelves.personal.isEmpty && i == 0,
                           ),
-                        if (!useTrendingForQuickPicks)
-                          _shelf(context, 'Trending for you', shelves.trendingForYou),
+                        _shelf(context, 'Trending for you', shelves.trendingForYou),
                         _shelf(
                           context,
                           'Forgotten favorites',
                           shelves.forgottenFavorites,
                         ),
-                        _mixShelf(context, 'Song mixes', shelves.songMixes),
+                        _mixShelf(context, 'Mix playlists', shelves.songMixes),
                       ],
                       if (!_auth.isSignedIn)
                         TextButton.icon(
@@ -1020,75 +1022,34 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     );
   }
 
-  Widget _quickShelf(
-    BuildContext context, String title, List<YouTubeVideoItem> tracks,
-  ) {
-    final queue = tracks.take(6).map((track) => track.toSong()).toList();
-    if (queue.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
-      child: Column(
-        children: [
-          _shelfHeading(context, title, () => queue),
-          LayoutBuilder(
-            builder: (context, constraints) => GridView.builder(
-              padding: const EdgeInsets.only(top: 4),
-              primary: false,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: queue.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: constraints.maxWidth >= 320 &&
-                    MediaQuery.textScalerOf(context).scale(13) <= 17 ? 2 : 1,
-                mainAxisExtent: 62,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-              ),
-              itemBuilder: (context, index) {
-                final song = queue[index];
-                return Material(
-                  color: const Color(0xFF16161B),
-                  borderRadius: BorderRadius.circular(14),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _player.playSong(song, queue: queue, queueTitle: title),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Row(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(9),
-                            child: ProgressiveArtworkImage(
-                              url: song.imageUrl, width: 42, height: 42,
-                              seed: song.title,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(song.title, maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontWeight: FontWeight.w700)),
-                                Text(song.artist, maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white60, fontSize: 11)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+  List<Song> _rank(List<List<YouTubeVideoItem>> sources) {
+    return homeRecommendations(
+      sources,
+      preferredArtists: _personalized ? _artists : const [],
+      recentlyPlayed: _personalized
+          ? _player.history.take(12).map((song) => song.youtubeVideoId).toSet()
+          : const {},
+      rotation: _refreshCount,
     );
+  }
+
+  List<Song> _quickPicks(_HomeShelves shelves) => _rank([
+        shelves.quickPicks,
+        if (_contextShelf case final shelf?) shelf.items,
+        if (_personalized) shelves.personal,
+        shelves.discover.map((pick) => pick.track).toList(),
+        shelves.trendingForYou,
+        shelves.forgottenFavorites,
+        for (final shelf in shelves.ytmHome.take(3)) shelf.items,
+      ]);
+
+  Future<List<Song>> _loadMood(HomeMood mood) async {
+    final results = await Future.wait([
+      _catalog.searchCatalog(mood.query),
+      if (!_player.dataSaverMode) _catalog.searchCatalog(mood.alternate),
+    ]);
+    if (!mounted) return const [];
+    return _rank([for (final result in results) result.items]);
   }
 
   Widget _shelf(

@@ -90,7 +90,16 @@ class SongTile extends StatelessWidget {
     this.onPlay,
   });
 
-  void _showSongMenu(BuildContext context) {
+  void _showSongMenu(BuildContext context) => showMenu(
+        context, song: song, playerManager: playerManager, onRemove: onRemove,
+      );
+
+  static void showMenu(
+    BuildContext context, {
+    required Song song,
+    required PlayerManager playerManager,
+    VoidCallback? onRemove,
+  }) {
     final isFav = playerManager.isFavorite(song);
     final downloadService = DownloadService();
     final canDownload = downloadService.canSaveTrack(song);
@@ -210,7 +219,7 @@ class SongTile extends StatelessWidget {
                   ),
                   onTap: () {
                     Navigator.pop(context);
-                    onRemove!();
+                    onRemove();
                   },
                 ),
             ],
