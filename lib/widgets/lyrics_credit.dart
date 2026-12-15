@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 
 class LyricsCredit extends StatelessWidget {
@@ -30,6 +31,32 @@ class LyricsCredit extends StatelessWidget {
     );
   }
 
+  Future<void> _chooseStyle(BuildContext context) async {
+    final appearance = LyricsAppearance.instance;
+    final style = await showDialog<LyricsStyle>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: const Text('Lyrics Style'),
+        children: [
+          for (final option in LyricsStyle.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialog).pop(option),
+              child: Row(
+                children: [
+                  Icon(option == appearance.value
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked),
+                  const SizedBox(width: 12),
+                  Text(option.label),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (style != null) await appearance.setStyle(style);
+  }
+
   @override
   Widget build(BuildContext context) {
     final label = result.provider?.label;
@@ -43,9 +70,19 @@ class LyricsCredit extends StatelessWidget {
         const Spacer(),
         PopupMenuButton<String>(
           tooltip: 'Choose lyrics source',
-          onSelected: (choice) => onSelect!(choice == 'auto'
-              ? null : LyricsProvider.values.byName(choice)),
+          onSelected: (choice) async {
+            if (choice == 'style') {
+              await _chooseStyle(context);
+              return;
+            }
+            onSelect!(choice == 'auto' ? null : LyricsProvider.values.byName(choice));
+          },
           itemBuilder: (_) => [
+            PopupMenuItem(
+              value: 'style',
+              child: Text('Lyrics Style · ${LyricsAppearance.instance.value.label}'),
+            ),
+            const PopupMenuDivider(),
             const PopupMenuItem(value: 'auto', child: Text('Retry automatically')),
             for (final source in config.order.where(config.isEnabled))
               CheckedPopupMenuItem(value: source.name, checked: result.provider == source,

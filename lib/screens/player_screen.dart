@@ -620,7 +620,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       Center(
                         child: _QueueHeading(
-                          title: 'Playing from ${playerManager.queueTitle == 'Up next' ? song.displaySource : playerManager.queueTitle}',
+                          title: playerManager.queueTitle,
                           active: isPlaying && !playerManager.isBuffering,
                           onTap: () {
                             AppHaptics().tabTap();
@@ -1259,9 +1259,7 @@ class _QueueHeadingState extends State<_QueueHeading>
     return TextButton(
       onPressed: widget.onTap,
       style: TextButton.styleFrom(
-        foregroundColor: Colors.white,
-        backgroundColor: Colors.black.withValues(alpha: .38),
-        minimumSize: const Size(48, 32),
+        foregroundColor: Colors.white60,
         padding: const EdgeInsets.symmetric(horizontal: 14),
       ),
       child: Semantics(
@@ -1279,11 +1277,11 @@ class _QueueHeadingState extends State<_QueueHeading>
                         begin: Alignment(offset, 0),
                         end: Alignment(offset + 2, 0),
                         colors: const [
-                          Color(0xDBFFFFFF),
-                          Color(0xDBFFFFFF),
+                          Color(0x83FFFFFF),
+                          Color(0x83FFFFFF),
                           Colors.white,
-                          Color(0xDBFFFFFF),
-                          Color(0xDBFFFFFF),
+                          Color(0x83FFFFFF),
+                          Color(0x83FFFFFF),
                         ],
                         stops: const [0, 0.33, 0.5, 0.67, 1],
                         tileMode: TileMode.repeated,
