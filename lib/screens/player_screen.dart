@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
@@ -53,6 +54,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     super.initState();
     _showLyrics = widget.lyricsNotifier?.value ?? false;
     widget.lyricsNotifier?.addListener(_onExternalLyricsChanged);
+    AppPreferences.instance.addListener(_onAppPreferencesChanged);
     _snapBackController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 260),
@@ -80,9 +82,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  void _onAppPreferencesChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     widget.lyricsNotifier?.removeListener(_onExternalLyricsChanged);
+    AppPreferences.instance.removeListener(_onAppPreferencesChanged);
     _snapBackController.dispose();
     _lyricsScrollController.dispose();
     super.dispose();
@@ -775,34 +782,81 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                if (song.isLiveRadio)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Colors.redAccent,
-                            shape: BoxShape.circle,
+                if (AppPreferences.instance.showStatsForNerds) ...[
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (context) {
+                      final parts = <String>[
+                        if (playerManager.streamCodec != null &&
+                            playerManager.streamCodec!.isNotEmpty)
+                          playerManager.streamCodec!,
+                        if (playerManager.streamBitrate != null)
+                          '${(playerManager.streamBitrate! / 1000).round()} kbps',
+                        if (playerManager.streamSampleRate != null)
+                          '${playerManager.streamSampleRate! / 1000} kHz',
+                        if (playerManager.streamBitDepth != null)
+                          '${playerManager.streamBitDepth}-bit',
+                        if (playerManager.streamSource != null &&
+                            playerManager.streamSource!.isNotEmpty)
+                          playerManager.streamSource!,
+                      ];
+                      if (parts.isEmpty) return const SizedBox.shrink();
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.14),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'LIVE RADIO STREAM',
+                        child: Text(
+                          parts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.1,
-                            fontSize: 12,
+                            color: Colors.white.withValues(alpha: 0.85),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                      ],
-                    ),
-                  )
+                      );
+                    },
+                  ),
+                ],
+                const SizedBox(height: 8),
+                if (song.isLiveRadio) ...[
+                  if (!AppPreferences.instance.hideSongStatus)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Colors.redAccent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'LIVE RADIO STREAM',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.1,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    const SizedBox(height: 16),
+                ]
                 else ...[
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
@@ -829,9 +883,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(_formatDuration(position)),
-                                Text(duration > position
-                                    ? '-${_formatDuration(duration - position)}'
-                                    : _formatDuration(duration)),
+                                Text(AppPreferences.instance.showTotalDuration
+                                    ? _formatDuration(duration)
+                                    : (duration > position
+                                        ? '-${_formatDuration(duration - position)}'
+                                        : _formatDuration(duration))),
                               ],
                             ),
                           ),
@@ -1047,7 +1103,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       child: isActive
                           ? TimedLyricText(line: line, position: position)
-                          : Text(line.text),
+                          : (AppPreferences.instance.blurUnfocusedLyrics &&
+                                  AppHaptics().fluidMotion
+                              ? ImageFiltered(
+                                  imageFilter: ImageFilter.blur(
+                                    sigmaX: 1.8,
+                                    sigmaY: 1.8,
+                                  ),
+                                  child: Text(line.text),
+                                )
+                              : Text(line.text)),
                     ),
                   ),
                 );
