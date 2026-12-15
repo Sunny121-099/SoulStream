@@ -58,6 +58,7 @@ jobs:
 
       - name: Build APK
         env:
+          SOULSTREAM_PREVIEW: ${{ github.event_name == 'pull_request' }}
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
           SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
@@ -68,16 +69,48 @@ jobs:
         run: >
           flutter build apk --release --build-name=1.0.${{ github.run_number }}
           --build-number=${{ github.run_number }}
+          --dart-define="SOULSTREAM_PREVIEW=$SOULSTREAM_PREVIEW"
           --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
           --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
           --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
           --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
+
+      - name: Verify APK signature and application ID
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          expected=com.soulstream.app
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            expected+=".preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          fi
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")" = "$expected"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SoulStream-Android
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Check preview installation on Android 16
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 8
+        run: |
+          image='system-images;android-36;google_apis;x86_64'
+          sdkmanager "emulator" "$image" >/dev/null
+          echo no | avdmanager create avd -n preview -k "$image"
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done' || {
+            tail -50 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          }
+          adb install build/app/outputs/flutter-apk/app-release.apk
+          adb shell pm path "com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
 
       - name: Release APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

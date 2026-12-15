@@ -14,7 +14,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
 
     <application
-        android:label="SoulStream"
+        android:label="${soulstreamLabel}"
         android:name="${applicationName}"
         android:icon="@drawable/ic_launcher_soul_coral"
         android:usesCleartextTraffic="true">
@@ -42,11 +42,11 @@
         </activity>
 
         <activity-alias
-            android:name=".MainActivityCoral"
+            android:name="${applicationId}.MainActivityCoral"
             android:enabled="true"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_coral"
-            android:label="SoulStream"
+            android:label="${soulstreamLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -55,11 +55,11 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityAmber"
+            android:name="${applicationId}.MainActivityAmber"
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_amber"
-            android:label="SoulStream"
+            android:label="${soulstreamLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -68,11 +68,11 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityMint"
+            android:name="${applicationId}.MainActivityMint"
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_mint"
-            android:label="SoulStream"
+            android:label="${soulstreamLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -81,11 +81,11 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityBoldCoral"
+            android:name="${applicationId}.MainActivityBoldCoral"
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_bold_coral"
-            android:label="SoulStream"
+            android:label="${soulstreamLabel}"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
