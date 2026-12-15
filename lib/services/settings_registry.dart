@@ -10,7 +10,7 @@ enum SettingsCategory {
   backupRestore,
   recommendations,
   misc,
-  wearOs,
+  wearOs, performance, localMusic,
 }
 
 class SettingEntry {
@@ -409,7 +409,7 @@ class SettingsRegistry {
       category: SettingsCategory.playback,
       unavailableReason: 'Requires real-time sync backend',
     ),
-  ];
+  SettingEntry(id: 'loudness_normalization', title: 'Loudness Normalization', subtitle: 'Normalize playback volume across tracks', synonyms: ['loudness', 'normalization', 'volume', 'gain', 'replaygain'], category: SettingsCategory.playback), SettingEntry(id: 'disable_loudness_on_speaker', title: 'Disable Loudness on Speaker', subtitle: 'Turn off loudness normalization when using device speakers', synonyms: ['speaker', 'loudness', 'normalization', 'disable'], category: SettingsCategory.playback), SettingEntry(id: 'spatial_audio', title: 'Spatial Audio', subtitle: 'Enable spatial soundstage processing for headphones', synonyms: ['spatial', 'audio', '3d', 'surround'], category: SettingsCategory.playback), SettingEntry(id: 'in_app_equalizer', title: 'In-App Equalizer', subtitle: 'Customize multi-band audio frequencies inside SoulStream', synonyms: ['equalizer', 'eq', 'bands', 'bass', 'treble', 'in-app'], category: SettingsCategory.playback), SettingEntry(id: 'performance_low_resource', title: 'Low Resource Mode', subtitle: 'Reduce background work, blur, and visual effects for better performance', synonyms: ['performance', 'low resource', 'battery', 'ram', 'lite'], category: SettingsCategory.performance), SettingEntry(id: 'local_music_folders', title: 'Local Music Folders', subtitle: 'Manage excluded device folders for local music scanning', synonyms: ['local music', 'folders', 'exclude', 'device', 'storage'], category: SettingsCategory.localMusic), SettingEntry(id: 'player_theme', title: 'Player Theme', subtitle: 'Switch between default, legacy, and simple black player styles', synonyms: ['player theme', 'theme', 'simple', 'legacy', 'oled', 'black'], category: SettingsCategory.appearance), SettingEntry(id: 'fullscreen_cover_art', title: 'Full-Screen Cover Art', subtitle: 'Expand album artwork edge-to-edge in the player', synonyms: ['fullscreen', 'full screen', 'cover art', 'artwork', 'sleeve'], category: SettingsCategory.appearance), SettingEntry(id: 'reduce_dynamic_blur', title: 'Reduce Dynamic Blur', subtitle: 'Replace dynamic backdrop blur with solid surfaces', synonyms: ['reduce', 'dynamic', 'blur', 'backdrop', 'performance'], category: SettingsCategory.appearance), SettingEntry(id: 'disable_blend_effects', title: 'Disable Blend Effects', subtitle: 'Turn off color blending overlays in the player UI', synonyms: ['disable', 'blend', 'effects', 'color', 'overlay'], category: SettingsCategory.appearance), SettingEntry(id: 'play_next_on_swipe', title: 'Play Next on Swipe', subtitle: 'Swipe tracks in lists to queue them next', synonyms: ['swipe', 'play next', 'queue', 'gesture'], category: SettingsCategory.misc), SettingEntry(id: 'stop_on_task_removed', title: 'Stop on Task Removed', subtitle: 'Stop audio playback when SoulStream is swiped away from recents', synonyms: ['stop', 'task', 'removed', 'recents', 'kill', 'close'], category: SettingsCategory.misc), SettingEntry(id: 'show_queue_history', title: 'Show Queue History', subtitle: 'Display recently played tracks above Now Playing in the queue sheet', synonyms: ['queue history', 'history', 'recently played', 'queue'], category: SettingsCategory.misc), ];
 
   static List<SettingEntry> search(String rawQuery) {
     final tokens = rawQuery
