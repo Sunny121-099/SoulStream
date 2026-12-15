@@ -96,13 +96,16 @@ jobs:
         if: github.event_name == 'pull_request'
         timeout-minutes: 8
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           image='system-images;android-36;google_apis;x86_64'
-          sdkmanager "emulator" "$image" >/dev/null
+          sdkmanager --install "emulator" "$image" >/dev/null
           echo no | avdmanager create avd -n preview -k "$image"
           if [[ ! -w /dev/kvm ]]; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            # Give the temporary runner access to its virtual machine device.
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 3; done' || {
@@ -110,7 +113,8 @@ jobs:
             exit 1
           }
           adb install build/app/outputs/flutter-apk/app-release.apk
-          adb shell pm path "com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          pkg="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          adb shell pm path "$pkg" | grep '^package:'
 
       - name: Release APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
