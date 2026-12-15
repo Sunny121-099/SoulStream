@@ -758,10 +758,9 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    'Selected: $selectedPrecisionLabel
-Actual verified output: $verifiedOutputLabel${effective.outputPrecisionReason != null ? '
-${effective.outputPrecisionReason}' : ''}
-Note: Float processing does not prove 32-bit hardware DAC output.',
+                    'Selected: $selectedPrecisionLabel\n'
+                'Actual verified output: $verifiedOutputLabel${effective.outputPrecisionReason != null ? '\n${effective.outputPrecisionReason}' : ''}\n'
+                'Note: Float processing does not prove 32-bit hardware DAC output.',
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ],
