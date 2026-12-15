@@ -12,7 +12,10 @@ class HomeRecommendations extends StatefulWidget {
   const HomeRecommendations({
     super.key,
     required this.picks,
+    this.quickPicks = const [],
     required this.refreshCount,
+    required this.scene,
+    required this.onLocalSetup,
     required this.loadMood,
     required this.onRefresh,
     required this.onPlay,
@@ -20,7 +23,10 @@ class HomeRecommendations extends StatefulWidget {
   });
 
   final List<Song> picks;
+  final List<Song> quickPicks;
   final int refreshCount;
+  final HomeScene scene;
+  final VoidCallback onLocalSetup;
   final Future<List<Song>> Function(HomeMood) loadMood;
   final Future<void> Function() onRefresh;
   final void Function(Song, List<Song>, String) onPlay;
@@ -32,25 +38,54 @@ class HomeRecommendations extends StatefulWidget {
 
 class _HomeRecommendationsState extends State<HomeRecommendations> {
   final _cache = <HomeMood, Future<List<Song>>>{};
-  HomeMood _mood = HomeMood.picks;
+  HomeMood _mood = HomeMood.forYou;
+  Future<List<List<Song>>>? _blend;
   bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
 
   @override
   void didUpdateWidget(HomeRecommendations oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.refreshCount != widget.refreshCount) {
+    if (_mood == HomeMood.picks && widget.quickPicks.isEmpty &&
+        !widget.scene.automatic) {
+      _mood = HomeMood.forYou;
+    }
+    if (oldWidget.refreshCount != widget.refreshCount ||
+        oldWidget.scene.dataSaver != widget.scene.dataSaver) {
       _cache.clear();
-      if (_mood != HomeMood.picks) _cache[_mood] = widget.loadMood(_mood);
+    } else if (oldWidget.scene != widget.scene) {
+      _cache.removeWhere((key, _) =>
+          oldWidget.scene.queryFor(key) != widget.scene.queryFor(key));
+    } else {
+      return;
+    }
+    _blend = null;
+    _prepare();
+  }
+
+  Future<List<Song>> _load(HomeMood mood) => _cache.putIfAbsent(
+    mood, () => widget.loadMood(mood).onError((_, __) => const <Song>[]),
+  );
+
+  void _prepare() {
+    if (_mood == HomeMood.forYou) {
+      final sources = widget.scene.sources;
+      if (sources.isNotEmpty) _blend ??= Future.wait(sources.map(_load));
+    } else if (widget.scene.queryFor(_mood) != null) {
+      _load(_mood);
     }
   }
 
   void _select(HomeMood mood) {
     AppHaptics().tabTap();
     setState(() {
-      _mood = mood == _mood ? HomeMood.picks : mood;
-      if (_mood != HomeMood.picks) {
-        _cache.putIfAbsent(_mood, () => widget.loadMood(_mood));
-      }
+      _mood = mood == _mood ? HomeMood.forYou : mood;
+      _prepare();
     });
   }
 
@@ -97,7 +132,12 @@ class _HomeRecommendationsState extends State<HomeRecommendations> {
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(children: HomeMood.values.map(_chip).toList()),
+                  child: Row(children: [
+                    for (final mood in HomeMood.values)
+                      if (mood != HomeMood.picks || widget.scene.automatic ||
+                          widget.quickPicks.isNotEmpty)
+                        _chip(mood),
+                  ]),
                 ),
               ),
               IconButton(
@@ -112,12 +152,31 @@ class _HomeRecommendationsState extends State<HomeRecommendations> {
               ),
             ],
           ),
+          if (widget.scene.captionFor(_mood) case final caption?)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 2),
+              child: Text(caption, style: const TextStyle(
+                color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600,
+              )),
+            ),
           const SizedBox(height: 12),
-          if (_mood == HomeMood.picks)
+          if (_mood == HomeMood.forYou && _blend != null)
+            FutureBuilder<List<List<Song>>>(
+              key: ValueKey(_blend),
+              future: _blend,
+              builder: (_, snapshot) => _results(
+                blendHomePicks(widget.picks, snapshot.data ?? const []),
+              ),
+            )
+          else if (_mood == HomeMood.picks && widget.quickPicks.isNotEmpty)
+            _results(widget.quickPicks)
+          else if (_mood == HomeMood.picks || _mood == HomeMood.forYou)
             _results(widget.picks)
+          else if (widget.scene.queryFor(_mood) == null)
+            _localSetup()
           else
             FutureBuilder<List<Song>>(
-              key: ValueKey((_mood, widget.refreshCount)),
+              key: ValueKey(_cache[_mood]),
               future: _cache[_mood],
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
@@ -143,12 +202,14 @@ class _HomeRecommendationsState extends State<HomeRecommendations> {
                     Wrap(
                       children: [
                         TextButton(
-                          onPressed: () => _select(HomeMood.picks),
+                          onPressed: () => _select(HomeMood.forYou),
                           child: const Text('Back to picks'),
                         ),
                         TextButton(
                           onPressed: () => setState(() {
-                            _cache[_mood] = widget.loadMood(_mood);
+                            _cache.remove(_mood);
+                            _blend = null;
+                            _prepare();
                           }),
                           child: const Text('Retry'),
                         ),
@@ -162,6 +223,31 @@ class _HomeRecommendationsState extends State<HomeRecommendations> {
       ),
     );
   }
+
+  Widget _localSetup() => Column(
+    children: [
+      const SizedBox(height: 8),
+      Icon(_mood == HomeMood.location
+          ? Icons.place_outlined : Icons.cloud_outlined, color: Colors.white70),
+      const SizedBox(height: 10),
+      Text(
+        widget.scene.local
+            ? 'Local conditions are unavailable right now.'
+            : 'Enable weather and location in Soul recommendations for these picks.',
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: Colors.white70),
+      ),
+      Wrap(
+        alignment: WrapAlignment.center,
+        children: [
+          TextButton(onPressed: () => _select(HomeMood.time),
+              child: const Text('Use time instead')),
+          TextButton(onPressed: widget.onLocalSetup,
+              child: Text(widget.scene.local ? 'Retry' : 'Settings')),
+        ],
+      ),
+    ],
+  );
 
   Widget _results(List<Song> tracks) {
     if (tracks.isEmpty) return const SizedBox.shrink();

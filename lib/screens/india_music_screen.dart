@@ -16,6 +16,7 @@ import '../services/recommendation_copy.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/home_recommendations.dart';
+import '../widgets/listening_context_settings.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
@@ -208,6 +209,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   var _signedIn = false;
   late bool _personalized;
   var _refreshCount = 0;
+  late HomeScene _scene;
   List<Song> _offlineLocalSongs = const [];
 
   @override
@@ -216,6 +218,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _artists = _recommendationArtists();
     _signedIn = _auth.isSignedIn;
     _personalized = _player.personalizedRecommendations;
+    _scene = _readScene();
     final cached = _memoryShelves;
     final savedAt = _memorySavedAt;
     final matchesPreferences = _memorySignedIn == _signedIn &&
@@ -233,6 +236,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     WeatherAtmosphere.instance.addListener(_onWeatherChanged);
     RecommendationCopy.instance.addListener(_copyChanged);
     _lifecycle = AppLifecycleListener(onResume: () {
+      _syncScene();
       unawaited(WeatherAtmosphere.instance.refresh());
     });
     _shelves.then((_) {
@@ -311,6 +315,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   void _updateRecommendations() {
+    if (_scene.dataSaver != _player.dataSaverMode) _syncScene();
     final sig = (
       _player.personalizedRecommendations,
       _player.history.length,
@@ -344,6 +349,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   void _onWeatherChanged() {
+    _syncScene();
     final weather = WeatherAtmosphere.instance.effectiveWeather();
     final context = weather == null
         ? null
@@ -541,6 +547,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   void _contextChanged() {
     if (!mounted) return;
+    _syncScene();
     if (!_listeningContext.enabled) {
       _contextRequest++;
       if (_contextShelf != null) setState(() => _contextShelf = null);
@@ -946,7 +953,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                       if (shelves != null && _hasMusic(shelves))
                         HomeRecommendations(
                           key: ValueKey((_signedIn, _personalized)),
+                          scene: _scene,
+                          onLocalSetup: _setupLocalPicks,
                           picks: _quickPicks(shelves),
+                          quickPicks: _rank([shelves.quickPicks]),
                           refreshCount: _refreshCount,
                           loadMood: _loadMood,
                           onRefresh: () => _refresh(rotate: true),
@@ -1025,7 +1035,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<Song> _rank(List<List<YouTubeVideoItem>> sources) {
     return homeRecommendations(
       sources,
-      preferredArtists: _personalized ? _artists : const [],
+      preferredArtists: _personalized
+          ? [..._artists, if (_scene.automatic) ..._listeningContext.preferredArtists]
+          : const [],
       recentlyPlayed: _personalized
           ? _player.history.take(12).map((song) => song.youtubeVideoId).toSet()
           : const {},
@@ -1043,10 +1055,53 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
         for (final shelf in shelves.ytmHome.take(3)) shelf.items,
       ]);
 
+  HomeScene _readScene() {
+    final sky = WeatherAtmosphere.instance;
+    return homeScene(
+      now: DateTime.now(),
+      automatic: _listeningContext.enabled,
+      useLocation: _listeningContext.useLocation,
+      dataSaver: _player.dataSaverMode,
+      weather: sky.locationActive ? sky.liveWeather : null,
+    );
+  }
+
+  void _syncScene() {
+    if (!mounted) return;
+    final next = _readScene();
+    if (_scene == next) return;
+    setState(() {
+      if (_scene.local != next.local || _scene.automatic != next.automatic) {
+        _contextRequest++;
+        _contextShelf = null;
+        _contextSeedTime = null;
+      }
+      _scene = next;
+    });
+  }
+
+  Future<void> _setupLocalPicks() async {
+    if (!_scene.local) {
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (_) => const SafeArea(
+          child: SingleChildScrollView(child: ListeningContextSettings()),
+        ),
+      );
+    }
+    if (!mounted || !_listeningContext.enabled || !_listeningContext.useLocation) return;
+    await WeatherAtmosphere.instance.refresh(force: true);
+  }
+
   Future<List<Song>> _loadMood(HomeMood mood) async {
+    final query = _scene.queryFor(mood);
+    if (query == null) return const [];
     final results = await Future.wait([
-      _catalog.searchCatalog(mood.query),
-      if (!_player.dataSaverMode) _catalog.searchCatalog(mood.alternate),
+      _catalog.searchCatalog(query),
+      if (!_scene.dataSaver && mood.alternate.isNotEmpty)
+        _catalog.searchCatalog(mood.alternate),
     ]);
     if (!mounted) return const [];
     return _rank([for (final result in results) result.items]);

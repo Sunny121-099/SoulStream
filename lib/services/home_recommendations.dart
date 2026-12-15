@@ -1,7 +1,13 @@
 import '../models/song.dart';
+import '../models/weather_mood.dart';
+import 'soul_ai_service.dart';
 import 'youtube_api_service.dart';
 
 enum HomeMood {
+  forYou('For You', '', ''),
+  location('Location', '', ''),
+  weather('Weather', '', ''),
+  time('Time', '', ''),
   picks('Quick Picks', '', ''),
   romance('Romance', 'romantic love songs', 'Bollywood love songs'),
   feelGood('Feel good', 'feel good pop hits', 'happy Indian songs'),
@@ -17,6 +23,90 @@ enum HomeMood {
   final String label;
   final String query;
   final String alternate;
+}
+
+// Use value equality so a clock tick doesn't reload an unchanged time slot.
+typedef HomeScene = ({
+  bool automatic,
+  bool local,
+  bool dataSaver,
+  String period,
+  String timeQuery,
+  String? place,
+  String? locationQuery,
+  String? sky,
+  String? weatherQuery,
+});
+
+HomeScene homeScene({
+  required DateTime now,
+  required bool automatic,
+  required bool useLocation,
+  required bool dataSaver,
+  WeatherData? weather,
+}) {
+  final local = automatic && useLocation;
+  final live = local && weather?.isFallback == false ? weather : null;
+  // The shared Soul planner needs a weather object even for its clock-only
+  // section. Never display or search a location/forecast from a fallback.
+  final input = live ?? WeatherData.fromWmoCode(
+    temperature: 22, code: 0, cityName: '', now: now, isFallback: true,
+  );
+  final plan = SoulAiService.instance.buildContextualPlan(
+    weather: input,
+    clock: now,
+    effect: input.effectType(now),
+    favoriteArtists: const [],
+    topTrackTitles: const [],
+  );
+  return (
+    automatic: automatic,
+    local: local,
+    dataSaver: dataSaver,
+    period: WeatherData.fineTimeSlot(now),
+    timeQuery: plan.timeSection.query,
+    place: live?.placeType.label,
+    locationQuery: live == null ? null : plan.locationSection.query,
+    sky: live == null ? null : plan.weatherTimeSection.title,
+    weatherQuery: live == null ? null : plan.weatherTimeSection.query,
+  );
+}
+
+extension HomeSceneFilters on HomeScene {
+  List<HomeMood> get sources => [
+    if (automatic) HomeMood.time,
+    if (!dataSaver && locationQuery != null) HomeMood.location,
+    if (!dataSaver && weatherQuery != null) HomeMood.weather,
+  ];
+
+  String? queryFor(HomeMood mood) => switch (mood) {
+    HomeMood.time => timeQuery,
+    HomeMood.weather => weatherQuery,
+    HomeMood.location => locationQuery,
+    HomeMood.forYou || HomeMood.picks => null,
+    _ => mood.query,
+  };
+
+  String? captionFor(HomeMood mood) => switch (mood) {
+    HomeMood.forYou when automatic => [
+      if (!dataSaver && sky != null) sky! else period,
+      if (!dataSaver && place != null) place!,
+    ].join(' • '),
+    HomeMood.location => place,
+    HomeMood.weather => sky,
+    HomeMood.time => period,
+    _ => null,
+  };
+}
+
+/// Keep the existing Home feed available while individual searches load.
+/// All groups are already ranked, so preserve their order within the mix.
+List<Song> blendHomePicks(List<Song> picks, List<List<Song>> sections) {
+  if (sections.every((songs) => songs.isEmpty)) return picks;
+  return homeRecommendations([
+    for (final group in [picks, ...sections])
+      group.map(YouTubeVideoItem.fromSong).toList(),
+  ]);
 }
 
 /// Rotate within each source so a large history cannot crowd out discovery.
