@@ -101,4 +101,4 @@ class LocalAudioService {
       return const LocalAudioScanResult();
     }
   }
-  
+}  
