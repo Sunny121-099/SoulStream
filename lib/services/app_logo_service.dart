@@ -103,28 +103,33 @@ class AppLogoService {
 class SoulStreamLogoIcon extends StatelessWidget {
   final SoulStreamLogoOption option;
   final double size;
+  final bool showBackdrop;
 
   const SoulStreamLogoIcon({
     super.key,
     required this.option,
     this.size = 64,
+    this.showBackdrop = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    final mark = CustomPaint(
+      size: Size.square(size),
+      painter: _SoulStreamLogoPainter(option, showBackdrop),
+    );
+    if (!showBackdrop) return mark;
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.24),
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _SoulStreamLogoPainter(option),
-      ),
+      child: mark,
     );
   }
 }
 
 class _SoulStreamLogoPainter extends CustomPainter {
   final SoulStreamLogoOption option;
-  _SoulStreamLogoPainter(this.option);
+  final bool showBackdrop;
+  _SoulStreamLogoPainter(this.option, this.showBackdrop);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -132,10 +137,12 @@ class _SoulStreamLogoPainter extends CustomPainter {
     canvas.save();
     canvas.scale(s, s);
 
-    canvas.drawRect(
-      const Rect.fromLTWH(0, 0, 512, 512),
-      Paint()..color = option.bgColor,
-    );
+    if (showBackdrop) {
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 512, 512),
+        Paint()..color = option.bgColor,
+      );
+    }
 
     final bandPaint = Paint()
       ..color = option.headphoneColor
@@ -198,7 +205,7 @@ class _SoulStreamLogoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SoulStreamLogoPainter oldDelegate) =>
-      oldDelegate.option.id != option.id;
+      oldDelegate.option != option || oldDelegate.showBackdrop != showBackdrop;
 }
 
 class AppLogoPickerSection extends StatelessWidget {

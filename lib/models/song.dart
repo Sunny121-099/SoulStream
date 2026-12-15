@@ -4,6 +4,8 @@ class Song {
   final String title;
   final String artist;
   final String album;
+  final String albumId;
+  final String artistId;
   final String imageUrl;
   final String audioUrl;
   final Duration duration;
@@ -20,6 +22,8 @@ class Song {
     required this.title,
     required this.artist,
     required this.album,
+    this.albumId = '',
+    this.artistId = '',
     required this.imageUrl,
     required this.audioUrl,
     required this.duration,
@@ -61,6 +65,8 @@ class Song {
         'title': title,
         'artist': artist,
         'album': album,
+        if (albumId.isNotEmpty) 'albumId': albumId,
+        if (artistId.isNotEmpty) 'artistId': artistId,
         'imageUrl': imageUrl,
         'audioUrl': audioUrl,
         'duration': duration.inMilliseconds,
@@ -78,6 +84,8 @@ class Song {
         title: (json['title'] ?? 'Unknown Title').toString(),
         artist: (json['artist'] ?? 'Unknown Artist').toString(),
         album: (json['album'] ?? '').toString(),
+        albumId: (json['albumId'] ?? '').toString(),
+        artistId: (json['artistId'] ?? '').toString(),
         imageUrl: (json['imageUrl'] ?? '').toString(),
         audioUrl: (json['audioUrl'] ?? '').toString(),
         duration:

@@ -1,12 +1,32 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
+
 import 'package:flutter/foundation.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart' show YoutubeExplode;
+
+import 'youtube_public_client.dart';
+
+part 'lyrics_formats.dart';
+part 'lyrics_providers.dart';
 
 enum LyricsProvider {
-  lyricsPlus('LyricsPlus', 'Syllable by syllable, word-level timings'),
-  lrclibExact('LRCLIB', 'Exact track match, synced and plain lyrics'),
-  lrclibSearch('LRCLIB Search', 'Fuzzy search fallback across catalogue');
+  lrcRed('lrc.red', 'Recording match • syllable and word timings'),
+  biniLyrics('BiniLyrics', 'Apple timings matched to the recording'),
+  betterLyrics('BetterLyrics', 'Word timing from the Better Lyrics catalogue'),
+  portato('BetterLyrics Portato', 'QQ Music karaoke timings'),
+  lyricsPlus('LyricsPlus', 'Syllable timing from community mirrors'),
+  unison('Unison', 'Lyrics contributed by listeners'),
+  youtubeCaptions('YouTube captions', 'Captions for the exact video'),
+  youtubeMusic('YouTube Music', 'Lyrics tab for the playing video'),
+  kugou('KuGou', 'Line timing across languages'),
+  lrclib('LRCLIB', 'Line timing by track or catalogue search'),
+  genius('Genius', 'Plain text fallback from song pages');
 
   final String label;
   final String subtitle;
@@ -35,31 +55,29 @@ class LyricsSourcesConfig extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedOrder = prefs.getStringList(_orderKey);
-      if (savedOrder != null && savedOrder.isNotEmpty) {
-        final parsed = <LyricsProvider>[];
-        for (final name in savedOrder) {
-          for (final p in LyricsProvider.values) {
-            if (p.name == name && !parsed.contains(p)) {
-              parsed.add(p);
-            }
-          }
+      final savedEnabled = prefs.getStringList(_enabledKey);
+      LyricsProvider? parse(String name) {
+        if (name == 'lrclibExact' || name == 'lrclibSearch') {
+          return LyricsProvider.lrclib;
         }
         for (final p in LyricsProvider.values) {
-          if (!parsed.contains(p)) parsed.add(p);
+          if (p.name == name) return p;
         }
-        _order = parsed;
+        return null;
       }
 
-      final savedEnabled = prefs.getStringList(_enabledKey);
-      if (savedEnabled != null) {
-        final parsed = <LyricsProvider>{};
-        for (final name in savedEnabled) {
-          for (final p in LyricsProvider.values) {
-            if (p.name == name) parsed.add(p);
-          }
-        }
-        _enabled = parsed;
+      // Respect explicit choices, including a user disabling all sources.
+      _order = {
+        ...?savedOrder?.map(parse).whereType<LyricsProvider>(),
+        ...LyricsProvider.values,
+      }.toList();
+      _enabled = savedEnabled == null
+          ? Set.of(LyricsProvider.values)
+          : savedEnabled.map(parse).whereType<LyricsProvider>().toSet();
+      if (_enabled.isNotEmpty && savedOrder != null) {
+        _enabled.addAll(_order.where((p) => !savedOrder.map(parse).contains(p)));
       }
+      LyricsService.clearCache();
 
       _prioritizeSyllable = prefs.getBool(_prioritizeSyllableKey) ?? true;
       notifyListeners();
@@ -134,11 +152,13 @@ class LyricLine {
   final Duration timestamp;
   final String text;
   final List<LyricWord> words;
+  final String? speaker;
 
   const LyricLine({
     required this.timestamp,
     required this.text,
     this.words = const [],
+    this.speaker,
   });
 }
 
@@ -146,148 +166,151 @@ class LyricsResult {
   final List<LyricLine> syncedLines;
   final String plainLyrics;
   final bool isSynced;
+  final LyricsProvider? provider;
+  final String credit;
+  final Uri? link;
+  final Uri? authorLink;
+
+  bool get hasWords => syncedLines.any((line) => line.words.length > 1);
+  LyricsResult attributed(LyricsProvider source, {String? by, Uri? url, Uri? author}) =>
+      LyricsResult(
+        syncedLines: syncedLines,
+        plainLyrics: plainLyrics,
+        isSynced: isSynced,
+        provider: source,
+        credit: by ?? credit,
+        link: url ?? link,
+        authorLink: author ?? authorLink,
+      );
 
   const LyricsResult({
     this.syncedLines = const [],
     this.plainLyrics = '',
     this.isSynced = false,
+    this.provider,
+    this.credit = '',
+    this.link,
+    this.authorLink,
   });
 
   bool get isEmpty => syncedLines.isEmpty && plainLyrics.trim().isEmpty;
 }
 
-/// Fetches timed lyrics from LyricsPlus with LRCLIB as a fallback.
-class LyricsService {
-  static final Map<String, LyricsResult> _cache = {};
+typedef _Track = ({String title, String artist, String album, int seconds, String videoId});
+typedef CaptionLookup = Future<LyricsResult> Function(String videoId);
+typedef MusicLookup = Future<http.Response> Function(String endpoint, Map<String, Object?> fields);
 
-  static void clearCache() => _cache.clear();
+class LyricsService {
+  LyricsService({this.client, this.captions, this.music});
+
+  final http.Client? client;
+  final CaptionLookup? captions;
+  final MusicLookup? music;
+  static final _cache = <(_Track, LyricsProvider?), LyricsResult>{};
+  static int _revision = 0;
+  int _request = 0;
+  http.Client? _active;
+
+  static void clearCache() {
+    _revision++;
+    _cache.clear();
+  }
+
+  void cancel() {
+    _request++;
+    _active?.close();
+    _active = null;
+  }
 
   Future<LyricsResult> fetchLyrics({
     required String title,
     required String artist,
     String album = '',
     Duration duration = Duration.zero,
+    String videoId = '',
+    LyricsProvider? only,
+    bool refresh = false,
   }) async {
-    final key = '${title.toLowerCase()}::${artist.toLowerCase()}'
-        '::${album.toLowerCase()}::${duration.inSeconds}';
-    final cached = _cache[key];
-    if (cached != null) return cached;
-
+    cancel();
+    final track = (
+      title: title.trim(),
+      artist: artist.trim(),
+      album: album.trim(),
+      seconds: (duration.inMilliseconds / 1000).round(),
+      videoId: RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId) ? videoId : '',
+    );
+    final key = (track, only);
     final config = LyricsSourcesConfig.instance;
-    LyricsResult? fallback;
-
-    for (final provider in config.order) {
-      if (!config.enabled.contains(provider)) continue;
-
-      LyricsResult result;
-      switch (provider) {
-        case LyricsProvider.lyricsPlus:
-          result = await _fetchLyricsPlus(
-            title: title,
-            artist: artist,
-            album: album,
-            duration: duration,
-          );
-        case LyricsProvider.lrclibExact:
-          result = await _fetchLrclibExact(title: title, artist: artist);
-        case LyricsProvider.lrclibSearch:
-          result = await _fetchLrclibSearch(title: title, artist: artist);
+    final eligible = config.order.where((p) {
+      if (!config.isEnabled(p) || (only != null && p != only)) return false;
+      if (p == LyricsProvider.youtubeCaptions || p == LyricsProvider.youtubeMusic) {
+        return track.videoId.isNotEmpty;
       }
+      return track.title.isNotEmpty && track.artist.isNotEmpty;
+    }).toList();
+    if (eligible.isEmpty) return const LyricsResult();
+    final cached = _cache[key];
+    if (!refresh && cached != null) return cached;
 
-      if (result.isEmpty) continue;
-      final hasWords = result.syncedLines.any((l) => l.words.isNotEmpty);
-      if (!config.prioritizeSyllable || hasWords) {
-        return _cache[key] = result;
+    final id = _request;
+    final revision = _revision;
+    final local = client ?? (_active = http.Client());
+    final sources = _LyricsSources(local, track, captions, music);
+    final preferWords = config.prioritizeSyllable;
+    Future<LyricsResult> lookup(LyricsProvider source) async {
+      try {
+        final result = await sources.get(source).timeout(const Duration(seconds: 4));
+        return result.attributed(source);
+      } catch (_) {
+        // A missing track, malformed document or unavailable mirror is a miss.
+        return const LyricsResult();
       }
-      fallback ??= result;
     }
 
-    if (fallback != null) {
-      return _cache[key] = fallback;
+    LyricsResult remember(LyricsResult result) {
+      if (!result.isEmpty && id == _request && revision == _revision) {
+        if (_cache.length >= 80) _cache.remove(_cache.keys.first);
+        _cache[key] = result;
+      }
+      return result;
     }
 
-    return const LyricsResult();
-  }
-
-  Future<LyricsResult> _fetchLyricsPlus({
-    required String title,
-    required String artist,
-    String album = '',
-    Duration duration = Duration.zero,
-  }) async {
     try {
-      final uri = Uri.https('lyricsplus.prjktla.my.id', '/v2/lyrics/get', {
-        'title': title,
-        'artist': artist,
-        if (album.isNotEmpty) 'album': album,
-        if (duration > Duration.zero)
-          'duration': (duration.inMilliseconds / 1000).toString(),
-      });
-      final response = await http.get(uri).timeout(const Duration(seconds: 4));
-      if (response.statusCode == 200) {
-        return parseLyricsPlus(jsonDecode(response.body));
-      }
-    } catch (_) {}
-    return const LyricsResult();
-  }
-
-  Future<LyricsResult> _fetchLrclibExact({
-    required String title,
-    required String artist,
-  }) async {
-    try {
-      final exactUri = Uri.https('lrclib.net', '/api/get', {
-        'track_name': title,
-        'artist_name': artist,
-      });
-      final resp = await http
-          .get(exactUri, headers: {'User-Agent': 'SoulStream/1.0'})
-          .timeout(const Duration(seconds: 6));
-
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        return _fromApiMap(data);
-      }
-    } catch (_) {}
-    return const LyricsResult();
-  }
-
-  Future<LyricsResult> _fetchLrclibSearch({
-    required String title,
-    required String artist,
-  }) async {
-    try {
-      final searchUri = Uri.https('lrclib.net', '/api/search', {
-        'q': '$title $artist',
-      });
-      final searchResp = await http
-          .get(searchUri, headers: {'User-Agent': 'SoulStream/1.0'})
-          .timeout(const Duration(seconds: 6));
-
-      if (searchResp.statusCode == 200) {
-        final list = jsonDecode(searchResp.body);
-        if (list is List && list.isNotEmpty) {
-          final first = Map<String, dynamic>.from(list.first as Map);
-          return _fromApiMap(first);
+      // Look ahead by at most two sources. Consume them in the user's order,
+      // independent of network speed. A plain fallback cannot outrank sync.
+      final pending = <LyricsProvider, Future<LyricsResult>>{};
+      var best = const LyricsResult();
+      for (final p in eligible) {
+        if (id != _request) return const LyricsResult();
+        if (best.isSynced && !_wordSource(p)) continue;
+        if (!best.isEmpty && p == LyricsProvider.genius) continue;
+        pending.putIfAbsent(p, () => lookup(p));
+        if (preferWords && p != LyricsProvider.genius) {
+          for (final next in eligible.skip(eligible.indexOf(p) + 1)) {
+            if (pending.length >= 3 || next == LyricsProvider.genius) break;
+            if (!best.isSynced || _wordSource(next)) {
+              pending.putIfAbsent(next, () => lookup(next));
+            }
+          }
         }
+        final result = await pending.remove(p)!;
+        if (id != _request) return const LyricsResult();
+        if (result.isEmpty) continue;
+        if (!preferWords || result.hasWords) return remember(result);
+        if (best.isEmpty || (!best.isSynced && result.isSynced)) best = result;
       }
-    } catch (_) {}
-    return const LyricsResult();
+      return remember(best);
+    } finally {
+      if (client == null) local.close();
+      if (_request == id) _active = null;
+    }
   }
 
-  LyricsResult _fromApiMap(Map<String, dynamic> data) {
-    final syncedRaw = (data['syncedLyrics'] ?? '').toString();
-    final plainRaw = (data['plainLyrics'] ?? '').toString();
-    final lines = parseLrc(syncedRaw);
-    if (lines.isNotEmpty) {
-      return LyricsResult(
-        syncedLines: lines,
-        plainLyrics: plainRaw,
-        isSynced: true,
-      );
-    }
-    return LyricsResult(plainLyrics: plainRaw, isSynced: false);
-  }
+  static bool _wordSource(LyricsProvider p) =>
+      p == LyricsProvider.lrcRed || p == LyricsProvider.biniLyrics ||
+      p == LyricsProvider.betterLyrics || p == LyricsProvider.portato ||
+      p == LyricsProvider.lyricsPlus || p == LyricsProvider.unison;
+
 
   /// LyricsPlus v2 line and word offsets are absolute milliseconds.
   static LyricsResult parseLyricsPlus(Object? data) {

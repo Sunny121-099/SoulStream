@@ -1,0 +1,183 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soulstream/services/lyrics_service.dart';
+
+const video = 'a0123456789';
+const xml = '<tt><body><div><p begin="0:01.2">'
+    '<span begin="00:00:01.200">Blue</span> '
+    '<span begin="1.75s">sky</span></p></div></body></tt>';
+const lrc = '[00:01.20]Blue sky';
+const isrc = 'XYABC1200001';
+
+http.Response json(Object data) => http.Response(jsonEncode(data), 200,
+    headers: {'Content-Type': 'application/json; charset=utf-8'});
+
+Future<LyricsResult> load(LyricsService service, {LyricsProvider? only, String id = video}) =>
+    service.fetchLyrics(title: 'Clouds', artist: 'Cloud artist', album: 'Sky',
+      duration: const Duration(seconds: 172), videoId: id, only: only);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final config = LyricsSourcesConfig.instance;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await config.init();
+  });
+
+  test('All eleven sources are selectable and legacy settings migrate', () async {
+    expect(config.enabled, hasLength(11));
+    SharedPreferences.setMockInitialValues({
+      'lyrics_sources_order_v1': ['lrclibSearch','lrclibExact','lyricsPlus'],
+      'lyrics_sources_enabled_v1': ['lrclibSearch'],
+    });
+    await config.init();
+    expect(config.order.first, LyricsProvider.lrclib);
+    expect(config.order.toSet(), hasLength(11));
+    expect(config.enabled, isNot(contains(LyricsProvider.lyricsPlus)));
+    expect(config.enabled, contains(LyricsProvider.biniLyrics));
+  });
+
+  for (final provider in LyricsProvider.values) {
+    test('Decodes ${provider.label} into player lyrics', () async {
+      final requests = <Uri>[];
+      String? captionId;
+      String? tabId;
+      final service = LyricsService(
+        client: MockClient((req) async {
+          final url = req.url;
+          requests.add(url);
+          switch (url.host) {
+            case 'lrc.red':
+              if (url.path == '/s/$isrc.ttml') return http.Response(xml, 200);
+              return json({'hits': [
+                {'isrc': 'BADAA1234567','artist':'Another','title':'Clouds','duration':172},
+                {'isrc': isrc,'artist':'Cloud artist','title':'Clouds','duration':172},
+              ]});
+            case 'lyrics-api.binimum.org':
+              return json({'results': [
+                {'lyricsUrl':'https://lrc.red/s/$isrc.ttml','duration':172,'timing_type':'word'},
+              ]});
+            case 'api.betterlyrics.org':
+              return json({'ttml':xml});
+            case 'lyrics-api.boidu.dev':
+              return json({'lyrics':'<QrcInfos><Lyric_1 LyricContent="[1200,800]Blue (1200,550)sky(1750,250)"/></QrcInfos>'});
+            case 'lyricsplus.binimum.org':
+              return http.Response('offline', 503);
+            case 'lyricsplus.prjktla.my.id':
+              return json({'lyrics': [
+                {'time':1200, 'text':'Blue sky', 'syllabus': [
+                  {'text':'Blue ','time':1200}, {'text':'sky','time':1750},
+                ]},
+              ]});
+            case 'unison.betterlyrics.org':
+              return json({'success':true, 'data': {
+                'lyrics':xml,'format':'ttml','videoId':video,
+                'submitter':{'displayName':'Curator','keyId':'abc'},
+              }});
+            case 'lyrics.kugou.com':
+              if (url.path == '/search') {
+                return json({'candidates':[
+                  {'id':'7','accesskey':'example','song':'Clouds','singer':'Cloud artist','duration':172000},
+                ]});
+              }
+              return json({'content':base64Encode(utf8.encode(lrc))});
+            case 'lrclib.net':
+              if (url.path == '/api/get') return http.Response('',404);
+              return json([
+                {'trackName':'Clouds','artistName':'Other','syncedLyrics':'[00:01]Other'},
+                {'trackName':'Clouds','artistName':'Cloud artist','syncedLyrics':lrc},
+              ]);
+            case 'genius.com':
+              if (url.path.endsWith('-lyrics')) {
+                return http.Response('<div data-lyrics-container="true">Blue <a>sky</a><br>Clouds</div>',200);
+              }
+              return json({'response':{'sections':[{'hits':[{'result':{
+                'title':'Clouds','primary_artist':{'name':'Cloud artist'},
+                'url':'https://genius.com/Cloud-artist-clouds-lyrics',
+              }}]}]}});
+          }
+          return http.Response('',404);
+        }),
+        captions: (id) async {
+          captionId = id;
+          return LyricsResult(isSynced:true, syncedLines:LyricsService.parseLrc(lrc));
+        },
+        music: (path,fields) async {
+          if (path == 'next') {
+            captionId = fields['videoId'] as String;
+            return json({'tabs':[
+              {'tabRenderer':{'title':'Related','endpoint':{'browseEndpoint':{'browseId':'XYZ'}}}},
+              {'tabRenderer':{'title':'Lyrics','endpoint':{'browseEndpoint':{'browseId':'MPLY123'}}}},
+            ]});
+          }
+          tabId = fields['browseId'] as String;
+          return json({'timedLyricsData':[
+            {'lyricLine':'Blue sky','cueRange':{'startTimeMilliseconds':'1200'}},
+          ]});
+        },
+      );
+      final result = await load(service, only: provider);
+      expect(result.provider, provider);
+      if (provider == LyricsProvider.genius) {
+        expect(result.plainLyrics,'Blue sky\nClouds');
+        expect(result.isSynced,isFalse);
+        return;
+      }
+      expect(result.syncedLines.single.text,'Blue sky');
+      expect(result.syncedLines.single.timestamp.inMilliseconds,1200);
+      if (provider.index < 6) {
+        expect(result.syncedLines.single.words.last.timestamp.inMilliseconds,1750);
+      }
+      if (provider == LyricsProvider.unison) {
+        expect(result.credit,'Curator');
+        expect(result.authorLink?.path,'/curator/abc');
+      }
+      if (provider == LyricsProvider.betterLyrics) {
+        expect(requests.single.queryParameters,{'s':'Clouds','a':'Cloud artist','al':'Sky','d':'172'});
+      }
+      if (provider == LyricsProvider.youtubeMusic) expect(tabId,'MPLY123');
+      if (provider == LyricsProvider.youtubeMusic || provider == LyricsProvider.youtubeCaptions) {
+        expect(captionId,video);
+        expect(requests,isEmpty);
+      }
+    });
+  }
+
+  test('Video cache separates two different recordings and refuses missing IDs', () async {
+    final calls = <String>[];
+    final service = LyricsService(captions: (id) async {
+      calls.add(id);
+      return LyricsResult(plainLyrics:id);
+    });
+    for (final id in [video,video,'b0123456789','']) {
+      final lyrics = await load(service, only: LyricsProvider.youtubeCaptions, id:id);
+      expect(lyrics.plainLyrics,id);
+    }
+    expect(calls, [video,'b0123456789']);
+  });
+
+  test('Prefer timing, respect disabled sources and clear stale cache', () async {
+    final service = LyricsService(client: MockClient((r) async {
+      if (r.url.host == 'lrc.red') return http.Response('invalid',200);
+      if (r.url.host == 'api.betterlyrics.org') return json({'ttml':xml});
+      if (r.url.host == 'unison.betterlyrics.org') {
+        return json({'data':{'lyrics':'Plain','format':'plain'}});
+      }
+      if (r.url.host == 'lrclib.net') return json({'syncedLyrics':lrc});
+      return http.Response('',404);
+    }));
+    expect((await load(service,id:'')).provider,LyricsProvider.betterLyrics);
+    await config.toggle(LyricsProvider.betterLyrics);
+    expect((await load(service,id:'')).provider,LyricsProvider.lrclib);
+    await config.setPrioritizeSyllable(false);
+    expect((await load(service,id:'')).provider,LyricsProvider.unison);
+    for (final p in config.enabled.toList()) {
+      await config.toggle(p);
+    }
+    expect((await load(service,id:'')).isEmpty,isTrue);
+  });
+}

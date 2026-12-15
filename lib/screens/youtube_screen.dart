@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
+import '../services/music_request_order.dart';
+import '../widgets/lyrics_credit.dart';
+import 'catalog_screen.dart';
 import '../services/listening_context.dart';
 import '../services/player_manager.dart';
 import '../widgets/humming_search_dialog.dart';
@@ -47,7 +50,42 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   bool _hasSearchError = false;
   String? _statusMessage;
   SoulSearchMode _searchMode = SoulSearchMode.song;
+  CatalogKind? _directory;
+  List<CatalogEntry> _entries = [];
   Timer? _searchDebounce;
+
+  Future<void> _loadEntries(String query, int version) async {
+    final kind = _directory;
+    try {
+      final items = await _apiService.searchEntries(query, kind ?? CatalogKind.artist);
+      if (!mounted || version != _searchVersion) return;
+      setState(() {
+        _entries = kind == null ? items.take(3).toList() : items;
+        if (kind != null) {
+          _isSearching = false;
+          _statusMessage = items.isEmpty ? 'No matches found.' : null;
+        } else if (items.isNotEmpty && _results.isEmpty) {
+          _statusMessage = null;
+          _hasSearchError = false;
+        }
+      });
+    } catch (_) {
+      if (!mounted || version != _searchVersion || kind == null) return;
+      setState(() {
+        _isSearching = false;
+        _hasSearchError = true;
+        _statusMessage = 'Could not load results.';
+      });
+    }
+  }
+
+  Widget _filter(String label, SoulSearchMode mode, [CatalogKind? kind]) =>
+      Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+        showCheckmark: false,
+        selected: _searchMode == mode && _directory == kind,
+        label: Text(label),
+        onSelected: (_) => _chooseMode(mode, kind),
+      ));
   YouTubeVideoItem? _activeVideo;
   List<String> _querySuggestions = [];
   List<YouTubeVideoItem> _trackSuggestions = [];
@@ -62,18 +100,27 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     _loadStoredSettings();
   }
 
-  void _chooseMode(SoulSearchMode mode) {
-    if (mode == _searchMode) return;
+  void _chooseMode(SoulSearchMode mode, [CatalogKind? kind]) {
+    if (mode == _searchMode && kind == _directory) return;
     _searchDebounce?.cancel();
     _searchVersion++;
     setState(() {
       _searchMode = mode;
+      _directory = kind;
+      _querySuggestions = [];
+      _trackSuggestions = [];
       _isSearching = false;
       _showSuggestions = false;
       _statusMessage = null;
       _hasSearchError = false;
       _results = [];
+      _entries = [];
     });
+    if (mode == SoulSearchMode.song && _inputController.text.trim().isNotEmpty) {
+      _onQueryChanged(_inputController.text);
+    } else {
+      widget.searchFocus?.requestFocus();
+    }
   }
 
   YoutubePlayerController _ensureYtController() {
@@ -93,6 +140,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
   @override
   void dispose() {
+    _lyricsService.cancel();
     _searchDebounce?.cancel();
     widget.searchRequest?.removeListener(_onSearchRequest);
     _playerManager.removeListener(_onPlayerManagerChanged);
@@ -104,6 +152,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   void _onSearchRequest() {
     final query = widget.searchRequest?.value;
     if (query == null) return;
+    _directory = null;
+    _searchMode = SoulSearchMode.song;
     _inputController.text = query;
     _handleSubmit(query);
   }
@@ -144,12 +194,14 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     setState(() {
       _activeVideo = item;
       _lyrics = const LyricsResult();
-      _isLoadingLyrics = _showLyrics;
+      _isLoadingLyrics = true;
     });
 
     await ytController.loadVideoById(videoId: item.videoId);
 
+    if (!mounted || _activeVideo?.videoId != item.videoId) return;
     final lyrics = await _lyricsService.fetchLyrics(
+      videoId: item.videoId, album: item.album, duration: item.duration,
       title: item.title,
       artist: item.channelTitle,
     );
@@ -173,6 +225,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         _querySuggestions = [];
         _trackSuggestions = [];
         _results = [];
+        _entries = [];
         _hasSearchError = false;
         _statusMessage = null;
       });
@@ -185,30 +238,43 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       return;
     }
     setState(() {
-      _showSuggestions = true;
+      _entries = [];
+      _querySuggestions = [];
+      _trackSuggestions = [];
+      _results = [];
+      _showSuggestions = _directory == null;
       _showLyrics = false;
-      _isSearching = _results.isEmpty;
+      _isSearching = true;
       _hasSearchError = false;
       _statusMessage = null;
     });
 
     _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
-      final results = await Future.wait([
-        _apiService.searchSuggestions(input),
-        _apiService.searchCatalog(input),
-      ]);
-      if (!mounted || version != _searchVersion) return;
-      final suggestions = results[0] as YouTubeSuggestionsResult;
-      final searchResult = results[1] as YouTubeSearchResult;
-      setState(() {
-        _isSearching = false;
-        _querySuggestions = suggestions.queries;
-        _trackSuggestions = suggestions.tracks;
-        _results = searchResult.items;
-        _hasSearchError =
-            searchResult.items.isEmpty && searchResult.error != null;
-        _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
-      });
+      if (_directory != null) {
+        await _loadEntries(input, version);
+        return;
+      }
+      publishSongSearch<YouTubeSearchResult, YouTubeSuggestionsResult>(
+        searchSongs: () => _apiService.searchCatalog(input),
+        searchSuggestions: () => _apiService.searchSuggestions(input),
+        isCurrent: () => mounted && version == _searchVersion,
+        onSongs: (result) {
+          setState(() {
+            _isSearching = false;
+            _results = result.items;
+            _hasSearchError =
+                result.items.isEmpty && _entries.isEmpty && result.error != null;
+            _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
+          });
+          if (input.length > 1) unawaited(_loadEntries(input, version));
+        },
+        onSuggestions: (suggestions) {
+          setState(() {
+            _querySuggestions = suggestions.queries;
+            _trackSuggestions = suggestions.tracks;
+          });
+        },
+      );
     });
   }
 
@@ -221,13 +287,19 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     final version = ++_searchVersion;
     setState(() {
       _isSearching = true;
+      _entries = [];
       _showSuggestions = false;
       _showLyrics = false;
       _hasSearchError = false;
       _statusMessage = null;
     });
 
+    if (_directory != null) {
+      await _loadEntries(input, version);
+      return;
+    }
     final mode = _searchMode;
+    if (mode == SoulSearchMode.song) unawaited(_loadEntries(input, version));
     final listening = ListeningContext.instance;
     final artists = <String>{
       if (_playerManager.personalizedRecommendations) ...[
@@ -252,10 +324,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       _isSearching = false;
       _results = searchResult.items;
       _hasSearchError =
-          searchResult.items.isEmpty && searchResult.error != null;
+          searchResult.items.isEmpty && _entries.isEmpty && searchResult.error != null;
       _statusMessage = _hasSearchError
           ? ErrorHumor.nextFeedLine()
-          : (searchResult.items.isEmpty ? 'No matching songs found.' : null);
+          : (searchResult.items.isEmpty && _entries.isEmpty ? 'No matching songs found.' : null);
     });
   }
 
@@ -267,6 +339,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     );
     if (!mounted || query == null) return;
     setState(() {
+      _directory = null;
+      _entries = [];
       _searchMode = SoulSearchMode.song;
       _inputController.text = query;
     });
@@ -478,7 +552,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       onSubmitted: _handleSubmit,
                       decoration: InputDecoration(
                         hintText: switch (_searchMode) {
-                          SoulSearchMode.song => 'Artists, Songs, Lyrics and More',
+                          SoulSearchMode.song => switch (_directory) {
+                            CatalogKind.artist => 'Search artists',
+                            CatalogKind.album => 'Search albums',
+                            null => 'Songs, artists and albums',
+                          },
                           SoulSearchMode.activity => 'What are you doing?',
                           SoulSearchMode.mood => 'How are you feeling?',
                         },
@@ -506,6 +584,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                     _statusMessage = null;
                                     _hasSearchError = false;
                                     _results = [];
+                                    _entries = [];
                                   });
                                 },
                               )
@@ -537,17 +616,15 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                child: SegmentedButton<SoulSearchMode>(
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final mode in SoulSearchMode.values)
-                      ButtonSegment(value: mode, label: Text(mode.label)),
-                  ],
-                  selected: {_searchMode},
-                  onSelectionChanged: (selected) {
-                    _chooseMode(selected.single);
-                    widget.searchFocus?.requestFocus();
-                  },
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    _filter('Songs', SoulSearchMode.song),
+                    _filter('Artists', SoulSearchMode.song, CatalogKind.artist),
+                    _filter('Albums', SoulSearchMode.song, CatalogKind.album),
+                    _filter('Activity', SoulSearchMode.activity),
+                    _filter('Mood', SoulSearchMode.mood),
+                  ]),
                 ),
               ),
               if (_activeVideo != null && _ytController != null) ...[
@@ -655,12 +732,23 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                       ],
                     ),
                   ),
-                Expanded(
-                  child: _isSearching && _results.isEmpty && _querySuggestions.isEmpty
+                if (_directory != null)
+                  Expanded(child: _isSearching ? const Center(child: CircularProgressIndicator())
+                      : _hasSearchError ? Center(child: TextButton(
+                          onPressed: () => _handleSubmit(_inputController.text),
+                          child: const Text('Retry search')))
+                      : ListView(padding: const EdgeInsets.only(bottom: 185), children: [
+                          if (_inputController.text.trim().isEmpty)
+                            Center(child: Text(_directory == CatalogKind.artist ?
+                                'Search for an artist' : 'Search for an album')),
+                          for (final item in _entries) CatalogTile(item),
+                        ]))
+                else Expanded(
+                  child: _isSearching && _entries.isEmpty && _results.isEmpty && _querySuggestions.isEmpty
                       ? const Center(
                           child: CircularProgressIndicator(color: Colors.redAccent),
                         )
-                      : (_results.isEmpty &&
+                      : (_results.isEmpty && _entries.isEmpty &&
                               _querySuggestions.isEmpty &&
                               _trackSuggestions.isEmpty)
                           ? (_hasSearchError && _statusMessage != null
@@ -853,6 +941,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 100),
                               children: [
+                                if (_entries.isNotEmpty)
+                                  CatalogTile(_entries.first),
                                 if (_showSuggestions && _querySuggestions.isNotEmpty) ...[
                                   for (final suggestion in _querySuggestions.take(5))
                                     ListTile(
@@ -999,6 +1089,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              LyricsCredit(_lyrics),
               if (_lyrics.isSynced && _videoStateStream != null)
                 StreamBuilder<YoutubeVideoState>(
                   stream: _videoStateStream!,

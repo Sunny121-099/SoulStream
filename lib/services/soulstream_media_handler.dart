@@ -33,8 +33,13 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
       ));
     }
 
-    final processing = player.isLoadingTrack
-        ? AudioProcessingState.loading
+    final recovering = player.isLoadingTrack || player.isWaitingToRetry;
+    final keepSession = player.playbackWanted &&
+        (recovering || audio.processingState == ProcessingState.completed);
+    final playing = audio.playing || keepSession;
+    final processing = keepSession && !audio.playing
+        ? AudioProcessingState.buffering
+        : player.isLoadingTrack ? AudioProcessingState.loading
         : switch (audio.processingState) {
             ProcessingState.idle => AudioProcessingState.idle,
             ProcessingState.loading => AudioProcessingState.loading,
@@ -43,10 +48,10 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
             ProcessingState.completed => AudioProcessingState.completed,
           };
     final previous = player.currentIndex > 0;
-    final next = player.currentIndex + 1 < player.queue.length;
+    final next = player.currentIndex + 1 < player.queue.length || player.canExtendCurrentQueue;
     final state = Object.hash(
         key,
-        audio.playing,
+        playing,
         processing,
         audio.speed,
         previous,
@@ -57,7 +62,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
     _publishedState = state;
     final controls = [
       if (previous) MediaControl.skipToPrevious,
-      audio.playing ? MediaControl.pause : MediaControl.play,
+      playing ? MediaControl.pause : MediaControl.play,
       if (next) MediaControl.skipToNext,
     ];
     playbackState.add(PlaybackState(
@@ -66,8 +71,8 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
           List.generate(controls.length, (index) => index),
       systemActions: const {MediaAction.seek},
       processingState: processing,
-      playing: audio.playing,
-      updatePosition: audio.position,
+      playing: playing,
+      updatePosition: recovering ? player.positionListenable.value : audio.position,
       bufferedPosition: audio.bufferedPosition,
       speed: audio.speed,
     ));
@@ -75,7 +80,7 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> play() async {
-    if (!player.isPlaying) await player.togglePlayPause();
+    if (!player.isPlaying && !player.playbackWanted) await player.togglePlayPause();
   }
 
   @override

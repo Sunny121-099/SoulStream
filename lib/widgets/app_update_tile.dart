@@ -11,7 +11,9 @@ class AppUpdateTile extends StatelessWidget {
   const AppUpdateTile({super.key});
 
   static bool get available =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      !const bool.fromEnvironment('SOULSTREAM_PREVIEW') &&
+      defaultTargetPlatform == TargetPlatform.android;
 
   static bool _dialogOpen = false;
   static bool _checking = false;

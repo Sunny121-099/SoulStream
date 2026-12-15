@@ -7,6 +7,7 @@ import 'package:flutter/physics.dart';
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
+import 'home_refresh_music.dart';
 import 'soulstream_logo.dart';
 
 /// Shared state controller connecting an expandable [SoulRefreshWrapper]
@@ -120,6 +121,7 @@ class SoulRefreshWrapper extends StatefulWidget {
     this.dockMascotOnStart = false,
     this.storySubject = 'vibes',
     this.nonScrollableDrag = false,
+    this.musicNotes = false,
   });
 
   final Future<void> Function() onRefresh;
@@ -136,6 +138,9 @@ class SoulRefreshWrapper extends StatefulWidget {
   /// Enable direct vertical pointer drag when wrapping a non-scrollable child.
   final bool nonScrollableDrag;
 
+  /// Gather music notes around Soul instead of showing the orb mini-game.
+  final bool musicNotes;
+
   @override
   State<SoulRefreshWrapper> createState() => _SoulRefreshWrapperState();
 }
@@ -147,6 +152,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
 
   late final AnimationController _springController;
   late final AnimationController _ambientController;
+  late final AnimationController _musicReveal;
 
   final WeatherAtmosphere _atmosphere = WeatherAtmosphere.instance;
   final math.Random _rng = math.Random();
@@ -181,7 +187,12 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
       duration: const Duration(seconds: 4),
     )..addListener(_onAmbientTick);
 
-    _seedOrbs();
+    _musicReveal = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 430),
+    )..addListener(() => setState(() {}));
+
+    if (!widget.musicNotes) _seedOrbs();
   }
 
   @override
@@ -204,6 +215,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
     _hopTimer?.cancel();
     _springController.dispose();
     _ambientController.dispose();
+    _musicReveal.dispose();
     if (_ownsController) {
       _controller.dispose();
     }
@@ -240,6 +252,10 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
 
   void _onAmbientTick() {
     if (!mounted) return;
+    if (widget.musicNotes) {
+      setState(() {});
+      return;
+    }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final sec = nowMs / 1000.0;
     final dt = _lastTickSec == 0.0 ? 0.016 : (sec - _lastTickSec).clamp(0.0, 0.05);
@@ -263,7 +279,9 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
   }
 
   void _updateAmbientLoop() {
-    final active = _pullOffset > 0.5 || _isRefreshing || _justCompleted;
+    final active = widget.musicNotes
+        ? _isRefreshing && !MediaQuery.disableAnimationsOf(context)
+        : _pullOffset > 0.5 || _isRefreshing || _justCompleted;
     if (active && !_ambientController.isAnimating) {
       _lastTickSec = 0.0;
       _ambientController.repeat();
@@ -291,7 +309,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
   }
 
   void _applyDragDelta(double dy) {
-    if (_isRefreshing) return;
+    if (_isRefreshing || (widget.musicNotes && _justCompleted)) return;
     if (_justCompleted) {
       _completeTimer?.cancel();
       _justCompleted = false;
@@ -329,6 +347,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
   }
 
   void _handleRelease() {
+    if (widget.musicNotes && _justCompleted) return;
     if (_isRefreshing || _pullOffset <= 0.5) {
       if (!_isRefreshing && _pullOffset > 0.0) {
         _animateSpringTo(0.0);
@@ -360,6 +379,10 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
     _animateSpringTo(SoulRefreshController.stageExpandedHeight);
 
     _storyTimer?.cancel();
+    if (widget.musicNotes) {
+      await _finishMusicRefresh();
+      return;
+    }
     _storyTimer = Timer.periodic(const Duration(milliseconds: 1150), (_) {
       if (!mounted || !_isRefreshing) return;
       setState(() {
@@ -392,6 +415,41 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
         });
       }
     }
+  }
+
+  Future<void> _finishMusicRefresh() async {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    var success = false;
+    try {
+      await Future.wait<void>([
+        if (!reduceMotion) Future<void>.delayed(const Duration(milliseconds: 375)),
+        widget.onRefresh(),
+      ]);
+      success = true;
+    } catch (_) {
+      // A failed or empty refresh should settle without a success animation.
+    }
+    if (!mounted) return;
+    _musicReveal.reset();
+    setState(() {
+      _isRefreshing = false;
+      _justCompleted = success && !reduceMotion;
+      _reachedThreshold = false;
+      _updateAmbientLoop();
+      _syncController();
+    });
+    _animateSpringTo(0);
+    if (!_justCompleted) return;
+    try {
+      await _musicReveal.forward().orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _justCompleted = false;
+      _syncController();
+    });
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
@@ -597,7 +655,8 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
     final flightT = widget.dockMascotOnStart && !_isRefreshing && !_justCompleted
         ? ((progress - 0.05) / 0.67).clamp(0.0, 1.0)
         : 1.0;
-    final showFlyingMascot = widget.dockMascotOnStart &&
+    final showFlyingMascot = !widget.musicNotes &&
+        widget.dockMascotOnStart &&
         progress > 0.05 &&
         !_isRefreshing &&
         !_justCompleted &&
@@ -659,7 +718,17 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
           children: [
             Column(
               children: [
-                if (stageHeight > 0.5)
+                if (stageHeight > 0.5 && widget.musicNotes)
+                  HomeMusicRefreshStage(
+                    height: stageHeight,
+                    topInset: topInset,
+                    accent: accent,
+                    phase: phase,
+                    pullProgress: progress,
+                    gathering: _isRefreshing,
+                    releasing: _justCompleted,
+                  )
+                else if (stageHeight > 0.5)
                   _RefreshStageCanvas(
                     key: const ValueKey('soul-refresh-stage'),
                     width: width,
@@ -684,6 +753,19 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
                 Expanded(child: content),
               ],
             ),
+            if (widget.musicNotes && _justCompleted)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: stageHeight + 330,
+                child: HomeMusicRefreshReveal(
+                  stageHeight: stageHeight,
+                  topInset: topInset,
+                  progress: _musicReveal.value,
+                  accent: accent,
+                ),
+              ),
             if (showFlyingMascot)
               Positioned(
                 left: flyingCenter.dx - flyingSize / 2,
@@ -693,7 +775,6 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
                     size: flyingSize,
                     mood: flightT > 0.5 ? SoulMascotMood.gathering : mood,
                     phase: phase,
-                    glowColor: accent,
                     showBackdrop: false,
                   ),
                 ),
@@ -840,7 +921,6 @@ class _RefreshStageCanvas extends StatelessWidget {
                               size: mascotSize,
                               mood: mood,
                               phase: phase,
-                              glowColor: accent,
                               showBackdrop: false,
                             ),
                           ),

@@ -14,6 +14,8 @@ class YouTubeVideoItem {
   final String thumbnailUrl;
   final Duration duration;
   final String album;
+  final String albumId;
+  final String artistId;
 
   const YouTubeVideoItem({
     required this.videoId,
@@ -22,6 +24,8 @@ class YouTubeVideoItem {
     required this.thumbnailUrl,
     this.duration = Duration.zero,
     this.album = '',
+    this.albumId = '',
+    this.artistId = '',
   });
 
   String get defaultThumbnail {
@@ -47,6 +51,8 @@ class YouTubeVideoItem {
         title: title,
         artist: channelTitle,
         album: album,
+        artistId: artistId,
+        albumId: albumId,
         imageUrl: defaultThumbnail,
         audioUrl: 'https://music.youtube.com/watch?v=$videoId',
         duration: duration,
@@ -61,6 +67,8 @@ class YouTubeVideoItem {
         thumbnailUrl: song.imageUrl,
         duration: song.duration,
         album: song.album,
+        artistId: song.artistId,
+        albumId: song.albumId,
       );
 }
 
@@ -101,7 +109,21 @@ class YouTubeSuggestionsResult {
   });
 }
 
-/// Official YouTube Data API v3, FastAPI companion backend, and oEmbed client.
+enum CatalogKind { artist, album }
+
+class CatalogEntry {
+  const CatalogEntry({required this.kind, required this.name, this.id = '',
+      this.subtitle = '', this.artwork = '', this.artist = ''});
+  final CatalogKind kind;
+  final String name;
+  final String id;
+  final String subtitle;
+  final String artwork;
+  final String artist;
+}
+
+typedef CatalogPage = ({CatalogEntry entry, List<Song> tracks, List<CatalogEntry> albums});
+
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
   static const String _backendUrlPref = 'youtube_backend_url';
@@ -146,9 +168,11 @@ class YouTubeApiService {
     return const YouTubeSearchResult();
   }
 
-  static ({String artist, String album}) _browseCredits(Object? runs) {
+  static ({String artist, String album, String artistId, String albumId}) _browseCredits(Object? runs) {
     final artists = <String>{};
     var album = '';
+    var albumId = '';
+    var artistId = '';
     if (runs is List) {
       for (final run in runs.whereType<Map>()) {
         final text = run['text'];
@@ -167,14 +191,16 @@ class YouTubeApiService {
         if (type == 'MUSIC_PAGE_TYPE_ALBUM' ||
             (id is String && id.startsWith('MPRE'))) {
           album = text.trim();
+          if (id is String) albumId = id;
         } else if (type == 'MUSIC_PAGE_TYPE_ARTIST' ||
             type == 'MUSIC_PAGE_TYPE_USER_CHANNEL' ||
             (id is String && id.startsWith('UC'))) {
+          if (artists.isEmpty && id is String) artistId = id;
           artists.add(text.trim());
         }
       }
     }
-    return (artist: artists.join(', '), album: album);
+    return (artist: artists.join(', '), album: album, artistId: artistId, albumId: albumId);
   }
 
   static List<YouTubeHomeShelf> parseHomeShelves(Object? data) {
@@ -245,6 +271,8 @@ class YouTubeApiService {
                       : subtitle.isNotEmpty ? subtitle : 'YouTube Music',
                   thumbnailUrl: image is String ? image : '',
                   album: credits.album,
+                  artistId: credits.artistId,
+                  albumId: credits.albumId,
                 ),
               );
             }
@@ -493,6 +521,70 @@ class YouTubeApiService {
     }
     return tracks.values.take(20).toList(growable: false);
   }
+
+  static List<CatalogEntry> parseEntries(Object? data, CatalogKind kind) {
+    final entries = <String, CatalogEntry>{};
+    for (final row in _renderers(data, 'musicResponsiveListItemRenderer')
+        .followedBy(_renderers(data, 'musicTwoRowItemRenderer'))) {
+      final id = row['navigationEndpoint']?['browseEndpoint']?['browseId'];
+      if (id is! String || !id.startsWith(kind == CatalogKind.artist ? 'UC' : 'MPRE')) continue;
+      final columns = row['flexColumns'];
+      dynamic column(int i) {
+        if (columns is! List || columns.length <= i) return null;
+        return columns[i]['musicResponsiveListItemFlexColumnRenderer']?['text'];
+      }
+      final title = _firstRun(column(0) ?? row['title']).trim();
+      if (title.isEmpty) continue;
+      final sub = column(1) ?? row['subtitle'];
+      final runs = sub?['runs'];
+      final subtitle = runs is List
+          ? runs.whereType<Map>().map((r) => r['text'] ?? '').join().trim() : '';
+      final images = (row['thumbnail'] ?? row['thumbnailRenderer'])
+          ?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'];
+      final art = images is List && images.isNotEmpty ? images.last['url'] : null;
+      entries[id] = CatalogEntry(kind: kind, id: id, name: title, subtitle: subtitle,
+        artwork: art is String ? art : '', artist: _browseCredits(runs).artist);
+    }
+    return entries.values.toList();
+  }
+
+  Future<List<CatalogEntry>> searchEntries(String query, CatalogKind kind) async {
+    if (query.trim().isEmpty) return [];
+    final response = await postYouTubeMusic('search', {
+      'query': query.trim(),
+      'params': kind == CatalogKind.artist ? 'EgWKAQIgAWoMEA4QChADEAQQCRAF'
+          : 'EgWKAQIYAWoMEA4QChADEAQQCRAF',
+    });
+    if (response.statusCode != 200) throw StateError('Catalogue unavailable');
+    return parseEntries(jsonDecode(utf8.decode(response.bodyBytes))['contents'], kind);
+  }
+
+  Future<CatalogPage> loadPage(CatalogEntry entry) async {
+    final contents = await _browseCatalog(entry.id);
+    final artist = entry.kind == CatalogKind.artist;
+    final albums = artist ? parseEntries(contents, CatalogKind.album) : <CatalogEntry>[];
+    // Only the album shelf belongs to this record. Exclude suggested releases.
+    final shelf = _renderers(contents, 'musicShelfRenderer').firstOrNull ??
+        _renderers(contents, 'musicPlaylistShelfRenderer').firstOrNull;
+    final rows = parseCatalogTracks(shelf ?? contents, fromPlaylist: true);
+    final tracks = <Song>[];
+    for (final item in rows) {
+      final title = item.channelTitle;
+      tracks.add(YouTubeVideoItem(
+        videoId: item.videoId,
+        title: item.title,
+        channelTitle: title != 'YouTube Music' && title.isNotEmpty ? title
+            : artist ? entry.name : entry.artist,
+        thumbnailUrl: item.thumbnailUrl.isEmpty ? entry.artwork : item.thumbnailUrl,
+        duration: item.duration,
+        album: artist ? item.album : entry.name,
+        albumId: artist ? item.albumId : entry.id,
+        artistId: artist && item.artistId.isEmpty ? entry.id : item.artistId,
+      ).toSong());
+    }
+    return (entry: entry, tracks: tracks, albums: albums);
+  }
+
 
   Future<YouTubeSearchResult> searchCatalog(String query) async {
     query = query.trim();
@@ -766,6 +858,8 @@ class YouTubeApiService {
                   thumbnailUrl: image is String ? image : '',
                   duration: duration,
                   album: credits.album,
+                  artistId: credits.artistId,
+                  albumId: credits.albumId,
                 ));
       }
     }

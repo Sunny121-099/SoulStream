@@ -7,7 +7,6 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
-import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
@@ -83,10 +82,8 @@ class SoulStreamApp extends StatelessWidget {
           systemNavigationBarIconBrightness: Brightness.light,
           systemNavigationBarContrastEnforced: false,
         ),
-        child: _PlaybackErrorOverlay(
-          child: WeatherAtmosphereOverlay(
-            child: child ?? const SizedBox.shrink(),
-          ),
+        child: WeatherAtmosphereOverlay(
+          child: child ?? const SizedBox.shrink(),
         ),
       ),
       theme: ThemeData.dark(useMaterial3: true).copyWith(
@@ -120,122 +117,6 @@ class SoulStreamApp extends StatelessWidget {
         dividerColor: Colors.white12,
       ),
       home: const MainNavigationScreen(),
-    );
-  }
-}
-
-/// Global floating error notice matching SoulStreamErrorState styling,
-/// auto-dismissing after 4 seconds with Retry and zero external brand strings.
-class _PlaybackErrorOverlay extends StatefulWidget {
-  const _PlaybackErrorOverlay({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_PlaybackErrorOverlay> createState() => _PlaybackErrorOverlayState();
-}
-
-class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
-  final PlayerManager _playerManager = PlayerManager();
-  String? _visibleError;
-  int _errorSeq = 0;
-  Song? _failedSong;
-  List<Song> _failedQueue = const [];
-  String? _failedQueueTitle;
-  Timer? _dismissTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _playerManager.addListener(_onPlayerUpdate);
-  }
-
-  @override
-  void dispose() {
-    _dismissTimer?.cancel();
-    _playerManager.removeListener(_onPlayerUpdate);
-    super.dispose();
-  }
-
-  void _onPlayerUpdate() {
-    final error = _playerManager.playbackError;
-    if (error != null && mounted) {
-      _dismissTimer?.cancel();
-      _failedSong = _playerManager.lastFailedSong ?? _playerManager.currentSong;
-      _failedQueue = List<Song>.from(_playerManager.queue);
-      _failedQueueTitle = _playerManager.queueTitle;
-      _errorSeq++;
-      setState(() => _visibleError = error);
-      _dismissTimer = Timer(const Duration(seconds: 4), () {
-        if (mounted) setState(() => _visibleError = null);
-      });
-      _playerManager.acknowledgeError();
-    } else if (mounted &&
-        _visibleError != null &&
-        (_playerManager.isLoadingTrack || _playerManager.isPlaying)) {
-      _dismissTimer?.cancel();
-      setState(() => _visibleError = null);
-    }
-  }
-
-  void _dismiss() {
-    _dismissTimer?.cancel();
-    if (_visibleError != null && mounted) {
-      setState(() => _visibleError = null);
-    }
-  }
-
-  void _retry() {
-    final failed =
-        _failedSong ?? _playerManager.lastFailedSong ?? _playerManager.currentSong;
-    final queue =
-        _failedQueue.isNotEmpty ? _failedQueue : _playerManager.queue;
-    final queueTitle = _failedQueueTitle ?? _playerManager.queueTitle;
-    _dismiss();
-    if (failed != null) {
-      unawaited(_playerManager.playSong(
-        failed,
-        queue: queue,
-        queueTitle: queueTitle,
-      ));
-    } else {
-      unawaited(_playerManager.togglePlayPause());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final topPad = MediaQuery.paddingOf(context).top;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        widget.child,
-        Positioned(
-          top: topPad + 12,
-          left: 16,
-          right: 16,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutBack,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, anim) => SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, -0.35),
-                end: Offset.zero,
-              ).animate(anim),
-              child: FadeTransition(opacity: anim, child: child),
-            ),
-            child: _visibleError == null
-                ? const SizedBox.shrink()
-                : PlaybackErrorToast(
-                    key: ValueKey('err_${_errorSeq}_$_visibleError'),
-                    message: _visibleError!,
-                    onRetry: _retry,
-                    onDismiss: _dismiss,
-                  ),
-          ),
-        ),
-      ],
     );
   }
 }

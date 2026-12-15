@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.audiofx.AudioEffect
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -19,8 +20,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -44,9 +48,11 @@ class MainActivity : AudioServiceActivity() {
     private var hummingPermission: MethodChannel.Result? = null
     private val hummingRecorder by lazy { HummingRecorder(applicationContext) }
     private var removeCallObserver: (() -> Unit)? = null
+    private var removeVolumeObserver: (() -> Unit)? = null
 
     override fun onDestroy() {
         removeCallObserver?.invoke()
+        removeVolumeObserver?.invoke()
         hummingRecorder.discard()
         playbackPulse.release()
         super.onDestroy()
@@ -59,6 +65,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         removeLegacyGeminiKey()
         enableHighRefreshRate()
     }
@@ -98,7 +105,48 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/media_volume")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    onCancel(null)
+                    val audio = getSystemService(AudioManager::class.java) ?: return
+                    val handler = Handler(Looper.getMainLooper())
+                    var previous: Pair<Int, Int>? = null
+                    fun emitIfChanged() {
+                        val stream = AudioManager.STREAM_MUSIC
+                        val snapshot = audio.getStreamVolume(stream) to audio.getStreamMaxVolume(stream)
+                        if (snapshot != previous) {
+                            previous = snapshot
+                            events.success(snapshot.first)
+                        }
+                    }
+                    val observer = object : ContentObserver(handler) {
+                        override fun onChange(selfChange: Boolean) = emitIfChanged()
+                    }
+                    val registered = runCatching {
+                        contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+                    }.isSuccess
+                    // Some Android builds change Bluetooth volume without notifying Settings.
+                    val poll = object : Runnable {
+                        override fun run() {
+                            emitIfChanged()
+                            handler.postDelayed(this, 350L)
+                        }
+                    }
+                    removeVolumeObserver = {
+                        handler.removeCallbacks(poll)
+                        if (registered) contentResolver.unregisterContentObserver(observer)
+                    }
+                    poll.run()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    removeVolumeObserver?.invoke()
+                    removeVolumeObserver = null
+                }
+            })
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/call_mode")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -229,6 +277,42 @@ class MainActivity : AudioServiceActivity() {
                         val dir = File(base, "SoulStreamDownloads")
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)
+                    }
+                    "mediaOutput" -> {
+                        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val stream = AudioManager.STREAM_MUSIC
+                        val max = manager.getStreamMaxVolume(stream).coerceAtLeast(1)
+                        val level = call.argument<Int>("level")
+                        if (level != null && !manager.isVolumeFixed) {
+                            runCatching { manager.setStreamVolume(stream, level.coerceIn(0, max), 0) }
+                        }
+                        val route = runCatching {
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                android.media.MediaRouter2.getInstance(this).systemController
+                                    .selectedRoutes.firstOrNull()?.name?.toString()
+                            } else null
+                        }.getOrNull()
+                        result.success(mapOf("route" to route, "max" to max,
+                            "fixed" to manager.isVolumeFixed, "level" to manager.getStreamVolume(stream)))
+                    }
+                    "switchOutput" -> {
+                        val shown = Build.VERSION.SDK_INT >= 34 && runCatching {
+                            android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()
+                        }.getOrDefault(false)
+                        if (!shown) runCatching {
+                            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                        }
+                        result.success(null)
+                    }
+                    "shareTrack", "shareApp" -> {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
+                        }
+                        val title = if (call.method == "shareApp") "Share SoulStream" else "Share song"
+                        runCatching { startActivity(Intent.createChooser(intent, title)) }
+                            .onSuccess { result.success(null) }
+                            .onFailure { result.error("share_unavailable", it.message, null) }
                     }
                     "getListeningDevice" -> {
                         val manager = getSystemService(AudioManager::class.java)

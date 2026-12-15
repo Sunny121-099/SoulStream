@@ -15,6 +15,7 @@ import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
+import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
@@ -182,6 +183,7 @@ void main() {
       () async {
     final player = PlayerManager();
     expect(player.currentSong?.id, resumedSong.id);
+    expect(player.autoPlayMix, isTrue);
     expect(player.positionListenable.value, const Duration(milliseconds: 4200));
     expect(player.queue.map((song) => song.id), [resumedSong.id, queuedSong.id]);
     expect(player.queueTitle, 'Saved queue');
@@ -339,6 +341,15 @@ void main() {
     testWidgets(
         'Expands mini -> full and collapses full -> mini smoothly with zero overflow',
         (tester) async {
+      // The morph test checks panel state, not remote provider timing.
+      SharedPreferences.setMockInitialValues({
+        'lyrics_sources_enabled_v1': <String>[],
+      });
+      await LyricsSourcesConfig.instance.init();
+      addTearDown(() async {
+        SharedPreferences.setMockInitialValues({});
+        await LyricsSourcesConfig.instance.init();
+      });
       final player = PlayerManager();
       const testSong = Song(
         id: 'test_morph_track',
@@ -384,15 +395,11 @@ void main() {
       expect(find.text('This phone'), findsNothing);
       expect(find.text('Lyrics'), findsOneWidget);
 
-      await tester.tap(find.text('Quality'));
-      await tester.pump();
+      final audioFormat = find.text('Audio format unavailable');
+      expect(audioFormat, findsOneWidget);
+      await tester.tap(audioFormat);
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Low · <120 kbps'), findsOneWidget);
-      expect(find.text('High · >120 kbps'), findsOneWidget);
-      expect(find.text('Lossless'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Low · <120 kbps'), findsNothing);
 
       await tester.tap(find.text('Info'));
       await tester.pump();
@@ -578,83 +585,80 @@ void main() {
     });
   });
 
-  group('Global playback error overlay & queue preservation', () {
-    testWidgets(
-        'Displays PlaybackErrorToast without YouTube Music, preserves lastFailedSong & auto-dismisses',
-        (tester) async {
+  testWidgets('Settings search can share the regular SoulStream download link', (tester) async {
+    MethodCall? request;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(localAudioChannel, (call) async {
+      if (call.method == 'shareApp') request = call;
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.enterText(find.byType(TextField).first, 'Share SoulStream');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, 'Share SoulStream'));
+    await tester.pump();
+    expect(request?.arguments, {
+      'text': 'Download SoulStream: https://github.com/Sunny121-099/SoulStream/releases/latest',
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  group('Quiet playback recovery and queue preservation', () {
+    testWidgets('retries a failed stream quietly and keeps the selected track', (tester) async {
       await tester.pumpWidget(const SoulStreamApp());
       await tester.pump(const Duration(milliseconds: 150));
 
       final player = PlayerManager();
-      const failingSong = Song(
-        id: 'yt_fail_kill_01',
-        title: 'Kill (Kaawaa Kaawaa)',
-        artist: 'Shashwat Sachdev',
+      const selected = Song(
+        id: 'recovery-track',
+        title: 'Quiet recovery',
+        artist: 'Test artist',
         album: '',
         imageUrl: '',
-        audioUrl: 'https://example.com/nonexistent_stream.mp3',
-        duration: Duration(minutes: 2, seconds: 50),
+        audioUrl: 'https://example.com/recovery.mp3',
+        duration: Duration(seconds: 12),
         sourceName: 'Test Stream',
       );
-      Future<void> failPlayback() async {
-        failJustAudioLoad = true;
-        try {
-          unawaited(player.playSong(
-            failingSong,
-            queue: const [failingSong],
-            queueTitle: 'Chill Mix',
-          ));
-          for (var frame = 0; frame < 10 && player.lastFailedSong == null; frame++) {
-            await tester.pump(const Duration(milliseconds: 40));
-            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          }
-          await tester.pump(const Duration(milliseconds: 300));
-        } finally {
-          failJustAudioLoad = false;
+      failJustAudioLoad = true;
+      try {
+        unawaited(player.playSong(selected, queue: const [selected], queueTitle: 'Chill Mix'));
+        for (var frame = 0; frame < 12 && !player.isWaitingToRetry; frame++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         }
+        expect(player.isWaitingToRetry, isTrue);
+        expect(find.byType(PlaybackErrorToast), findsNothing);
+        expect(player.currentSong?.id, selected.id);
+        expect(player.queueTitle, 'Chill Mix');
+        expect(player.playbackWanted, isTrue);
+
+        failJustAudioLoad = false;
+        await tester.pump(const Duration(seconds: 2));
+        for (var frame = 0; frame < 12 && player.isLoadingTrack; frame++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+        expect(player.isWaitingToRetry, isFalse);
+        expect(player.isLoadingTrack, isFalse);
+        expect(player.lastFailedSong, isNull);
+        expect(player.currentSong?.id, selected.id);
+      } finally {
+        failJustAudioLoad = false;
+        await tester.runAsync(() => player.stopPlayback());
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
       }
+    });
 
-      await failPlayback();
-      expect(find.byType(PlaybackErrorToast), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(PlaybackErrorToast),
-          matching: find.textContaining('Kill (Kaawaa Kaawaa)'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byType(PlaybackErrorToast),
-          matching: find.textContaining('YouTube Music'),
-        ),
-        findsNothing,
-      );
-      expect(player.lastFailedSong?.id, 'yt_fail_kill_01');
-      expect(player.queueTitle, 'Chill Mix');
-
-      // Auto-dismisses after 4 seconds (+ 260ms AnimatedSwitcher fade-out)
-      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(PlaybackErrorToast), findsNothing);
-
-      // Trigger another error and verify tapping Retry clears the toast and
-      // replays the failed song with the original queueTitle intact.
-      await failPlayback();
-      expect(find.byType(PlaybackErrorToast), findsOneWidget);
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
-      );
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(PlaybackErrorToast), findsNothing);
-      expect(player.currentSong?.id, 'yt_fail_kill_01');
-      expect(player.queueTitle, 'Chill Mix');
-
-      await tester.runAsync(() => player.stopPlayback());
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 50));
+    test('a selected song absent from the supplied queue starts at the front', () async {
+      final player = PlayerManager();
+      await player.playSong(queuedSong, queue: const [resumedSong]);
+      expect(player.currentIndex, 0);
+      expect(player.queue.map((song) => song.id), [queuedSong.id, resumedSong.id]);
+      player.removeFromQueue(0);
+      expect(player.currentSong?.id, queuedSong.id);
+      expect(player.queue.first.id, queuedSong.id);
+      await player.stopPlayback();
     });
   });
 
