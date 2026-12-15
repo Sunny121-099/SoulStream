@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'app_preferences.dart';
 import 'player_manager.dart';
 
 class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
@@ -102,5 +103,10 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> onTaskRemoved() => _stop(keepSelection: true);
+  Future<void> onTaskRemoved() async {
+    if (AppPreferences.instance.stopOnTaskRemoved) {
+      await stop();
+      await super.onTaskRemoved();
+    }
+  }
 }
