@@ -653,14 +653,12 @@ class _MiniBarContent extends StatelessWidget {
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints.tightFor(
                               width: 34, height: 34),
-                          tooltip: playerManager.isWaitingToRetry
-                              ? 'Cancel retry'
-                              : playerManager.isLoadingTrack
-                              ? 'Loading track'
+                          tooltip: playerManager.isBuffering
+                              ? 'Pause playback'
                               : isPlaying
                                   ? 'Pause'
                                   : 'Play',
-                          icon: playerManager.isLoadingTrack
+                          icon: playerManager.isBuffering
                               ? const SizedBox.square(
                                   dimension: 18,
                                   child: CircularProgressIndicator(
@@ -675,9 +673,7 @@ class _MiniBarContent extends StatelessWidget {
                                   color: Colors.white,
                                   size: 28,
                                 ),
-                          onPressed: playerManager.isLoadingTrack
-                              ? null
-                              : () {
+                          onPressed: () {
                                   AppHaptics().transport();
                                   playerManager.togglePlayPause();
                                 },

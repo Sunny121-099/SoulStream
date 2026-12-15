@@ -152,11 +152,13 @@ class LyricLine {
   final Duration timestamp;
   final String text;
   final List<LyricWord> words;
+  final String? speaker;
 
   const LyricLine({
     required this.timestamp,
     required this.text,
     this.words = const [],
+    this.speaker,
   });
 }
 

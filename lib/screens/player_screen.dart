@@ -134,10 +134,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     _lastScrolledLine = activeIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_lyricsScrollController.hasClients) return;
+      final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+      final duration = reduced ? Duration.zero : const Duration(milliseconds: 350);
       final activeLine = _activeLyricKey.currentContext;
       if (activeLine != null) {
         Scrollable.ensureVisible(activeLine,
-            duration: const Duration(milliseconds: 350), alignment: 0.32);
+            duration: duration, alignment: 0.32);
         return;
       }
       final lineHeight = switch (style) {
@@ -146,16 +148,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         LyricsStyle.classic => 46.0,
         LyricsStyle.karaoke => 54.0,
         LyricsStyle.minimal => 33.0,
+        LyricsStyle.cinematic || LyricsStyle.duet => 82.0,
       };
       final target = (activeIndex * lineHeight - 90.0).clamp(
         0.0,
         _lyricsScrollController.position.maxScrollExtent,
       );
-      _lyricsScrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-      );
+      if (reduced) {
+        _lyricsScrollController.jumpTo(target);
+      } else {
+        _lyricsScrollController.animateTo(
+          target, duration: duration, curve: Curves.easeOutCubic,
+        );
+      }
     });
   }
 
@@ -253,39 +258,57 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Widget _queue(PlayerManager player) {
     final queue = player.queue;
+    final start = (player.currentIndex + 1).clamp(0, queue.length);
+    final current = player.currentSong;
     return ReorderableListView.builder(
       buildDefaultDragHandles: false,
       padding: EdgeInsets.zero,
-      header: Column(children: [
+      header: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Queue', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold))),
           TextButton(onPressed: () => _panel(true), child: const Text('Done')),
         ]),
-        if (player.currentSong?.isYouTubeMusic == true)
+        if (current != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: ArtworkThumb(song: current, size: 44),
+            title: Text(current.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text('Now playing · ${current.artist}', maxLines: 1,
+                overflow: TextOverflow.ellipsis),
+            selected: true,
+            selectedColor: Colors.white,
+            selectedTileColor: Colors.white12,
+          ),
+        if (current?.isYouTubeMusic == true)
           SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('AutoPlay'),
             subtitle: const Text('Add similar music as the queue runs out'),
             value: player.autoPlayMix, onChanged: (_) => player.toggleAutoPlayMix()),
+        if (start < queue.length)
+          const Padding(
+            padding: EdgeInsets.only(top: 6, bottom: 4),
+            child: Text('Up next'),
+          ),
       ]),
-      itemCount: queue.length,
-      // ignore: deprecated_member_use
-      onReorder: player.reorderQueue,
+      itemCount: queue.length - start,
+      onReorderItem: (oldIndex, newIndex) => player.reorderQueue(
+        start + oldIndex, start + newIndex + (newIndex > oldIndex ? 1 : 0),
+      ),
       itemBuilder: (_, i) {
-        final track = queue[i];
+        final index = start + i;
+        final track = queue[index];
         return Dismissible(
-          key: ValueKey((track.id, i)),
+          key: ValueKey((track.id, index)),
           direction: DismissDirection.endToStart,
           background: const ColoredBox(color: Colors.redAccent,
             child: Align(alignment: Alignment.centerRight, child: Icon(Icons.delete_outline))),
-          onDismissed: (_) => player.removeFromQueue(i),
+          onDismissed: (_) => player.removeFromQueue(index),
           child: ListTile(contentPadding: EdgeInsets.zero,
             leading: ArtworkThumb(song: track, size: 44),
             title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-            selected: player.currentIndex == i, selectedColor: Colors.white,
-            selectedTileColor: Colors.white12,
             trailing: ReorderableDragStartListener(index: i,
               child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.drag_handle))),
-            onTap: () => player.playQueueItem(i)),
+            onTap: () => player.playQueueItem(index)),
         );
       },
     );
@@ -904,10 +927,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                       onPressed: playerManager.playPrevious,
                     ),
                     IconButton(
-                      tooltip: playerManager.isWaitingToRetry
-                          ? 'Cancel retry'
-                          : playerManager.isBuffering
-                          ? 'Buffering'
+                      tooltip: playerManager.isBuffering
+                          ? 'Pause playback'
                           : isPlaying ? 'Pause' : 'Play',
                       iconSize: 56,
                       icon: SizedBox.square(
@@ -925,7 +946,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   color: Colors.white),
                         ),
                       ),
-                      onPressed: playerManager.isLoadingTrack ? null : () {
+                      onPressed: () {
                         AppHaptics().transport();
                         playerManager.togglePlayPause();
                       },
@@ -1039,6 +1060,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
     }
 
+    final immersive = appearance == LyricsStyle.cinematic || appearance == LyricsStyle.duet;
+    if (lyrics.isSynced && immersive) {
+      return _immersiveLyrics(playerManager, lyrics, appearance);
+    }
     if (lyrics.isSynced) {
       return ClipRRect(
         key: const ValueKey('lyrics_synced'),
@@ -1132,6 +1157,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           color: Colors.white.withValues(alpha: 0.85),
           fontSize: switch (appearance) {
             LyricsStyle.flow || LyricsStyle.karaoke => 23,
+            LyricsStyle.cinematic || LyricsStyle.duet => 28,
             LyricsStyle.minimal => 15,
             _ => 16,
           },
@@ -1140,6 +1166,89 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
     );
   }
+  Widget _immersiveLyrics(
+    PlayerManager player,
+    LyricsResult lyrics,
+    LyricsStyle style,
+  ) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+    final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 260);
+    final duet = style == LyricsStyle.duet;
+    final speakers = <String>[];
+    if (duet) {
+      for (final line in lyrics.syncedLines) {
+        final speaker = line.speaker;
+        if (speaker != null && !speakers.contains(speaker)) speakers.add(speaker);
+      }
+    }
+    return ShaderMask(
+      key: const ValueKey('lyrics_immersive'),
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+        stops: [0, .085, .88, 1],
+      ).createShader(rect),
+      child: ValueListenableBuilder<Duration>(
+        valueListenable: player.positionListenable,
+        builder: (context, position, _) {
+          final activeIndex = LyricsService.activeLineIndex(lyrics.syncedLines, position);
+          _syncLyricsScroll(activeIndex, style);
+          return ListView.builder(
+            controller: _lyricsScrollController,
+            padding: const EdgeInsets.fromLTRB(8, 28, 8, 76),
+            itemCount: lyrics.syncedLines.length,
+            itemBuilder: (context, index) {
+              final line = lyrics.syncedLines[index];
+              final active = index == activeIndex;
+              final alternate = line.speaker != null && speakers.indexOf(line.speaker!) % 2 == 1;
+              final align = duet && alternate ? TextAlign.end : TextAlign.start;
+              final distance = activeIndex < 0 ? index + 1 : (index - activeIndex).abs();
+              final opacity = active ? 1.0 : distance < 2 ? .56 : .43;
+              final text = AnimatedDefaultTextStyle(
+                duration: duration,
+                textAlign: align,
+                style: const TextStyle(color: Colors.white, fontSize: 34,
+                    height: 1.21, fontWeight: FontWeight.w800, letterSpacing: -.45),
+                child: active
+                    ? TimedLyricText(line: line, position: position, align: align)
+                    : Text(line.text, textAlign: align),
+              );
+              return Semantics(
+                button: true,
+                selected: active,
+                child: GestureDetector(
+                  key: active ? _activeLyricKey : null,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => player.seek(line.timestamp),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                        duet && alternate ? 25 : 0, 13, duet && !alternate ? 25 : 0, 13),
+                    child: Align(
+                      alignment: duet && alternate
+                          ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+                      child: AnimatedOpacity(
+                        duration: duration,
+                        opacity: opacity,
+                        child: active || reduceMotion || distance > 5
+                            ? text
+                            : ImageFiltered(
+                                imageFilter: ImageFilter.blur(sigmaX: 1.1, sigmaY: 1.1),
+                                child: text,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
 }
 
 class _UtilityButton extends StatelessWidget {

@@ -1161,8 +1161,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (shelves != null && _hasMusic(shelves))
-                        MusicShelves(tracks: _quickPicks(shelves)),
-                      if (shelves != null && _hasMusic(shelves))
                         HomeRecommendations(
                           key: _recommendations,
                           picks: _quickPicks(shelves),
@@ -1175,6 +1173,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                             context, song: song, playerManager: _player,
                           ),
                         ),
+                      if (shelves != null && _hasMusic(shelves))
+                        MusicShelves(tracks: _quickPicks(shelves)),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
                         child: OutlinedButton.icon(

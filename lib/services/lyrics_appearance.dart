@@ -6,7 +6,9 @@ enum LyricsStyle {
   flow('Flow'),
   focus('Focus'),
   karaoke('Karaoke'),
-  minimal('Minimal');
+  minimal('Minimal'),
+  cinematic('Cinematic'),
+  duet('Duet');
 
   const LyricsStyle(this.label);
   final String label;

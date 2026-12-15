@@ -68,7 +68,15 @@ class LyricsFormats {
       final timestamp = start ?? (words.isEmpty ? null : words.first.timestamp);
       if (timestamp == null) continue;
       final complete = words.map((w) => w.text).join().trim() == text;
-      lines.add(LyricLine(timestamp: timestamp, text: text,
+      final agent = [
+        p,
+        ...p.ancestors.whereType<XmlElement>(),
+      ].expand((node) => node.attributes)
+          .where((attr) => attr.name.local == 'agent')
+          .map((attr) => attr.value.trim())
+          .where((value) => value.isNotEmpty)
+          .firstOrNull;
+      lines.add(LyricLine(timestamp: timestamp, text: text, speaker: agent,
         words: explicit && complete ? words : const []));
     }
     return _result(lines, plain.join('\n'));

@@ -27,6 +27,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lyrics Style'), findsOneWidget);
     expect(find.text('Minimal'), findsOneWidget);
+    expect(find.text('Cinematic'), findsOneWidget);
+    expect(find.text('Duet'), findsOneWidget);
     await tester.tap(find.text('Karaoke'));
     await tester.pumpAndSettle();
     expect(appearance.value, LyricsStyle.karaoke);
