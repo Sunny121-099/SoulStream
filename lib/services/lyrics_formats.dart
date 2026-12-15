@@ -49,7 +49,7 @@ class LyricsFormats {
             walk(child, begin ?? at);
           }
         } else if (node is XmlText || node is XmlCDATA) {
-          final text = node.innerText.replaceAll(RegExp(r'\s+'), ' ');
+          final text = (node.value ?? '').replaceAll(RegExp(r'\s+'), ' ');
           if (text.isEmpty) return;
           buffer.write(text);
           if (text.trim().isEmpty && words.isNotEmpty) {

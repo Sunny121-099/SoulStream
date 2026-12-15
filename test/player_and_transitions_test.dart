@@ -15,6 +15,7 @@ import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
+import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
@@ -339,6 +340,15 @@ void main() {
     testWidgets(
         'Expands mini -> full and collapses full -> mini smoothly with zero overflow',
         (tester) async {
+      // The morph test checks panel state, not remote provider timing.
+      SharedPreferences.setMockInitialValues({
+        'lyrics_sources_enabled_v1': <String>[],
+      });
+      await LyricsSourcesConfig.instance.init();
+      addTearDown(() async {
+        SharedPreferences.setMockInitialValues({});
+        await LyricsSourcesConfig.instance.init();
+      });
       final player = PlayerManager();
       const testSong = Song(
         id: 'test_morph_track',
