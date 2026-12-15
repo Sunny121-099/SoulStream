@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
 import 'track_download_button.dart';
 
-enum _TrackAction { download, favorite, playlist, queue, mix }
+enum _TrackAction { download, favorite, playlist, queue, mix, artist, album }
 
 class TrackActions extends StatelessWidget {
   const TrackActions({super.key, required this.song});
@@ -52,12 +53,20 @@ class TrackActions extends StatelessWidget {
                 value: _TrackAction.playlist, child: Text('Add to playlist')),
             const PopupMenuItem(
                 value: _TrackAction.queue, child: Text('Add to queue')),
+            if (!song.isLiveRadio && song.artist.isNotEmpty)
+              const PopupMenuItem(value: _TrackAction.artist, child: Text('Open artist')),
+            if (!song.isLiveRadio && song.album.isNotEmpty)
+              const PopupMenuItem(value: _TrackAction.album, child: Text('Open album')),
             if (song.isYouTubeMusic)
               const PopupMenuItem(
                   value: _TrackAction.mix, child: Text('Start song mix')),
           ],
           onSelected: (action) {
             switch (action) {
+              case _TrackAction.artist:
+                CatalogScreen.forSong(context, song, artist: true);
+              case _TrackAction.album:
+                CatalogScreen.forSong(context, song, artist: false);
               case _TrackAction.download:
                 downloadTrack(context, song);
               case _TrackAction.favorite:

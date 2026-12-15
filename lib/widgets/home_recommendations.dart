@@ -14,7 +14,6 @@ class HomeRecommendations extends StatefulWidget {
     required this.picks,
     required this.refreshCount,
     required this.loadMood,
-    required this.onRefresh,
     required this.onPlay,
     required this.onMore,
   });
@@ -22,7 +21,6 @@ class HomeRecommendations extends StatefulWidget {
   final List<Song> picks;
   final int refreshCount;
   final Future<List<Song>> Function(HomeMood) loadMood;
-  final Future<void> Function() onRefresh;
   final void Function(Song, List<Song>, String) onPlay;
   final ValueChanged<Song> onMore;
 
@@ -33,7 +31,6 @@ class HomeRecommendations extends StatefulWidget {
 class HomeRecommendationsState extends State<HomeRecommendations> {
   final _cache = <HomeMood, Future<List<Song>>>{};
   HomeMood _mood = HomeMood.picks;
-  bool _refreshing = false;
 
   @override
   void didUpdateWidget(HomeRecommendations oldWidget) {
@@ -44,14 +41,6 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     }
   }
 
-  void showMood(HomeMood mood) {
-    if (_mood != mood) _select(mood);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) { Scrollable.ensureVisible(context, alignment: .08,
-          duration: const Duration(milliseconds: 320), curve: Curves.easeOut); }
-    });
-  }
-
   void _select(HomeMood mood) {
     AppHaptics().tabTap();
     setState(() {
@@ -60,16 +49,6 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         _cache.putIfAbsent(_mood, () => widget.loadMood(_mood));
       }
     });
-  }
-
-  Future<void> _refresh() async {
-    if (_refreshing) return;
-    setState(() => _refreshing = true);
-    try {
-      await widget.onRefresh();
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
-    }
   }
 
   Widget _chip(HomeMood mood) {
@@ -100,25 +79,9 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(children: HomeMood.values.map(_chip).toList()),
-                ),
-              ),
-              IconButton(
-                tooltip: 'New recommendations',
-                onPressed: _refreshing ? null : _refresh,
-                icon: _refreshing
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded, color: Colors.white70),
-              ),
-            ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: HomeMood.values.map(_chip).toList()),
           ),
           const SizedBox(height: 12),
           if (_mood == HomeMood.picks)

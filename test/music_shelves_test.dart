@@ -1,24 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:soulstream/services/home_recommendations.dart';
+import 'package:soulstream/models/song.dart';
 import 'package:soulstream/widgets/music_shelves.dart';
 
 void main() {
-  testWidgets('Mood covers and Show all use existing mood selections', (tester) async {
+  testWidgets('Featured music remains without the duplicate mood shelf', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    HomeMood? chosen;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
       body: SingleChildScrollView(child: SizedBox(width: 310,
-        child: MusicShelves(tracks: const [], onMood: (mood) => chosen = mood))),
+        child: MusicShelves(tracks: [
+          Song(id: '1', title: 'Featured song', artist: 'Test artist',
+            album: '', imageUrl: '', audioUrl: '', duration: Duration.zero),
+        ]))),
     )));
-    await tester.tap(find.text('Energy'));
-    expect(chosen, HomeMood.energize);
-    await tester.tap(find.text('Show all'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.spa_outlined).last);
-    await tester.pumpAndSettle();
-    expect(chosen, HomeMood.chill);
+    expect(find.text('Featured song'), findsOneWidget);
+    expect(find.text('Find Your Mood'), findsNothing);
+    expect(find.text('Show all'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/player_manager.dart';
@@ -5,7 +7,9 @@ import '../services/player_manager.dart';
 const playerChannel = MethodChannel('com.soulstream.app/local_audio');
 
 class OutputControls extends StatefulWidget {
-  const OutputControls({super.key, required this.onPipeline, this.sheet = false});
+  const OutputControls({super.key, required this.onPipeline, this.sheet = false, this.leading, this.trailing});
+  final Widget? leading;
+  final Widget? trailing;
   final VoidCallback onPipeline;
   final bool sheet;
   @override
@@ -19,18 +23,33 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   bool fixed = true;
   bool dragging = false;
   int request = 0;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    update();
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _poll?.cancel();
+    if (TickerMode.of(context)) {
+      update();
+      _poll = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!dragging && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+          update();
+        }
+      });
+    }
   }
 
   @override
@@ -44,6 +63,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
       final result = await playerChannel.invokeMapMethod<String, dynamic>(
           'mediaOutput', {'level': value});
       if (result == null || !mounted || ticket != request || dragging) return;
+      if (result['max'] == limit && result['level'] == level &&
+          (result['route'] ?? 'Audio output') == route && result['fixed'] == fixed) return;
       setState(() {
         limit = result['max'] as int;
         level = (result['level'] as int).toDouble().clamp(0.0, limit.toDouble());
@@ -94,8 +115,30 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
       const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),
     ]);
     if (!widget.sheet) {
+      if (widget.leading != null && widget.trailing != null) {
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          if (limit > 1) slider,
+          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+            widget.leading!,
+            IconButton(
+              tooltip: 'Audio output',
+              onPressed: open,
+              icon: const Icon(Icons.headphones_rounded, size: 26),
+            ),
+            widget.trailing!,
+          ]),
+          TextButton(
+            onPressed: open,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 32),
+              foregroundColor: Colors.white.withValues(alpha: .88),
+            ),
+            child: Text(route, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+        ]);
+      }
       return Column(mainAxisSize: MainAxisSize.min, children: [
-        if (MediaQuery.sizeOf(context).height >= 660 && limit > 1) slider,
         TextButton.icon(
           onPressed: open, icon: const Icon(Icons.headphones, size: 18),
           label: Text(route, overflow: TextOverflow.ellipsis, maxLines: 1),

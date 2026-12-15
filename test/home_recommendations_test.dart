@@ -152,7 +152,6 @@ void main() {
                 picks: picks,
                 refreshCount: 0,
                 loadMood: load ?? (_) async => [],
-                onRefresh: () async {},
                 onPlay: play ?? (_, __, ___) {},
                 onMore: more ?? (_) {},
               ),

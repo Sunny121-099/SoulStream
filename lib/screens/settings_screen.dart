@@ -913,7 +913,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
                     .where((p) => LyricsSourcesConfig.instance.isEnabled(p))
                     .map((p) => p.label)
                     .toList();
-                return enabled.isEmpty ? 'None enabled' : enabled.join(', ');
+                return enabled.isEmpty ? 'None enabled' : '${enabled.length} enabled · ${enabled.first} first';
               }(),
               style: const TextStyle(color: Colors.white54),
             ),
@@ -960,7 +960,7 @@ void _showLyricsSourcesSheet(BuildContext context) {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Drag to reorder. First match wins unless syllable lyrics are prioritized.',
+                      'Drag to reorder. Enabled sources receive song details or a video ID. Word timing takes priority when enabled.',
                       style: TextStyle(fontSize: 13, color: Colors.white54),
                     ),
                     const SizedBox(height: 12),

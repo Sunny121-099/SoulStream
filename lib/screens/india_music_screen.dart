@@ -1161,15 +1161,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (shelves != null && _hasMusic(shelves))
-                        MusicShelves(tracks: _quickPicks(shelves),
-                          onMood: (mood) => _recommendations.currentState?.showMood(mood)),
+                        MusicShelves(tracks: _quickPicks(shelves)),
                       if (shelves != null && _hasMusic(shelves))
                         HomeRecommendations(
                           key: _recommendations,
                           picks: _quickPicks(shelves),
                           refreshCount: _refreshCount,
                           loadMood: _loadMood,
-                          onRefresh: () => _refresh(rotate: true),
                           onPlay: (song, queue, title) => _player.playSong(
                             song, queue: queue, queueTitle: title,
                           ),

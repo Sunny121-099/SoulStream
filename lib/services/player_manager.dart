@@ -1391,29 +1391,42 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _refreshArtworkAndLyrics(Song song) async {
-    final paletteFuture = ArtworkPaletteService.extractFromUrl(song.imageUrl);
-    final lyricsFuture = (song.isAsset || song.isLiveRadio)
-        ? Future.value(const LyricsResult())
-        : _lyricsService.fetchLyrics(
-            title: song.title,
-            artist: song.artist,
-            album: song.album,
-            duration: song.duration,
-          );
+  int _lyricsRequest = 0;
 
-    final colors = await paletteFuture;
+  Future<void> _refreshArtworkAndLyrics(Song song) async {
+    unawaited(_loadLyrics(song));
+    final colors = await ArtworkPaletteService.extractFromUrl(song.imageUrl);
     if (_currentSong != null && _matchesSong(_currentSong!, song)) {
       _artworkColors = colors;
       notifyListeners();
     }
+  }
 
-    final fetchedLyrics = await lyricsFuture;
-    if (_currentSong != null && _matchesSong(_currentSong!, song)) {
-      _lyrics = fetchedLyrics;
-      _isLoadingLyrics = false;
-      notifyListeners();
+  Future<bool> reloadLyrics(LyricsProvider? source) async {
+    final song = _currentSong;
+    if (song == null || song.isLiveRadio || song.isAsset) return false;
+    _isLoadingLyrics = true;
+    notifyListeners();
+    return _loadLyrics(song, only: source, refresh: true);
+  }
+
+  Future<bool> _loadLyrics(Song song, {LyricsProvider? only, bool refresh = false}) async {
+    final request = ++_lyricsRequest;
+    if (song.isLiveRadio || song.isAsset) {
+      _lyricsService.cancel();
+      return false;
     }
+    final fetched = await _lyricsService.fetchLyrics(
+      title: song.title, artist: song.artist, album: song.album,
+      duration: song.duration > Duration.zero ? song.duration : _duration,
+      videoId: song.youtubeVideoId, only: only, refresh: refresh,
+    );
+    if (request != _lyricsRequest || _currentSong == null ||
+        !_matchesSong(_currentSong!, song)) return false;
+    if (!refresh || !fetched.isEmpty) _lyrics = fetched;
+    _isLoadingLyrics = false;
+    notifyListeners();
+    return !fetched.isEmpty;
   }
 
   Future<void> togglePlayPause() async {
@@ -1530,6 +1543,8 @@ class PlayerManager extends ChangeNotifier {
     _resumePosition = keepSelection ? position : null;
     _position.value = keepSelection ? position : Duration.zero;
     if (!keepSelection) {
+      _lyricsRequest++;
+      _lyricsService.cancel();
       _currentSong = null;
       _queue = [];
       _currentIndex = -1;
@@ -1571,6 +1586,8 @@ class PlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _lyricsRequest++;
+    _lyricsService.cancel();
     _playbackLifecycle.dispose();
     for (final subscription in _audioSubscriptions) {
       unawaited(subscription.cancel());

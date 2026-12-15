@@ -38,8 +38,11 @@ Future<http.Response> getYouTubeMusicNextMix(String videoId) =>
       'isAudioOnly': true,
     });
 
+Future<http.Response> browseTimedLyrics(String browseId) =>
+    _catalogRequest('browse', {'browseId': browseId}, timedLyrics: true);
+
 Future<http.Response> _catalogRequest(
-    String endpoint, Map<String, Object?> fields) async {
+    String endpoint, Map<String, Object?> fields, {bool timedLyrics = false}) async {
   final catalogHeaders = await youtubeMusicCatalogHeaders();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http
@@ -53,8 +56,8 @@ Future<http.Response> _catalogRequest(
         body: jsonEncode({
           'context': {
             'client': {
-              'clientName': 'WEB_REMIX',
-              'clientVersion': '1.${date.replaceAll('-', '')}.01.00',
+              'clientName': timedLyrics ? 'ANDROID_MUSIC' : 'WEB_REMIX',
+              'clientVersion': timedLyrics ? '7.21.50' : '1.${date.replaceAll('-', '')}.01.00',
               'gl': 'IN',
               'hl': 'en',
             },

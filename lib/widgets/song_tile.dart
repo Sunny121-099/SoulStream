@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
+import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
@@ -106,14 +107,16 @@ class SongTile extends StatelessWidget {
     final isDownloaded = downloadService.isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF12121A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) {
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: ListView(
+            shrinkWrap: true,
             children: [
               ListTile(
                 leading: ArtworkThumb(song: song, size: 42),
@@ -210,6 +213,17 @@ class SongTile extends StatelessWidget {
                   Navigator.pop(context);
                 },
               ),
+              if (!song.isLiveRadio)
+                for (final artist in [true, false])
+                  if ((artist ? song.artist : song.album).isNotEmpty)
+                    ListTile(
+                      leading: Icon(artist ? Icons.person_outline : Icons.album_outlined),
+                      title: Text(artist ? 'Open artist' : 'Open album'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        CatalogScreen.forSong(context, song, artist: artist);
+                      },
+                    ),
               if (onRemove != null)
                 ListTile(
                   leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
