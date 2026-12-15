@@ -595,7 +595,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
     await tester.enterText(find.byType(TextField).first, 'Share SoulStream');
     await tester.pump();
-    await tester.tap(find.text('Share SoulStream'));
+    await tester.tap(find.widgetWithText(ListTile, 'Share SoulStream'));
     await tester.pump();
     expect(request?.arguments, {
       'text': 'Download SoulStream: https://github.com/Sunny121-099/SoulStream/releases/latest',
