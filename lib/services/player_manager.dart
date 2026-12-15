@@ -33,6 +33,9 @@ class PlayerManager extends ChangeNotifier {
     handleInterruptions: false,
     audioLoadConfiguration: const AudioLoadConfiguration(
       androidLoadControl: AndroidLoadControl(
+        // Keep more audio in reserve for brief network stalls with the screen off.
+        minBufferDuration: Duration(seconds: 90),
+        maxBufferDuration: Duration(minutes: 2),
         bufferForPlaybackDuration: Duration(milliseconds: 1000),
       ),
     ),
@@ -72,6 +75,16 @@ class PlayerManager extends ChangeNotifier {
   int _playbackRequest = 0;
   bool _isLoadingTrack = false;
   bool get isLoadingTrack => _isLoadingTrack;
+  bool _playWhenReady = false;
+
+  // Resolving a new source temporarily pauses the decoder. Keep Android's
+  // media service active until a real pause, interruption, stop or failure.
+  bool get playbackRequested =>
+      _audioInterruptions.isEmpty &&
+      (_isLoadingTrack || isWaitingToRetry
+          ? _playWhenReady
+          : _hasLoadedTrack && _audioPlayer.playing);
+
   bool get isBuffering =>
       _isLoadingTrack || (_isPlaying &&
           _audioPlayer.processingState == ProcessingState.buffering);
@@ -79,7 +92,10 @@ class PlayerManager extends ChangeNotifier {
   Timer? _retryTimer;
   bool get isWaitingToRetry => _retryTimer != null;
   Timer? _bufferTimer;
+  // Never hold the playback wake lock indefinitely on a broken stream.
+  static const _retryDelaysSeconds = [2, 4, 8, 16, 30];
   int _retryAttempt = 0;
+  Duration _retryStart = Duration.zero;
   bool _recordedCurrentTrack = false;
   bool _extendMix = false;
 
@@ -275,6 +291,10 @@ class PlayerManager extends ChangeNotifier {
     _audioPlayer.positionStream.listen((position) {
       if (!_hasLoadedTrack) return;
       _position.value = position;
+      if (_retryAttempt > 0 && _isPlaying &&
+          position >= _retryStart + const Duration(seconds: 10)) {
+        _retryAttempt = 0;
+      }
       if (_isPlaying && _checkpointClock.elapsed >= const Duration(seconds: 4)) {
         unawaited(_savePlayback(position: position));
       }
@@ -329,15 +349,14 @@ class PlayerManager extends ChangeNotifier {
 
   void _setInterruption(String source, bool active) {
     if (active) {
-      final first = _audioInterruptions.isEmpty;
+      final shouldResume = playbackRequested;
       if (!_audioInterruptions.add(source)) return;
-      if (first && (_audioPlayer.playing || _isLoadingTrack || isWaitingToRetry)) {
-        _resumeAfterInterruption = _playbackRequest;
-      }
+      if (shouldResume) _resumeAfterInterruption = _playbackRequest;
       if (_audioPlayer.playing) {
         unawaited(_savePlayback());
         unawaited(_audioPlayer.pause());
       }
+      notifyListeners();
       return;
     }
     if (!_audioInterruptions.remove(source) || _audioInterruptions.isNotEmpty) {
@@ -350,11 +369,14 @@ class PlayerManager extends ChangeNotifier {
         song != null && _hasLoadedTrack) {
       unawaited(_startPlayback(request, song));
     }
+    notifyListeners();
   }
 
   Future<void> pausePlayback() async {
     final request = _playbackRequest;
     _resumeAfterInterruption = null;
+    _playWhenReady = false;
+    if (_isLoadingTrack) notifyListeners();
     if (_retryTimer != null) {
       _retryTimer?.cancel();
       _retryTimer = null;
@@ -1081,8 +1103,10 @@ class PlayerManager extends ChangeNotifier {
     _playbackError = null;
     _lastFailedSong = null;
     _isLoadingTrack = true;
+    _playWhenReady = true;
     _hasLoadedTrack = false;
     _retryAttempt = retryAttempt;
+    _retryStart = startPosition ?? Duration.zero;
     if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
@@ -1262,7 +1286,7 @@ class PlayerManager extends ChangeNotifier {
       _isLoadingTrack = false;
       _resumePosition = null;
       unawaited(_savePlayback(position: startPosition));
-      unawaited(_startPlayback(request, song));
+      if (_playWhenReady) unawaited(_startPlayback(request, song));
       if (cached == null && selected != null && variant != null && !_dataSaverMode) {
         unawaited(_playbackCache.remember(song, variant, selected));
       }
@@ -1300,6 +1324,7 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _startPlayback(int request, Song song) async {
     if (request != _playbackRequest) return;
+    _playWhenReady = true;
     if (_audioInterruptions.isNotEmpty) {
       _resumeAfterInterruption = request;
       return;
@@ -1320,25 +1345,26 @@ class PlayerManager extends ChangeNotifier {
       _playbackCache.discard(cached);
       _useCachedSource(null);
     }
-    if (!song.isYouTubeMusic || _downloadService.resolveLocalPath(song) != null) {
-      _reportPlaybackError(song);
-      return;
+    if (_playWhenReady &&
+        _retryAttempt < _retryDelaysSeconds.length &&
+        song.isYouTubeMusic &&
+        _downloadService.resolveLocalPath(song) == null) {
+      _youtube.invalidateAudio(song.youtubeVideoId,
+          lowQuality: _dataSaverMode ||
+              AudioSources.instance.streamQuality == AudioQuality.low);
+      final attempt = _retryAttempt + 1;
+      final delay = Duration(seconds: _retryDelaysSeconds[_retryAttempt]);
+      _retryTimer = Timer(delay, () {
+        if (request != _playbackRequest) return;
+        unawaited(_playSong(
+          song,
+          queue: _queue,
+          useMusicProviders: attempt.isEven,
+          retryAttempt: attempt,
+          startAt: _resumePosition,
+        ));
+      });
     }
-    _youtube.invalidateAudio(song.youtubeVideoId,
-        lowQuality: _dataSaverMode ||
-            AudioSources.instance.streamQuality == AudioQuality.low);
-    final attempt = _retryAttempt + 1;
-    final delay = Duration(seconds: min(30, 1 << min(attempt, 5)));
-    _retryTimer = Timer(delay, () {
-      if (request != _playbackRequest) return;
-      unawaited(_playSong(
-        song,
-        queue: _queue,
-        useMusicProviders: attempt.isEven,
-        retryAttempt: attempt,
-        startAt: position,
-      ));
-    });
     if (_audioPlayer.playing) {
       unawaited(_audioPlayer.pause().catchError((Object _) {}));
     }
@@ -1407,15 +1433,22 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> togglePlayPause() async {
     final song = _currentSong;
-    if (_isLoadingTrack || song == null) return;
+    if (song == null) return;
+    if (_isLoadingTrack) {
+      if (_playWhenReady) {
+        await pausePlayback();
+      } else {
+        _playWhenReady = true;
+        notifyListeners();
+      }
+      return;
+    }
     if (_audioInterruptions.isNotEmpty && _resumeAfterInterruption != null) {
       await pausePlayback();
       return;
     }
     if (_retryTimer != null) {
-      _retryTimer?.cancel();
-      _retryTimer = null;
-      clearError();
+      await pausePlayback();
       return;
     }
     if (!_hasLoadedTrack) {
@@ -1513,6 +1546,7 @@ class PlayerManager extends ChangeNotifier {
     _bufferTimer?.cancel();
     _bufferTimer = null;
     final request = ++_playbackRequest;
+    _playWhenReady = false;
     _hasLoadedTrack = false;
     _isLoadingTrack = false;
     _requestedYouTubeSong = null;
@@ -1552,9 +1586,15 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> playPrevious() async {
-    if (_queue.isNotEmpty && _currentIndex - 1 >= 0) {
-      _currentIndex--;
-      await playSong(_queue[_currentIndex], queue: _queue);
+    final song = _currentSong;
+    if (song == null) return;
+    if (!song.isLiveRadio &&
+        (_currentIndex <= 0 || _checkpointPosition >= const Duration(seconds: 3))) {
+      await seek(Duration.zero);
+      return;
+    }
+    if (_currentIndex > 0) {
+      await playQueueItem(_currentIndex - 1);
     }
   }
 
