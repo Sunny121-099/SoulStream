@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -10,7 +12,9 @@ import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/playback_cache.dart';
+import '../services/playback_engine_config.dart';
 import '../services/player_manager.dart';
+import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/app_update_tile.dart';
@@ -157,9 +161,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _navTile(
                   icon: Icons.play_circle_outline_rounded,
                   title: 'Playback',
-                  subtitle: 'Speed, crossfade, silence, sleep timer & EQ',
+                  subtitle: 'Output, DAC, bit-perfect, loudness, automix & EQ',
                   onTap: () =>
                       _openPage(context, const _PlaybackSettingsPage()),
+                ),
+                _navTile(
+                  icon: Icons.tune_rounded,
+                  title: 'Content Preferences',
+                  subtitle: 'Music-only tracks, Home shelves & video thumbnails',
+                  onTap: () =>
+                      _openPage(context, const _ContentPreferencesPage()),
                 ),
                 _navTile(
                   icon: Icons.palette_outlined,
@@ -245,90 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildSearchResults(BuildContext context, String q) {
-    final entries = <({
-      String title,
-      String subtitle,
-      String keywords,
-      IconData icon,
-      VoidCallback onTap,
-    })>[
-      (
-        title: 'Lyrics sources',
-        subtitle: 'Reorder lyrics providers & prioritize syllable lyrics',
-        keywords: 'lyrics sources lyricsplus lrclib syllable reorder provider',
-        icon: Icons.subtitles_outlined,
-        onTap: () => _openPage(context, const _AppearanceSettingsPage()),
-      ),
-      (
-        title: 'Hide status bar in player',
-        subtitle: 'Hides clock, battery and notification icons in full player',
-        keywords: 'hide status bar player fullscreen immersive clock battery',
-        icon: Icons.fullscreen_rounded,
-        onTap: () => _openPage(context, const _MiscSettingsPage()),
-      ),
-      (
-        title: 'Downloads',
-        subtitle: 'Download quality, Wi-Fi only & auto-download liked songs',
-        keywords: 'downloads offline wifi liked songs quality',
-        icon: Icons.download_for_offline_outlined,
-        onTap: () => _openPage(context, const _DownloadsSettingsPage()),
-      ),
-      (
-        title: 'Sources',
-        subtitle: 'Audio servers & endpoints',
-        keywords: 'sources server audio endpoint stream',
-        icon: Icons.extension_outlined,
-        onTap: () => _openPage(context, const _SourcesSettingsPage()),
-      ),
-      (
-        title: 'Playback',
-        subtitle: 'Speed, crossfade, skip silence, sleep timer, equalizer',
-        keywords: 'playback speed crossfade silence equalizer eq sleep timer',
-        icon: Icons.play_circle_outline_rounded,
-        onTap: () => _openPage(context, const _PlaybackSettingsPage()),
-      ),
-      (
-        title: 'Appearance',
-        subtitle: 'Lyrics style, weather sky, waves, shimmer, error messages',
-        keywords: 'appearance lyrics weather sky shimmer blur wave beat theme',
-        icon: Icons.palette_outlined,
-        onTap: () => _openPage(context, const _AppearanceSettingsPage()),
-      ),
-      (
-        title: 'Feel & Haptics',
-        subtitle: 'Vibration strength, tab & player haptics, 120fps animations',
-        keywords: 'haptics vibration feel 120fps motion animations',
-        icon: Icons.vibration_rounded,
-        onTap: () => _openPage(context, const _HapticsSettingsPage()),
-      ),
-      (
-        title: 'Storage',
-        subtitle: 'Song cache limit, clear song cache, clear image cache',
-        keywords: 'storage cache limit clear image song disk mb gb',
-        icon: Icons.storage_rounded,
-        onTap: () => _openPage(context, const _StorageSettingsPage()),
-      ),
-      (
-        title: 'Recommendations',
-        subtitle: 'Personalized recommendations & listening context',
-        keywords: 'recommendations personalized context history admin',
-        icon: Icons.recommend_outlined,
-        onTap: () => _openPage(context, const _RecommendationsSettingsPage()),
-      ),
-      (
-        title: 'App Icon & Miscellaneous',
-        subtitle: 'Choose SoulStream launcher icon & check app updates',
-        keywords: 'app icon logo coral amber mint update miscellaneous',
-        icon: Icons.apps_rounded,
-        onTap: () => _openPage(context, const _MiscSettingsPage()),
-      ),
-    ];
-
-    final matches = entries.where((e) {
-      return e.title.toLowerCase().contains(q) ||
-          e.subtitle.toLowerCase().contains(q) ||
-          e.keywords.contains(q);
-    }).toList();
+    final matches = SettingsRegistry.search(q);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 175),
@@ -347,16 +275,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
           )
         else
           _settingsCard([
-            for (final item in matches)
+            for (final entry in matches)
               _navTile(
-                icon: item.icon,
-                title: item.title,
-                subtitle: item.subtitle,
-                onTap: item.onTap,
+                icon: _iconForCategory(entry.category),
+                title: entry.title,
+                subtitle: entry.subtitle,
+                onTap: () => _openCategoryForEntry(context, entry),
               ),
           ]),
       ],
     );
+  }
+
+  IconData _iconForCategory(SettingsCategory category) {
+    switch (category) {
+      case SettingsCategory.playback:
+        return Icons.play_circle_outline_rounded;
+      case SettingsCategory.contentPreferences:
+        return Icons.tune_rounded;
+      case SettingsCategory.appearance:
+        return Icons.palette_outlined;
+      case SettingsCategory.sources:
+        return Icons.extension_outlined;
+      case SettingsCategory.downloads:
+        return Icons.download_for_offline_outlined;
+      case SettingsCategory.storage:
+        return Icons.storage_rounded;
+      case SettingsCategory.haptics:
+        return Icons.vibration_rounded;
+      case SettingsCategory.recommendations:
+        return Icons.recommend_outlined;
+      case SettingsCategory.misc:
+        return Icons.more_horiz_rounded;
+    }
+  }
+
+  void _openCategoryForEntry(BuildContext context, SettingsControlEntry entry) {
+    switch (entry.category) {
+      case SettingsCategory.playback:
+        _openPage(context, _PlaybackSettingsPage(highlightId: entry.id));
+      case SettingsCategory.contentPreferences:
+        _openPage(context, _ContentPreferencesPage(highlightId: entry.id));
+      case SettingsCategory.appearance:
+        _openPage(context, const _AppearanceSettingsPage());
+      case SettingsCategory.sources:
+        _openPage(context, const _SourcesSettingsPage());
+      case SettingsCategory.downloads:
+        _openPage(context, const _DownloadsSettingsPage());
+      case SettingsCategory.storage:
+        _openPage(context, const _StorageSettingsPage());
+      case SettingsCategory.haptics:
+        _openPage(context, const _HapticsSettingsPage());
+      case SettingsCategory.recommendations:
+        _openPage(context, const _RecommendationsSettingsPage());
+      case SettingsCategory.misc:
+        _openPage(context, const _MiscSettingsPage());
+    }
   }
 
   void _openPage(BuildContext context, Widget page) {
@@ -495,161 +469,956 @@ class _DownloadsSettingsPage extends StatelessWidget {
   }
 }
 
-class _PlaybackSettingsPage extends StatelessWidget {
-  const _PlaybackSettingsPage();
+class _HighlightableSetting extends StatefulWidget {
+  final String settingId;
+  final String? highlightId;
+  final Widget child;
+
+  const _HighlightableSetting({
+    required this.settingId,
+    this.highlightId,
+    required this.child,
+  });
+
+  @override
+  State<_HighlightableSetting> createState() => _HighlightableSettingState();
+}
+
+class _HighlightableSettingState extends State<_HighlightableSetting> {
+  bool _highlighted = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeHighlight();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HighlightableSetting oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.highlightId != oldWidget.highlightId) {
+      _maybeHighlight();
+    }
+  }
+
+  void _maybeHighlight() {
+    if (widget.highlightId == null || widget.highlightId != widget.settingId) {
+      return;
+    }
+    _timer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 300),
+        alignment: 0.3,
+      );
+      setState(() => _highlighted = true);
+      _timer = Timer(const Duration(milliseconds: 1400), () {
+        if (mounted) {
+          setState(() => _highlighted = false);
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOut,
+      color: _highlighted
+          ? Colors.white.withValues(alpha: 0.12)
+          : Colors.transparent,
+      child: widget.child,
+    );
+  }
+}
+
+class _ContentPreferencesPage extends StatelessWidget {
+  final String? highlightId;
+
+  const _ContentPreferencesPage({this.highlightId});
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = AppPreferences.instance;
+    return _SettingsSubPageScaffold(
+      title: 'Content Preferences',
+      listenable: prefs,
+      children: [
+        _settingsCard([
+          _HighlightableSetting(
+            settingId: 'content_prefer_music_only',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.music_note_rounded, color: Colors.white),
+              title: const Text('Prefer music-only version',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Swap queued music videos for matching official audio tracks',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.preferMusicOnlyVersion,
+              onChanged: prefs.setPreferMusicOnlyVersion,
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_hide_recents',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.history_rounded, color: Colors.white),
+              title: const Text('Hide Recents',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Hide the recently played shelf from Home',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.hideRecents,
+              onChanged: prefs.setHideRecents,
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_hide_videos_from_home',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.videocam_off_outlined, color: Colors.white),
+              title: const Text('Hide videos from Home',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Remove music video shelves from the Home feed',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.hideVideosFromHome,
+              onChanged: prefs.setHideVideosFromHome,
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_hide_top_picks',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.star_border_rounded, color: Colors.white),
+              title: const Text('Hide Top Picks for You',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Hide the Top Picks shelf from Home',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.hideTopPicks,
+              onChanged: prefs.setHideTopPicks,
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_hide_find_your_mood',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.mood_rounded, color: Colors.white),
+              title: const Text('Hide Find Your Mood',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Hide mood discovery chips and shelves from Home',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.hideFindYourMood,
+              onChanged: prefs.setHideFindYourMood,
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_square_video_thumbnails',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.crop_square_rounded, color: Colors.white),
+              title: const Text('Square video thumbnails',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Crop widescreen video artwork into 1:1 square cards',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.squareVideoThumbnails,
+              onChanged: prefs.setSquareVideoThumbnails,
+            ),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+class _PlaybackSettingsPage extends StatefulWidget {
+  final String? highlightId;
+
+  const _PlaybackSettingsPage({this.highlightId});
+
+  @override
+  State<_PlaybackSettingsPage> createState() => _PlaybackSettingsPageState();
+}
+
+class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(PlayerManager().syncPlaybackEngine());
+  }
+
+  String _freqLabel(int hz) => hz >= 1000 ? '${hz ~/ 1000 == hz / 1000 ? (hz ~/ 1000) : (hz / 1000).toStringAsFixed(1)}k' : '$hz';
+
+  String _automixModeTitle(AutomixPerformanceMode mode) {
+    switch (mode) {
+      case AutomixPerformanceMode.batterySaver:
+        return 'Battery Saver';
+      case AutomixPerformanceMode.balanced:
+        return 'Balanced';
+      case AutomixPerformanceMode.highPerformance:
+        return 'High Performance';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
+    final prefs = AppPreferences.instance;
+    final effective = player.effectivePlaybackState;
+    final route = player.audioRoute;
+    final highlightId = widget.highlightId;
     const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+    final selectedPrecisionLabel =
+        prefs.outputPrecision == 'float32' ? '32-bit float' : '16-bit PCM';
+    final verifiedOutputLabel = route.verifiedEncoding != null
+        ? '${route.verifiedEncoding}${route.verifiedSampleRateHz != null ? ' · ${route.verifiedSampleRateHz} Hz' : ''}'
+        : 'Unverified by hardware route';
+    final bitPerfectLabel = switch (effective.bitPerfectState) {
+      BitPerfectState.active => 'Active',
+      BitPerfectState.off => 'Off',
+      BitPerfectState.unavailable => 'Unavailable',
+    };
+    final spatialLabel = switch (effective.spatialAudioState) {
+      SpatialAudioState.active => 'Active',
+      SpatialAudioState.off => 'Off',
+      SpatialAudioState.unavailable => 'Unavailable',
+    };
+    final atmosLabel = switch (effective.dolbyAtmosState) {
+      DolbyAtmosState.active => 'Active',
+      DolbyAtmosState.off => 'Off',
+      DolbyAtmosState.unavailable => 'Unavailable',
+    };
+    final activeAutomixMode = AutomixPerformanceMode.values.firstWhere(
+      (m) => m.name == prefs.automixPerformance,
+      orElse: () => AutomixPerformanceMode.balanced,
+    );
 
     return _SettingsSubPageScaffold(
       title: 'Playback',
-      listenable: player,
+      listenable: Listenable.merge([player, prefs]),
       children: [
+        _sectionHeader('AUDIO OUTPUT & HARDWARE'),
         _settingsCard([
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Playback speed',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 15)),
-                    Text('${player.playbackSpeed}x',
-                        style: const TextStyle(color: Colors.white54)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final speed in speeds)
-                      ChoiceChip(
-                        label: Text('${speed}x'),
-                        selected:
-                            (player.playbackSpeed - speed).abs() < 0.01,
-                        selectedColor: Colors.white,
-                        backgroundColor: const Color(0xFF1D1D24),
-                        labelStyle: TextStyle(
-                          color: (player.playbackSpeed - speed).abs() < 0.01
-                              ? Colors.black
-                              : Colors.white,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        onSelected: (_) => player.setPlaybackSpeed(speed),
+          _HighlightableSetting(
+            settingId: 'playback_output_precision',
+            highlightId: highlightId,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Output precision',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Active route: ${route.deviceName} (${route.routeType.name})',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment<String>(
+                        value: 'pcm16',
+                        label: Text('16-bit PCM'),
                       ),
-                  ],
-                ),
-              ],
+                      ButtonSegment<String>(
+                        value: 'float32',
+                        label: Text('32-bit float'),
+                      ),
+                    ],
+                    selected: <String>{prefs.outputPrecision},
+                    onSelectionChanged: (selection) async {
+                      if (selection.isEmpty) return;
+                      await prefs.setOutputPrecision(selection.first);
+                      unawaited(player.syncPlaybackEngine());
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Selected: $selectedPrecisionLabel
+Actual verified output: $verifiedOutputLabel${effective.outputPrecisionReason != null ? '
+${effective.outputPrecisionReason}' : ''}
+Note: Float processing does not prove 32-bit hardware DAC output.',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                ],
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.waves_rounded, color: Colors.white),
-                        SizedBox(width: 14),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Crossfade',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w600, fontSize: 15)),
-                            Text('Blends one track into the next',
-                                style: TextStyle(
-                                    color: Colors.white54, fontSize: 12.5)),
-                          ],
-                        ),
-                      ],
-                    ),
-                    Text(
-                      player.crossfadeSeconds == 0
-                          ? 'Off'
-                          : '${player.crossfadeSeconds}s',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: player.crossfadeSeconds.toDouble().clamp(0, 8),
-                  min: 0,
-                  max: 8,
-                  divisions: 4,
-                  activeColor: Colors.white,
-                  inactiveColor: Colors.white24,
-                  onChanged: (v) => player.setCrossfadeSeconds(v.round()),
-                ),
-              ],
+          _HighlightableSetting(
+            settingId: 'playback_prefer_usb_dac',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.usb_rounded, color: Colors.white),
+              title: const Text('Prefer USB DAC',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                route.isUsbDac
+                    ? 'Active USB DAC: ${route.deviceName}'
+                    : 'Current route: ${route.deviceName} (${route.routeType.name})',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.preferUsbDac,
+              onChanged: (v) async {
+                await prefs.setPreferUsbDac(v);
+                unawaited(player.syncPlaybackEngine());
+              },
             ),
           ),
-          SwitchListTile(
-            secondary:
-                const Icon(Icons.volume_off_outlined, color: Colors.white),
-            title: const Text('Skip silence',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Trim quiet gaps between phrases',
-                style: TextStyle(color: Colors.white54)),
-            value: player.skipSilence,
-            onChanged: (_) => player.toggleSkipSilence(),
+          _HighlightableSetting(
+            settingId: 'playback_bit_perfect',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.high_quality_outlined, color: Colors.white),
+              title: const Text('Bit-perfect output',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                '$bitPerfectLabel${effective.bitPerfectReason != null ? ' · ${effective.bitPerfectReason}' : ''}',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.bitPerfectOutput,
+              onChanged: (v) async {
+                await prefs.setBitPerfectOutput(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
           ),
-          SwitchListTile(
-            secondary: const Icon(Icons.nights_stay_outlined, color: Colors.white),
-            title: const Text('Fade out before pausing',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Smoothly lowers volume before pausing',
-                style: TextStyle(color: Colors.white54)),
-            value: player.fadeOutOnPause,
-            onChanged: player.setFadeOutOnPause,
+        ]),
+        const SizedBox(height: 18),
+        _sectionHeader('PROCESSING & TRANSITIONS'),
+        _settingsCard([
+          _HighlightableSetting(
+            settingId: 'playback_loudness_normalization',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.graphic_eq_rounded, color: Colors.white),
+              title: const Text('Loudness normalization',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                effective.loudnessActive
+                    ? 'Active · LUFS target balancing'
+                    : (effective.loudnessReason ?? 'Off'),
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.loudnessNormalization,
+              onChanged: (v) async {
+                await prefs.setLoudnessNormalization(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_disable_loudness_on_speaker',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.speaker_phone_rounded, color: Colors.white),
+              title: const Text('Disable on phone speaker',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                route.isPhoneSpeaker && prefs.disableLoudnessOnSpeaker
+                    ? 'Bypassed on built-in phone speaker'
+                    : 'Keep built-in speaker output unattenuated',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.disableLoudnessOnSpeaker,
+              onChanged: (v) async {
+                await prefs.setDisableLoudnessOnSpeaker(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_crossfade',
+            highlightId: highlightId,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.waves_rounded, color: Colors.white),
+                          SizedBox(width: 14),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Crossfade',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w600, fontSize: 15)),
+                              Text('Blends one track into the next',
+                                  style: TextStyle(
+                                      color: Colors.white54, fontSize: 12.5)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Text(
+                        player.crossfadeSeconds == 0
+                            ? 'Off'
+                            : '${player.crossfadeSeconds}s',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: player.crossfadeSeconds.toDouble().clamp(0, 8),
+                    min: 0,
+                    max: 8,
+                    divisions: 4,
+                    activeColor: Colors.white,
+                    inactiveColor: Colors.white24,
+                    onChanged: (v) {
+                      player.setCrossfadeSeconds(v.round());
+                      unawaited(player.syncPlaybackEngine());
+                    },
+                  ),
+                  if (effective.crossfadeReason != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        effective.crossfadeReason!,
+                        style: const TextStyle(color: Colors.amberAccent, fontSize: 12),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_automix',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.auto_awesome_rounded, color: Colors.white),
+              title: const Text('Automix [Beta]',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                effective.automixReason ??
+                    'Beat-matched transitions between compatible tracks',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.automixEnabled,
+              onChanged: (v) async {
+                await prefs.setAutomixEnabled(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
           ),
           ListTile(
-            leading: const Icon(Icons.bedtime_outlined, color: Colors.white),
-            title: const Text('Sleep timer',
+            leading: const Icon(Icons.model_training_rounded, color: Colors.white),
+            title: const Text('Automix model',
                 style: TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text(
-              player.stopAfterTrack
-                  ? 'Stop after this track'
-                  : player.sleepRemaining == null
-                      ? 'Off'
-                      : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining',
+              'Version: ${player.automixModelInfo.version} · ${player.automixModelInfo.blockerReason}',
               style: const TextStyle(color: Colors.white54),
             ),
-            trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-            onTap: () => _showSleepTimerSheet(context, player),
           ),
-          ListTile(
-            leading: const Icon(Icons.equalizer_rounded, color: Colors.white),
-            title: const Text('Equalizer',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Open system equalizer & tone controls',
-                style: TextStyle(color: Colors.white54)),
-            trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-            onTap: () async {
-              final ok = await player.openSystemEqualizer();
-              if (context.mounted && !ok) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content:
-                        Text('No system equalizer app found on this device.'),
+          _HighlightableSetting(
+            settingId: 'playback_automix_performance',
+            highlightId: highlightId,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Automix performance',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                   ),
-                );
-              }
-            },
+                  const SizedBox(height: 4),
+                  Text(
+                    '${activeAutomixMode.maxWorkers} worker${activeAutomixMode.maxWorkers == 1 ? '' : 's'} · ${activeAutomixMode.lookAheadSeconds}s look-ahead · ${activeAutomixMode.allowMetered ? 'Metered allowed' : 'Wi-Fi only'}',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final mode in AutomixPerformanceMode.values)
+                        ChoiceChip(
+                          label: Text(_automixModeTitle(mode)),
+                          selected: prefs.automixPerformance == mode.name,
+                          selectedColor: Colors.white,
+                          backgroundColor: const Color(0xFF1D1D24),
+                          labelStyle: TextStyle(
+                            color: prefs.automixPerformance == mode.name
+                                ? Colors.black
+                                : Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          onSelected: (_) async {
+                            await prefs.setAutomixPerformance(mode.name);
+                            unawaited(player.syncPlaybackEngine());
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_skip_silence',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.volume_off_outlined, color: Colors.white),
+              title: const Text('Skip silence',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                effective.skipSilenceReason ?? 'Trim quiet gaps between phrases',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: player.skipSilence,
+              onChanged: (_) {
+                player.toggleSkipSilence();
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_fade_out_on_pause',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.nights_stay_outlined, color: Colors.white),
+              title: const Text('Fade out before pausing',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                effective.fadesReason ??
+                    '30s sleep-timer fade; manual Pause stays immediate',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: player.fadeOutOnPause,
+              onChanged: (v) {
+                player.setFadeOutOnPause(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+        ]),
+        const SizedBox(height: 18),
+        _sectionHeader('SPATIAL, EQ & TIMING'),
+        _settingsCard([
+          _HighlightableSetting(
+            settingId: 'playback_spatial_audio',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.surround_sound_outlined, color: Colors.white),
+              title: const Text('Spatial audio',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                'Android Spatializer: $spatialLabel${effective.spatialAudioReason != null ? ' · ${effective.spatialAudioReason}' : ''}',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.spatialAudio,
+              onChanged: (v) async {
+                await prefs.setSpatialAudio(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_dolby_atmos',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.spatial_audio_rounded, color: Colors.white),
+              title: const Text('Dolby Atmos',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                '$atmosLabel${effective.dolbyAtmosReason != null ? ' · ${effective.dolbyAtmosReason}' : ''}',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              value: prefs.dolbyAtmos,
+              onChanged: (v) async {
+                await prefs.setDolbyAtmos(v);
+                unawaited(player.syncPlaybackEngine());
+              },
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_equalizer',
+            highlightId: highlightId,
+            child: ListTile(
+              leading: const Icon(Icons.equalizer_rounded, color: Colors.white),
+              title: const Text('Equalizer',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                effective.eqActive
+                    ? 'Active · ${prefs.eqPreset} (7-band EQ & tone)'
+                    : (effective.eqReason ?? 'Off · 7-band EQ, tone & balance'),
+                style: const TextStyle(color: Colors.white54),
+              ),
+              trailing:
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              onTap: () => _showEqualizerSheet(context, player),
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_speed',
+            highlightId: highlightId,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Playback speed',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 15)),
+                      Text('${player.playbackSpeed}x',
+                          style: const TextStyle(color: Colors.white54)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final speed in speeds)
+                        ChoiceChip(
+                          label: Text('${speed}x'),
+                          selected:
+                              (player.playbackSpeed - speed).abs() < 0.01,
+                          selectedColor: Colors.white,
+                          backgroundColor: const Color(0xFF1D1D24),
+                          labelStyle: TextStyle(
+                            color: (player.playbackSpeed - speed).abs() < 0.01
+                                ? Colors.black
+                                : Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          onSelected: (_) => player.setPlaybackSpeed(speed),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'playback_sleep_timer',
+            highlightId: highlightId,
+            child: ListTile(
+              leading: const Icon(Icons.bedtime_outlined, color: Colors.white),
+              title: const Text('Sleep timer',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                player.stopAfterTrack
+                    ? 'Stop after this track'
+                    : player.sleepRemaining == null
+                        ? 'Off'
+                        : '${(player.sleepRemaining!.inSeconds + 59) ~/ 60} min remaining',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              trailing:
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              onTap: () => _showSleepTimerSheet(context, player),
+            ),
           ),
         ]),
       ],
+    );
+  }
+
+  void _showEqualizerSheet(BuildContext context, PlayerManager player) {
+    final prefs = AppPreferences.instance;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF12121A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.82,
+          minChildSize: 0.5,
+          maxChildSize: 0.94,
+          builder: (_, scrollController) {
+            return ListenableBuilder(
+              listenable: Listenable.merge([player, prefs]),
+              builder: (context, _) {
+                final effective = player.effectivePlaybackState;
+                final bands = List<double>.from(prefs.eqBandsDb);
+                return SafeArea(
+                  child: ListView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            '7-Band Equalizer',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await prefs.setEqPreset('Flat');
+                              await prefs.setEqBandsDb(
+                                  SevenBandEqConfig.presets['Flat']!);
+                              await prefs.setEqBassDb(0.0);
+                              await prefs.setEqTrebleDb(0.0);
+                              await prefs.setEqBalance(0.0);
+                              unawaited(player.syncPlaybackEngine());
+                            },
+                            child: const Text('Reset'),
+                          ),
+                        ],
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Enable Equalizer',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          effective.eqReason ??
+                              (effective.eqActive ? 'Active' : 'Off'),
+                          style: TextStyle(
+                            color: effective.eqReason != null
+                                ? Colors.amberAccent
+                                : Colors.white54,
+                          ),
+                        ),
+                        value: prefs.eqEnabled,
+                        onChanged: (v) async {
+                          await prefs.setEqEnabled(v);
+                          unawaited(player.syncPlaybackEngine());
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Presets',
+                          style: TextStyle(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final entry in SevenBandEqConfig.presets.entries)
+                            ChoiceChip(
+                              label: Text(entry.key),
+                              selected: prefs.eqPreset == entry.key,
+                              selectedColor: Colors.white,
+                              backgroundColor: const Color(0xFF1D1D24),
+                              labelStyle: TextStyle(
+                                color: prefs.eqPreset == entry.key
+                                    ? Colors.black
+                                    : Colors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              onSelected: (_) async {
+                                await prefs.setEqEnabled(true);
+                                await prefs.setEqPreset(entry.key);
+                                await prefs.setEqBandsDb(entry.value);
+                                unawaited(player.syncPlaybackEngine());
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Text('Frequency Bands',
+                          style: TextStyle(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      for (var i = 0;
+                          i < SevenBandEqConfig.centerFrequenciesHz.length;
+                          i++)
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 48,
+                              child: Text(
+                                '${_freqLabel(SevenBandEqConfig.centerFrequenciesHz[i])} Hz',
+                                style: const TextStyle(
+                                    color: Colors.white70, fontSize: 12),
+                              ),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                value: bands[i].clamp(-12.0, 12.0),
+                                min: -12.0,
+                                max: 12.0,
+                                divisions: 48,
+                                activeColor: Colors.white,
+                                inactiveColor: Colors.white24,
+                                onChanged: (v) async {
+                                  final updated = List<double>.from(bands);
+                                  updated[i] = v;
+                                  await prefs.setEqEnabled(true);
+                                  await prefs.setEqPreset('Custom');
+                                  await prefs.setEqBandsDb(updated);
+                                  unawaited(player.syncPlaybackEngine());
+                                },
+                              ),
+                            ),
+                            SizedBox(
+                              width: 52,
+                              child: Text(
+                                '${bands[i] >= 0 ? '+' : ''}${bands[i].toStringAsFixed(1)} dB',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                    color: Colors.white54, fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      const SizedBox(height: 12),
+                      const Text('Tone & Balance',
+                          style: TextStyle(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w600)),
+                      Row(
+                        children: [
+                          const SizedBox(
+                            width: 64,
+                            child: Text('Bass',
+                                style: TextStyle(color: Colors.white70)),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.eqBassDb.clamp(-12.0, 12.0),
+                              min: -12.0,
+                              max: 12.0,
+                              divisions: 48,
+                              activeColor: Colors.white,
+                              inactiveColor: Colors.white24,
+                              onChanged: (v) async {
+                                await prefs.setEqEnabled(true);
+                                await prefs.setEqBassDb(v);
+                                unawaited(player.syncPlaybackEngine());
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 52,
+                            child: Text(
+                              '${prefs.eqBassDb >= 0 ? '+' : ''}${prefs.eqBassDb.toStringAsFixed(1)} dB',
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                  color: Colors.white54, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          const SizedBox(
+                            width: 64,
+                            child: Text('Treble',
+                                style: TextStyle(color: Colors.white70)),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.eqTrebleDb.clamp(-12.0, 12.0),
+                              min: -12.0,
+                              max: 12.0,
+                              divisions: 48,
+                              activeColor: Colors.white,
+                              inactiveColor: Colors.white24,
+                              onChanged: (v) async {
+                                await prefs.setEqEnabled(true);
+                                await prefs.setEqTrebleDb(v);
+                                unawaited(player.syncPlaybackEngine());
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 52,
+                            child: Text(
+                              '${prefs.eqTrebleDb >= 0 ? '+' : ''}${prefs.eqTrebleDb.toStringAsFixed(1)} dB',
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                  color: Colors.white54, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          const SizedBox(
+                            width: 64,
+                            child: Text('L/R',
+                                style: TextStyle(color: Colors.white70)),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: prefs.eqBalance.clamp(-1.0, 1.0),
+                              min: -1.0,
+                              max: 1.0,
+                              divisions: 20,
+                              activeColor: Colors.white,
+                              inactiveColor: Colors.white24,
+                              onChanged: (v) async {
+                                await prefs.setEqEnabled(true);
+                                await prefs.setEqBalance(v);
+                                unawaited(player.syncPlaybackEngine());
+                              },
+                            ),
+                          ),
+                          SizedBox(
+                            width: 52,
+                            child: Text(
+                              prefs.eqBalance == 0
+                                  ? 'Center'
+                                  : prefs.eqBalance < 0
+                                      ? 'L ${(-prefs.eqBalance * 100).round()}%'
+                                      : 'R ${(prefs.eqBalance * 100).round()}%',
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                  color: Colors.white54, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Clipping protection: Combined band and tone boost is automatically headroom-clamped at +12.0 dB.',
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
     );
   }
 
