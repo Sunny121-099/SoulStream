@@ -1163,11 +1163,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!AppPreferences.instance.hideTopPicks &&
+                      if (!AppPreferences.instance.hideFindYourMood &&
                           shelves != null &&
                           _hasMusic(shelves))
                         MusicShelves(tracks: _quickPicks(shelves)),
-                      if (!AppPreferences.instance.hideFindYourMood &&
+                      if (!AppPreferences.instance.hideTopPicks &&
                           shelves != null &&
                           _hasMusic(shelves))
                         HomeRecommendations(
