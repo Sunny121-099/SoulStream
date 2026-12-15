@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../widgets/output_controls.dart';
 import '../widgets/player_title.dart';
+import '../widgets/player_status_text.dart';
 import 'catalog_screen.dart';
 import '../widgets/playlist_picker.dart';
 import 'package:flutter/material.dart';
@@ -577,16 +578,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         loopMode == LoopModeOption.off ? Colors.white60 : Colors.white;
     final topPad = MediaQuery.paddingOf(context).top;
     final tall = MediaQuery.sizeOf(context).height >= 660;
-    final bitrate = playerManager.streamBitrate;
-    final quality = playerManager.dataSaverMode
-        ? AudioQuality.low : AudioSources.instance.streamQuality;
-    final lossless = RegExp(r'flac|alac|pcm|wav', caseSensitive: false).hasMatch(playerManager.streamCodec ?? '');
-    final name = lossless ? 'Lossless' : (bitrate ?? 0) >= 120000 ? 'High' : 'Low';
-    final qualityText = bitrate != null && bitrate > 0
-        ? '$name · ${(bitrate / 1000).round()} kbps'
-        : song.isLocalDevice || song.isAsset
-            ? playerManager.streamCodec ?? 'Local audio'
-            : lossless ? 'Lossless' : '${quality.label} preferred';
+    final qualityText = describePlaybackFormat(
+      codec: playerManager.streamCodec,
+      bitrate: playerManager.streamBitrate,
+      bitDepth: playerManager.streamBitDepth,
+      sampleRate: playerManager.streamSampleRate,
+      isLocal: song.isLocalDevice || song.isAsset,
+    );
 
     return Stack(
       children: [
@@ -795,7 +793,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       final i = LyricsService.activeLineIndex(lines, position);
                       return InkWell(onTap: () => _panel(false),
                         child: Row(children: [
-                          Expanded(child: Text(i < 0 ? 'Lyrics' : lines[i].text,
+                          Expanded(child: PlayerStatusText(i < 0 ? 'Lyrics' : lines[i].text,
                             maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
                           if (playerManager.lyrics.link != null)
@@ -857,13 +855,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(_formatDuration(position)),
-                                Flexible(child: InkWell(
-                                  onTap: () => _showQualitySheet(playerManager),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                    child: Text(qualityText, maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: Colors.white, fontSize: 11)),
+                                Flexible(child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  child: PlayerStatusText(
+                                    qualityText, maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white, fontSize: 11),
                                   ),
                                 )),
                                 Text(duration > position
@@ -995,17 +992,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           active: _queueMode && _showLyrics, accent: Colors.white,
                           onTap: () => _panel(true),
                         ),
-                            _UtilityButton(
-                              icon: Icons.high_quality_outlined,
-                              label: 'Quality',
-                              active: true,
-                              accent: playerManager.artworkColors.primary,
-                              onTap: () {
-                                AppHaptics().tabTap();
-                                _showQualitySheet(playerManager);
-                              },
-                            ),
-                            _UtilityButton(
+                             _UtilityButton(
                               icon: Icons.info_outline_rounded,
                               label: 'Info',
                               active: false,

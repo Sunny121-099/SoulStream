@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.audiofx.AudioEffect
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -19,8 +20,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -44,9 +48,11 @@ class MainActivity : AudioServiceActivity() {
     private var hummingPermission: MethodChannel.Result? = null
     private val hummingRecorder by lazy { HummingRecorder(applicationContext) }
     private var removeCallObserver: (() -> Unit)? = null
+    private var removeVolumeObserver: (() -> Unit)? = null
 
     override fun onDestroy() {
         removeCallObserver?.invoke()
+        removeVolumeObserver?.invoke()
         hummingRecorder.discard()
         playbackPulse.release()
         super.onDestroy()
@@ -59,6 +65,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         removeLegacyGeminiKey()
         enableHighRefreshRate()
     }
@@ -98,7 +105,48 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/media_volume")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    onCancel(null)
+                    val audio = getSystemService(AudioManager::class.java) ?: return
+                    val handler = Handler(Looper.getMainLooper())
+                    var previous: Pair<Int, Int>? = null
+                    fun emitIfChanged() {
+                        val stream = AudioManager.STREAM_MUSIC
+                        val snapshot = audio.getStreamVolume(stream) to audio.getStreamMaxVolume(stream)
+                        if (snapshot != previous) {
+                            previous = snapshot
+                            events.success(snapshot.first)
+                        }
+                    }
+                    val observer = object : ContentObserver(handler) {
+                        override fun onChange(selfChange: Boolean) = emitIfChanged()
+                    }
+                    val registered = runCatching {
+                        contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+                    }.isSuccess
+                    // Some Android builds change Bluetooth volume without notifying Settings.
+                    val poll = object : Runnable {
+                        override fun run() {
+                            emitIfChanged()
+                            handler.postDelayed(this, 350L)
+                        }
+                    }
+                    removeVolumeObserver = {
+                        handler.removeCallbacks(poll)
+                        if (registered) contentResolver.unregisterContentObserver(observer)
+                    }
+                    poll.run()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    removeVolumeObserver?.invoke()
+                    removeVolumeObserver = null
+                }
+            })
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/call_mode")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {

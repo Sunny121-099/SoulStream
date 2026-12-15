@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import '../services/player_manager.dart';
 
 const playerChannel = MethodChannel('com.soulstream.app/local_audio');
+const _volumeChannel = EventChannel('com.soulstream.app/media_volume');
+final _volumeEvents = _volumeChannel.receiveBroadcastStream();
 
 class OutputControls extends StatefulWidget {
   const OutputControls({super.key, required this.onPipeline, this.sheet = false, this.leading, this.trailing});
@@ -24,6 +26,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   bool dragging = false;
   int request = 0;
   Timer? _poll;
+  StreamSubscription<dynamic>? _volumeSubscription;
 
   @override
   void initState() {
@@ -34,6 +37,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   @override
   void dispose() {
     _poll?.cancel();
+    unawaited(_volumeSubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -43,18 +47,40 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
     super.didChangeDependencies();
     _poll?.cancel();
     if (TickerMode.valuesOf(context).enabled) {
+      _listenForVolume();
       update();
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!dragging && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
           update();
         }
       });
+    } else {
+      _stopListeningForVolume();
     }
+  }
+
+  void _listenForVolume() {
+    _volumeSubscription ??= _volumeEvents.listen((_) {
+      if (!dragging) unawaited(update());
+    }, onError: (Object _) {
+      // Keep the periodic snapshot as a fallback on unsupported devices.
+    });
+  }
+
+  void _stopListeningForVolume() {
+    unawaited(_volumeSubscription?.cancel());
+    _volumeSubscription = null;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) update();
+    if (state == AppLifecycleState.resumed &&
+        TickerMode.valuesOf(context).enabled) {
+      _listenForVolume();
+      unawaited(update());
+    } else {
+      _stopListeningForVolume();
+    }
   }
 
   Future<void> update([int? value]) async {

@@ -394,15 +394,11 @@ void main() {
       expect(find.text('This phone'), findsNothing);
       expect(find.text('Lyrics'), findsOneWidget);
 
-      await tester.tap(find.text('Quality'));
-      await tester.pump();
+      final audioFormat = find.text('Audio format unavailable');
+      expect(audioFormat, findsOneWidget);
+      await tester.tap(audioFormat);
       await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('Low · <120 kbps'), findsOneWidget);
-      expect(find.text('High · >120 kbps'), findsOneWidget);
-      expect(find.text('Lossless'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Low · <120 kbps'), findsNothing);
 
       await tester.tap(find.text('Info'));
       await tester.pump();
