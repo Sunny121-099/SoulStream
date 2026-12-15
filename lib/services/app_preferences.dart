@@ -6,6 +6,11 @@ class AppPreferences extends ChangeNotifier {
   static final AppPreferences instance = AppPreferences._();
 
   static const int backupSchemaVersion = 1;
+  static const Set<String> validPlayerThemes = <String>{
+    'default',
+    'legacy',
+    'simple',
+  };
 
   static const _hideStatusBarKey = 'hide_status_bar_in_player_v1';
   static const _hideRecentsKey = 'content_hide_recents_v1';
@@ -18,6 +23,21 @@ class AppPreferences extends ChangeNotifier {
   static const _noRepeatInSessionKey = 'misc_no_repeat_session_v1';
   static const _hideSongStatusKey = 'misc_hide_song_status_v1';
   static const _showStatsForNerdsKey = 'misc_show_stats_for_nerds_v1';
+
+  static const _loudnessNormalizationKey = 'playback_loudness_norm_v1';
+  static const _disableLoudnessOnSpeakerKey =
+      'playback_loudness_disable_speaker_v1';
+  static const _spatialAudioKey = 'playback_spatial_audio_v1';
+  static const _eqEnabledKey = 'playback_eq_enabled_v1';
+  static const _eqBandLevelsMbKey = 'playback_eq_bands_mb_v1';
+  static const _playNextOnSwipeKey = 'misc_play_next_on_swipe_v1';
+  static const _stopOnTaskRemovedKey = 'misc_stop_on_task_removed_v1';
+  static const _showQueueHistoryKey = 'misc_show_queue_history_v1';
+  static const _fullScreenCoverArtKey = 'appearance_fullscreen_cover_art_v1';
+  static const _reduceDynamicBlurKey = 'appearance_reduce_dynamic_blur_v1';
+  static const _disableBlendEffectsKey = 'appearance_disable_blend_v1';
+  static const _playerThemeKey = 'appearance_player_theme_v1';
+  static const _lowResourceModeKey = 'perf_low_resource_mode_v1';
 
   bool _hideStatusBarInPlayer = false;
   bool get hideStatusBarInPlayer => _hideStatusBarInPlayer;
@@ -52,6 +72,48 @@ class AppPreferences extends ChangeNotifier {
   bool _showStatsForNerds = false;
   bool get showStatsForNerds => _showStatsForNerds;
 
+  bool _loudnessNormalization = false;
+  bool get loudnessNormalization => _loudnessNormalization;
+
+  bool _disableLoudnessOnSpeaker = true;
+  bool get disableLoudnessOnSpeaker => _disableLoudnessOnSpeaker;
+
+  bool _spatialAudio = false;
+  bool get spatialAudio => _spatialAudio;
+
+  bool _eqEnabled = false;
+  bool get eqEnabled => _eqEnabled;
+
+  List<int> _eqBandLevelsMb = const [];
+  List<int> get eqBandLevelsMb => List<int>.unmodifiable(_eqBandLevelsMb);
+
+  bool _playNextOnSwipe = false;
+  bool get playNextOnSwipe => _playNextOnSwipe;
+
+  bool _stopOnTaskRemoved = false;
+  bool get stopOnTaskRemoved => _stopOnTaskRemoved;
+
+  bool _showQueueHistory = false;
+  bool get showQueueHistory => _showQueueHistory;
+
+  bool _fullScreenCoverArt = false;
+  bool get fullScreenCoverArt => _fullScreenCoverArt;
+
+  bool _reduceDynamicBlur = false;
+  bool get reduceDynamicBlur => _reduceDynamicBlur;
+
+  bool _disableBlendEffects = false;
+  bool get disableBlendEffects => _disableBlendEffects;
+
+  String _playerTheme = 'default';
+  String get playerTheme => _playerTheme;
+
+  bool _lowResourceMode = false;
+  bool get lowResourceMode => _lowResourceMode;
+
+  static String _normalizePlayerTheme(String? value) =>
+      value != null && validPlayerThemes.contains(value) ? value : 'default';
+
   Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -67,6 +129,27 @@ class AppPreferences extends ChangeNotifier {
       _noRepeatInSession = prefs.getBool(_noRepeatInSessionKey) ?? false;
       _hideSongStatus = prefs.getBool(_hideSongStatusKey) ?? false;
       _showStatsForNerds = prefs.getBool(_showStatsForNerdsKey) ?? false;
+
+      _loudnessNormalization =
+          prefs.getBool(_loudnessNormalizationKey) ?? false;
+      _disableLoudnessOnSpeaker =
+          prefs.getBool(_disableLoudnessOnSpeakerKey) ?? true;
+      _spatialAudio = prefs.getBool(_spatialAudioKey) ?? false;
+      _eqEnabled = prefs.getBool(_eqEnabledKey) ?? false;
+      final rawBands = prefs.getStringList(_eqBandLevelsMbKey);
+      _eqBandLevelsMb = rawBands == null
+          ? const []
+          : List<int>.unmodifiable(
+              rawBands.map(int.tryParse).whereType<int>(),
+            );
+      _playNextOnSwipe = prefs.getBool(_playNextOnSwipeKey) ?? false;
+      _stopOnTaskRemoved = prefs.getBool(_stopOnTaskRemovedKey) ?? false;
+      _showQueueHistory = prefs.getBool(_showQueueHistoryKey) ?? false;
+      _fullScreenCoverArt = prefs.getBool(_fullScreenCoverArtKey) ?? false;
+      _reduceDynamicBlur = prefs.getBool(_reduceDynamicBlurKey) ?? false;
+      _disableBlendEffects = prefs.getBool(_disableBlendEffectsKey) ?? false;
+      _playerTheme = _normalizePlayerTheme(prefs.getString(_playerThemeKey));
+      _lowResourceMode = prefs.getBool(_lowResourceModeKey) ?? false;
       notifyListeners();
     } catch (_) {}
   }
@@ -75,6 +158,23 @@ class AppPreferences extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(key, value);
+    } catch (_) {}
+  }
+
+  Future<void> _persistString(String key, String value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, value);
+    } catch (_) {}
+  }
+
+  Future<void> _persistIntList(String key, List<int> values) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        key,
+        values.map((v) => v.toString()).toList(growable: false),
+      );
     } catch (_) {}
   }
 
@@ -155,10 +255,103 @@ class AppPreferences extends ChangeNotifier {
     await _persistBool(_showStatsForNerdsKey, value);
   }
 
+  Future<void> setLoudnessNormalization(bool value) async {
+    if (_loudnessNormalization == value) return;
+    _loudnessNormalization = value;
+    notifyListeners();
+    await _persistBool(_loudnessNormalizationKey, value);
+  }
+
+  Future<void> setDisableLoudnessOnSpeaker(bool value) async {
+    if (_disableLoudnessOnSpeaker == value) return;
+    _disableLoudnessOnSpeaker = value;
+    notifyListeners();
+    await _persistBool(_disableLoudnessOnSpeakerKey, value);
+  }
+
+  Future<void> setSpatialAudio(bool value) async {
+    if (_spatialAudio == value) return;
+    _spatialAudio = value;
+    notifyListeners();
+    await _persistBool(_spatialAudioKey, value);
+  }
+
+  Future<void> setEqEnabled(bool value) async {
+    if (_eqEnabled == value) return;
+    _eqEnabled = value;
+    notifyListeners();
+    await _persistBool(_eqEnabledKey, value);
+  }
+
+  Future<void> setEqBandLevelsMb(List<int> value) async {
+    final next = List<int>.unmodifiable(value);
+    if (listEquals(_eqBandLevelsMb, next)) return;
+    _eqBandLevelsMb = next;
+    notifyListeners();
+    await _persistIntList(_eqBandLevelsMbKey, next);
+  }
+
+  Future<void> setPlayNextOnSwipe(bool value) async {
+    if (_playNextOnSwipe == value) return;
+    _playNextOnSwipe = value;
+    notifyListeners();
+    await _persistBool(_playNextOnSwipeKey, value);
+  }
+
+  Future<void> setStopOnTaskRemoved(bool value) async {
+    if (_stopOnTaskRemoved == value) return;
+    _stopOnTaskRemoved = value;
+    notifyListeners();
+    await _persistBool(_stopOnTaskRemovedKey, value);
+  }
+
+  Future<void> setShowQueueHistory(bool value) async {
+    if (_showQueueHistory == value) return;
+    _showQueueHistory = value;
+    notifyListeners();
+    await _persistBool(_showQueueHistoryKey, value);
+  }
+
+  Future<void> setFullScreenCoverArt(bool value) async {
+    if (_fullScreenCoverArt == value) return;
+    _fullScreenCoverArt = value;
+    notifyListeners();
+    await _persistBool(_fullScreenCoverArtKey, value);
+  }
+
+  Future<void> setReduceDynamicBlur(bool value) async {
+    if (_reduceDynamicBlur == value) return;
+    _reduceDynamicBlur = value;
+    notifyListeners();
+    await _persistBool(_reduceDynamicBlurKey, value);
+  }
+
+  Future<void> setDisableBlendEffects(bool value) async {
+    if (_disableBlendEffects == value) return;
+    _disableBlendEffects = value;
+    notifyListeners();
+    await _persistBool(_disableBlendEffectsKey, value);
+  }
+
+  Future<void> setPlayerTheme(String value) async {
+    final next = _normalizePlayerTheme(value);
+    if (_playerTheme == next) return;
+    _playerTheme = next;
+    notifyListeners();
+    await _persistString(_playerThemeKey, next);
+  }
+
+  Future<void> setLowResourceMode(bool value) async {
+    if (_lowResourceMode == value) return;
+    _lowResourceMode = value;
+    notifyListeners();
+    await _persistBool(_lowResourceModeKey, value);
+  }
+
   Map<String, dynamic> exportBackup() {
     return <String, dynamic>{
       'schemaVersion': backupSchemaVersion,
-      'preferences': <String, bool>{
+      'preferences': <String, dynamic>{
         'hideStatusBarInPlayer': _hideStatusBarInPlayer,
         'hideRecents': _hideRecents,
         'hideVideosFromHome': _hideVideosFromHome,
@@ -170,6 +363,19 @@ class AppPreferences extends ChangeNotifier {
         'noRepeatInSession': _noRepeatInSession,
         'hideSongStatus': _hideSongStatus,
         'showStatsForNerds': _showStatsForNerds,
+        'loudnessNormalization': _loudnessNormalization,
+        'disableLoudnessOnSpeaker': _disableLoudnessOnSpeaker,
+        'spatialAudio': _spatialAudio,
+        'eqEnabled': _eqEnabled,
+        'eqBandLevelsMb': List<int>.from(_eqBandLevelsMb),
+        'playNextOnSwipe': _playNextOnSwipe,
+        'stopOnTaskRemoved': _stopOnTaskRemoved,
+        'showQueueHistory': _showQueueHistory,
+        'fullScreenCoverArt': _fullScreenCoverArt,
+        'reduceDynamicBlur': _reduceDynamicBlur,
+        'disableBlendEffects': _disableBlendEffects,
+        'playerTheme': _playerTheme,
+        'lowResourceMode': _lowResourceMode,
       },
     };
   }
@@ -186,7 +392,7 @@ class AppPreferences extends ChangeNotifier {
 
     int importedCount = 0;
 
-    Future<void> apply(
+    Future<void> applyBool(
       String name,
       String storageKey,
       bool current,
@@ -202,71 +408,177 @@ class AppPreferences extends ChangeNotifier {
       }
     }
 
-    await apply(
+    await applyBool(
       'hideStatusBarInPlayer',
       _hideStatusBarKey,
       _hideStatusBarInPlayer,
       (v) => _hideStatusBarInPlayer = v,
     );
-    await apply(
+    await applyBool(
       'hideRecents',
       _hideRecentsKey,
       _hideRecents,
       (v) => _hideRecents = v,
     );
-    await apply(
+    await applyBool(
       'hideVideosFromHome',
       _hideVideosFromHomeKey,
       _hideVideosFromHome,
       (v) => _hideVideosFromHome = v,
     );
-    await apply(
+    await applyBool(
       'hideTopPicks',
       _hideTopPicksKey,
       _hideTopPicks,
       (v) => _hideTopPicks = v,
     );
-    await apply(
+    await applyBool(
       'hideFindYourMood',
       _hideFindYourMoodKey,
       _hideFindYourMood,
       (v) => _hideFindYourMood = v,
     );
-    await apply(
+    await applyBool(
       'squareVideoThumbnails',
       _squareVideoThumbnailsKey,
       _squareVideoThumbnails,
       (v) => _squareVideoThumbnails = v,
     );
-    await apply(
+    await applyBool(
       'showTotalDuration',
       _showTotalDurationKey,
       _showTotalDuration,
       (v) => _showTotalDuration = v,
     );
-    await apply(
+    await applyBool(
       'blurUnfocusedLyrics',
       _blurUnfocusedLyricsKey,
       _blurUnfocusedLyrics,
       (v) => _blurUnfocusedLyrics = v,
     );
-    await apply(
+    await applyBool(
       'noRepeatInSession',
       _noRepeatInSessionKey,
       _noRepeatInSession,
       (v) => _noRepeatInSession = v,
     );
-    await apply(
+    await applyBool(
       'hideSongStatus',
       _hideSongStatusKey,
       _hideSongStatus,
       (v) => _hideSongStatus = v,
     );
-    await apply(
+    await applyBool(
       'showStatsForNerds',
       _showStatsForNerdsKey,
       _showStatsForNerds,
       (v) => _showStatsForNerds = v,
+    );
+
+    await applyBool(
+      'loudnessNormalization',
+      _loudnessNormalizationKey,
+      _loudnessNormalization,
+      (v) => _loudnessNormalization = v,
+    );
+    await applyBool(
+      'disableLoudnessOnSpeaker',
+      _disableLoudnessOnSpeakerKey,
+      _disableLoudnessOnSpeaker,
+      (v) => _disableLoudnessOnSpeaker = v,
+    );
+    await applyBool(
+      'spatialAudio',
+      _spatialAudioKey,
+      _spatialAudio,
+      (v) => _spatialAudio = v,
+    );
+    await applyBool(
+      'eqEnabled',
+      _eqEnabledKey,
+      _eqEnabled,
+      (v) => _eqEnabled = v,
+    );
+
+    final rawBands = source['eqBandLevelsMb'];
+    if (rawBands is List) {
+      final parsed = <int>[];
+      var valid = true;
+      for (final item in rawBands) {
+        if (item is int) {
+          parsed.add(item);
+        } else if (item is num) {
+          parsed.add(item.toInt());
+        } else {
+          final parsedInt = int.tryParse(item.toString());
+          if (parsedInt == null) {
+            valid = false;
+            break;
+          }
+          parsed.add(parsedInt);
+        }
+      }
+      if (valid) {
+        importedCount++;
+        final next = List<int>.unmodifiable(parsed);
+        if (!listEquals(_eqBandLevelsMb, next)) {
+          _eqBandLevelsMb = next;
+          await _persistIntList(_eqBandLevelsMbKey, next);
+        }
+      }
+    }
+
+    await applyBool(
+      'playNextOnSwipe',
+      _playNextOnSwipeKey,
+      _playNextOnSwipe,
+      (v) => _playNextOnSwipe = v,
+    );
+    await applyBool(
+      'stopOnTaskRemoved',
+      _stopOnTaskRemovedKey,
+      _stopOnTaskRemoved,
+      (v) => _stopOnTaskRemoved = v,
+    );
+    await applyBool(
+      'showQueueHistory',
+      _showQueueHistoryKey,
+      _showQueueHistory,
+      (v) => _showQueueHistory = v,
+    );
+    await applyBool(
+      'fullScreenCoverArt',
+      _fullScreenCoverArtKey,
+      _fullScreenCoverArt,
+      (v) => _fullScreenCoverArt = v,
+    );
+    await applyBool(
+      'reduceDynamicBlur',
+      _reduceDynamicBlurKey,
+      _reduceDynamicBlur,
+      (v) => _reduceDynamicBlur = v,
+    );
+    await applyBool(
+      'disableBlendEffects',
+      _disableBlendEffectsKey,
+      _disableBlendEffects,
+      (v) => _disableBlendEffects = v,
+    );
+
+    final rawTheme = source['playerTheme'];
+    if (rawTheme is String && validPlayerThemes.contains(rawTheme)) {
+      importedCount++;
+      if (_playerTheme != rawTheme) {
+        _playerTheme = rawTheme;
+        await _persistString(_playerThemeKey, rawTheme);
+      }
+    }
+
+    await applyBool(
+      'lowResourceMode',
+      _lowResourceModeKey,
+      _lowResourceMode,
+      (v) => _lowResourceMode = v,
     );
 
     if (importedCount > 0) {
