@@ -2289,7 +2289,8 @@ class _LocalMusicSettingsPageState extends State<_LocalMusicSettingsPage> {
 
     return _SettingsSubPageScaffold(
       title: 'Local Music',
-      children: [
+      listenable: Listenable.merge(const []),
+        children: [
         _settingsCard([
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
