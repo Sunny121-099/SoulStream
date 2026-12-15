@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.audiofx.AudioEffect
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -44,12 +47,27 @@ class MainActivity : AudioServiceActivity() {
     private var hummingPermission: MethodChannel.Result? = null
     private val hummingRecorder by lazy { HummingRecorder(applicationContext) }
     private var removeCallObserver: (() -> Unit)? = null
+    private var eqEffect: Equalizer? = null
+    private var loudnessEffect: LoudnessEnhancer? = null
+    private var virtualizerEffect: Virtualizer? = null
+    private var attachedSessionId: Int = 0
 
     override fun onDestroy() {
         removeCallObserver?.invoke()
         hummingRecorder.discard()
         playbackPulse.release()
+        releaseAudioEffects()
         super.onDestroy()
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { eqEffect?.release() }
+        runCatching { loudnessEffect?.release() }
+        runCatching { virtualizerEffect?.release() }
+        eqEffect = null
+        loudnessEffect = null
+        virtualizerEffect = null
+        attachedSessionId = 0
     }
 
     override fun onStop() {
@@ -95,6 +113,66 @@ class MainActivity : AudioServiceActivity() {
         } catch (_: Exception) {
             // Keep default refresh rate if device blocks mode changes.
         }
+    }
+
+    private fun getOutputRouteInfo(): Map<String, Any> {
+        val manager = getSystemService(AudioManager::class.java)
+        val devices = runCatching {
+            manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+
+        val externalDevice = devices.firstOrNull { device ->
+            when (device.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_BLE_BROADCAST,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_DEVICE,
+                AudioDeviceInfo.TYPE_USB_ACCESSORY,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_HEARING_AID -> true
+                else -> false
+            }
+        }
+
+        if (externalDevice != null) {
+            val routeType = when (externalDevice.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_BLE_BROADCAST -> "bluetooth"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired"
+                AudioDeviceInfo.TYPE_USB_DEVICE,
+                AudioDeviceInfo.TYPE_USB_ACCESSORY,
+                AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+                AudioDeviceInfo.TYPE_HEARING_AID -> "hearing_aid"
+                else -> "external"
+            }
+            val fallbackName = when (routeType) {
+                "bluetooth" -> "Bluetooth Audio"
+                "wired" -> "Wired Headphones"
+                "usb" -> "USB Audio"
+                else -> "External Audio"
+            }
+            val productName = externalDevice.productName?.toString()?.trim().orEmpty()
+            val deviceName = if (productName.isNotEmpty()) productName else fallbackName
+            return mapOf(
+                "isPhoneSpeaker" to false,
+                "deviceName" to deviceName,
+                "routeType" to routeType
+            )
+        }
+
+        return mapOf(
+            "isPhoneSpeaker" to true,
+            "deviceName" to "Phone Speaker",
+            "routeType" to "speaker"
+        )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -257,6 +335,102 @@ class MainActivity : AudioServiceActivity() {
                             "output" to output,
                             "androidApi" to Build.VERSION.SDK_INT,
                             "powerSaver" to powerSaver
+                        ))
+                    }
+                    "getAudioOutputInfo" -> result.success(getOutputRouteInfo())
+                    "attachAudioEffects" -> {
+                        val sessionId = call.argument<Int>("audioSessionId") ?: 0
+                        if (sessionId > 0 && sessionId != attachedSessionId) {
+                            releaseAudioEffects()
+                            attachedSessionId = sessionId
+                            try {
+                                eqEffect = Equalizer(0, sessionId)
+                            } catch (_: Exception) {
+                                eqEffect = null
+                            }
+                            try {
+                                loudnessEffect = LoudnessEnhancer(sessionId)
+                            } catch (_: Exception) {
+                                loudnessEffect = null
+                            }
+                            try {
+                                virtualizerEffect = Virtualizer(0, sessionId)
+                            } catch (_: Exception) {
+                                virtualizerEffect = null
+                            }
+                        }
+                        val eq = eqEffect
+                        val bandCount = runCatching { eq?.numberOfBands?.toInt() }.getOrNull() ?: 0
+                        val range = runCatching { eq?.bandLevelRange }.getOrNull()
+                        val minLevelMb = range?.getOrNull(0)?.toInt() ?: -1500
+                        val maxLevelMb = range?.getOrNull(1)?.toInt() ?: 1500
+                        val centerFreqsHz = if (eq != null && bandCount > 0) {
+                            (0 until bandCount).map { i ->
+                                runCatching { eq.getCenterFreq(i.toShort()) / 1000 }.getOrDefault(0)
+                            }
+                        } else {
+                            emptyList()
+                        }
+                        val response = mutableMapOf<String, Any>(
+                            "supported" to (eq != null),
+                            "bandCount" to bandCount,
+                            "minLevelMb" to minLevelMb,
+                            "maxLevelMb" to maxLevelMb,
+                            "centerFreqsHz" to centerFreqsHz,
+                            "loudnessSupported" to (loudnessEffect != null),
+                            "spatialSupported" to (virtualizerEffect != null)
+                        )
+                        response.putAll(getOutputRouteInfo())
+                        result.success(response)
+                    }
+                    "setEqConfig" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val bandLevelsMb = call.argument<List<Int>>("bandLevelsMb")
+                        val eq = eqEffect
+                        val applied = if (eq != null) {
+                            runCatching {
+                                val range = eq.bandLevelRange
+                                val minMb = range.getOrNull(0)?.toInt() ?: -1500
+                                val maxMb = range.getOrNull(1)?.toInt() ?: 1500
+                                if (bandLevelsMb != null) {
+                                    val count = minOf(bandLevelsMb.size, eq.numberOfBands.toInt())
+                                    for (i in 0 until count) {
+                                        val clamped = bandLevelsMb[i].coerceIn(minMb, maxMb)
+                                        eq.setBandLevel(i.toShort(), clamped.toShort())
+                                    }
+                                }
+                                eq.enabled = enabled
+                                true
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                        result.success(applied)
+                    }
+                    "setLoudnessNormalization" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val disableOnSpeaker = call.argument<Boolean>("disableOnSpeaker") ?: true
+                        val isPhoneSpeaker = getOutputRouteInfo()["isPhoneSpeaker"] as Boolean
+                        val active = enabled && !(disableOnSpeaker && isPhoneSpeaker)
+                        runCatching {
+                            loudnessEffect?.setTargetGain(if (active) 300 else 0)
+                            loudnessEffect?.enabled = active
+                        }
+                        result.success(mapOf(
+                            "active" to active,
+                            "isPhoneSpeaker" to isPhoneSpeaker,
+                            "supported" to (loudnessEffect != null)
+                        ))
+                    }
+                    "setSpatialAudio" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        runCatching {
+                            virtualizerEffect?.setStrength(if (enabled) 700.toShort() else 0.toShort())
+                            virtualizerEffect?.enabled = enabled
+                        }
+                        result.success(mapOf(
+                            "active" to (enabled && virtualizerEffect != null),
+                            "supported" to (virtualizerEffect != null)
                         ))
                     }
                     "publishDownload", "recoverDownloadCover", "sharedDownloadExists", "readSharedCover", "deleteSharedDownload" -> {
@@ -441,16 +615,22 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun queryLocalAudio(): List<Map<String, Any>> {
         val songs = mutableListOf<Map<String, Any>>()
-        val projection = arrayOf(
+        val projectionList = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM_ID
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DATA
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        }
+        val projection = projectionList.toTypedArray()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
@@ -467,6 +647,12 @@ class MainActivity : AudioServiceActivity() {
             val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                -1
+            }
 
             while (cursor.moveToNext() && songs.size < 250) {
                 val id = cursor.getLong(idCol)
@@ -484,6 +670,14 @@ class MainActivity : AudioServiceActivity() {
                     albumId
                 ).toString()
 
+                val rawDataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                val rawRelPath = if (relPathCol >= 0) cursor.getString(relPathCol) else null
+                val folderPath = when {
+                    !rawDataPath.isNullOrBlank() -> File(rawDataPath).parent ?: ""
+                    !rawRelPath.isNullOrBlank() -> rawRelPath.trimEnd('/')
+                    else -> ""
+                }
+
                 songs.add(
                     mapOf(
                         "id" to "local_$id",
@@ -492,7 +686,8 @@ class MainActivity : AudioServiceActivity() {
                         "album" to (cursor.getString(albumCol) ?: "Device Music"),
                         "durationMs" to durationMs,
                         "audioUrl" to contentUri,
-                        "imageUrl" to artUri
+                        "imageUrl" to artUri,
+                        "folderPath" to folderPath
                     )
                 )
             }
