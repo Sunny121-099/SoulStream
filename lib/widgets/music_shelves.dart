@@ -67,7 +67,7 @@ class MusicShelves extends StatelessWidget {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (tracks.isNotEmpty) SizedBox(height: side, child: ListView.separated(
           scrollDirection: Axis.horizontal, itemCount: math.min(tracks.length, 7),
-          separatorBuilder: (_, _) => const SizedBox(width: 14),
+          separatorBuilder: (_, __) => const SizedBox(width: 14),
           itemBuilder: (_, i) {
             final song = tracks[i];
             final station = i == 1 && song.isYouTubeMusic;
@@ -140,7 +140,7 @@ class MusicShelves extends StatelessWidget {
         ]),
         SizedBox(height: small + scale.scale(16) * 1.6 + 10, child: ListView.separated(
           scrollDirection: Axis.horizontal, itemCount: moods.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 14),
+          separatorBuilder: (_, __) => const SizedBox(width: 14),
           itemBuilder: (_, i) => SizedBox(width: small,
             child: tile(i, () => onMood(moods[i].$1))),
         )),

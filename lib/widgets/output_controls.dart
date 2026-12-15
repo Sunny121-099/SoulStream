@@ -115,8 +115,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
             try {
               await playerChannel.invokeMethod<void>('switchOutput');
             } on MissingPluginException {
-              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Use your system audio settings.')));
+              if (context.mounted) { ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Use your system audio settings.'))); }
             }
           }),
         if (limit > 1) slider,

@@ -47,8 +47,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
   void showMood(HomeMood mood) {
     if (_mood != mood) _select(mood);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Scrollable.ensureVisible(context, alignment: .08,
-          duration: const Duration(milliseconds: 320), curve: Curves.easeOut);
+      if (mounted) { Scrollable.ensureVisible(context, alignment: .08,
+          duration: const Duration(milliseconds: 320), curve: Curves.easeOut); }
     });
   }
 

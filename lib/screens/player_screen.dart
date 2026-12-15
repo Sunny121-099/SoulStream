@@ -797,7 +797,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 if (!_showLyrics && playerManager.lyrics.isSynced)
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
-                    builder: (_, position, _) {
+                    builder: (_, position, __) {
                       final lines = playerManager.lyrics.syncedLines;
                       final i = LyricsService.activeLineIndex(lines, position);
                       return InkWell(onTap: () => _panel(false),
