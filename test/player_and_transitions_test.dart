@@ -585,6 +585,24 @@ void main() {
     });
   });
 
+  testWidgets('Settings search can share the regular SoulStream download link', (tester) async {
+    MethodCall? request;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(localAudioChannel, (call) async {
+      if (call.method == 'shareApp') request = call;
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.enterText(find.byType(TextField).first, 'Share SoulStream');
+    await tester.pump();
+    await tester.tap(find.text('Share SoulStream'));
+    await tester.pump();
+    expect(request?.arguments, {
+      'text': 'Download SoulStream: https://github.com/Sunny121-099/SoulStream/releases/latest',
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('Quiet playback recovery and queue preservation', () {
     testWidgets('retries a failed stream quietly and keeps the selected track', (tester) async {
       await tester.pumpWidget(const SoulStreamApp());

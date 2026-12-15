@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
@@ -33,6 +34,40 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  static const _downloadLink = 'https://github.com/Sunny121-099/SoulStream/releases/latest';
+  static const _shareChannel = MethodChannel('com.soulstream.app/local_audio');
+
+  Future<void> _shareSoulStream() async {
+    try {
+      await _shareChannel.invokeMethod<void>('shareApp', {
+        'text': 'Download SoulStream: $_downloadLink',
+      });
+      return;
+    } on MissingPluginException {
+      // Use the clipboard on platforms without the native share sheet.
+    } on PlatformException {
+      // Keep the same link available if the chooser cannot open.
+    }
+    try {
+      await Clipboard.setData(const ClipboardData(text: _downloadLink));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('SoulStream download link copied')),
+      );
+    } on PlatformException {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('SoulStream download link'),
+          content: const SelectableText(_downloadLink),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Done')),
+          ],
+        ),
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -198,6 +233,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () => _openPage(context, const _MiscSettingsPage()),
                 ),
               ]),
+              const SizedBox(height: 22),
+              _settingsCard([
+                ListTile(
+                  leading: const Icon(Icons.share_outlined, color: Colors.white),
+                  title: const Text('Share SoulStream',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Send the official download link',
+                      style: TextStyle(color: Colors.white54)),
+                  onTap: _shareSoulStream,
+                ),
+              ]),
               const SizedBox(height: 28),
               const Center(
                 child: Text(
@@ -314,6 +360,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         keywords: 'recommendations personalized context history admin',
         icon: Icons.recommend_outlined,
         onTap: () => _openPage(context, const _RecommendationsSettingsPage()),
+      ),
+      (
+        title: 'Share SoulStream',
+        subtitle: 'Send the official download link',
+        keywords: 'share app soulstream invite download apk link',
+        icon: Icons.share_outlined,
+        onTap: _shareSoulStream,
       ),
       (
         title: 'App Icon & Miscellaneous',

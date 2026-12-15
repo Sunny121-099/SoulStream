@@ -304,13 +304,15 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(null)
                     }
-                    "shareTrack" -> {
+                    "shareTrack", "shareApp" -> {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
                         }
-                        startActivity(Intent.createChooser(intent, "Share song"))
-                        result.success(null)
+                        val title = if (call.method == "shareApp") "Share SoulStream" else "Share song"
+                        runCatching { startActivity(Intent.createChooser(intent, title)) }
+                            .onSuccess { result.success(null) }
+                            .onFailure { result.error("share_unavailable", it.message, null) }
                     }
                     "getListeningDevice" -> {
                         val manager = getSystemService(AudioManager::class.java)
