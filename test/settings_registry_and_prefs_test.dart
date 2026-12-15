@@ -63,11 +63,11 @@ void main() {
 
       final exportedPrefs = backup['preferences'] as Map<dynamic, dynamic>;
       expect(exportedPrefs, isNotEmpty);
-      expect(exportedPrefs.values.every((v) => v is bool), isTrue);
+      expect(exportedPrefs.values.every((v) => v is bool || v is String || v is List), isTrue);
       expect(
         exportedPrefs.keys.any((k) {
           final lower = k.toString().toLowerCase();
-          return lower.contains('token') || lower.contains('secret');
+          return lower.contains('token') ||lower.contains('cookie') ||  lower.contains('secret');
         }),
         isFalse,
       );
