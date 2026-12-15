@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
-import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/services/home_recommendations.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
@@ -22,7 +21,6 @@ List<Song> _songs(int count, [String name = 'Song']) => List.generate(
       count,
       (i) => Song(
         id: '$name $i',
-        youtubeVideoId: '$name $i',
         title: '$name $i',
         artist: 'Artist $i',
         album: '',
@@ -31,29 +29,6 @@ List<Song> _songs(int count, [String name = 'Song']) => List.generate(
         duration: const Duration(minutes: 3),
       ),
     );
-
-HomeScene _scene({
-  int hour = 18,
-  bool automatic = true,
-  bool local = true,
-  bool saver = false,
-  int weatherCode = 61,
-}) {
-  final now = DateTime(2026, 12, 15, hour);
-  return homeScene(
-    now: now,
-    automatic: automatic,
-    useLocation: local,
-    dataSaver: saver,
-    weather: WeatherData.fromWmoCode(
-      temperature: 21,
-      code: weatherCode,
-      cityName: 'Private Town',
-      placeType: WeatherPlaceType.mountain,
-      now: now,
-    ),
-  );
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -91,46 +66,76 @@ void main() {
     expect(homeRecommendations([[]]), isEmpty);
   });
 
-  test('Home uses broad conditions and honours location and data preferences', () {
-    final scene = _scene();
-    expect(scene.sources, [HomeMood.time, HomeMood.location, HomeMood.weather]);
-    expect(scene.timeQuery, contains('evening'));
-    expect(scene.locationQuery, contains('mountain'));
-    expect(scene.weatherQuery, contains('rain'));
-    for (final mood in scene.sources) {
-      expect(scene.queryFor(mood), isNot(contains('Private Town')));
-    }
-    expect(_scene(hour: 23).period, 'Late Night');
-    expect(_scene(hour: 5).period, 'Early Morning');
-    expect(_scene(hour: 8).period, 'Morning');
-    expect(_scene(hour: 12).period, 'Noon');
-    expect(_scene(hour: 15).period, 'Afternoon');
-    expect(_scene(hour: 20).period, 'Night');
-    expect(_scene(local: false).weatherQuery, isNull);
-    expect(_scene(local: false).locationQuery, isNull);
-    expect(_scene(saver: true).sources, [HomeMood.time]);
-    expect(_scene(automatic: false).sources, isEmpty);
-    expect(_scene(automatic: false).place, isNull);
+  test('Fresh songs outrank recent plays from every source', () {
+    final recent = _item('old', 'Artist', title: 'My song').toSong();
+    final tracks = homeRecommendations([
+      [_item('upload', 'Artist - Topic', title: 'My song (Official Audio)')],
+      [_item('played', 'Other')],
+      [_item('first', 'New'), _item('second', 'New')],
+    ], preferredArtists: ['Artist'], recentlyPlayed: {'played'}, recentSongs: [recent]);
+    expect(tracks.take(2).map((s) => s.youtubeVideoId), ['first', 'second']);
+    expect(tracks.length, 4);
   });
 
-  test('The blended queue includes each source and keeps a single copy of a song', () {
-    final base = _songs(3);
-    final tracks = blendHomePicks(base, [
-      _songs(1, 'Time'),
-      [base.first, ..._songs(1, 'Place')],
-      _songs(1, 'Rain'),
+  test('Merges upload labels while keeping remixes, covers and distinct scripts', () {
+    final tracks = homeRecommendations([
+      [
+        _item('a', 'Singer', title: 'তুমি  আমার'),
+        _item('b', 'Singer - Topic', title: ' তুমি আমার [Official Music Video]'),
+        _item('c', 'SINGER', title: 'তুমি আমার | Official Audio'),
+        _item('d', 'Singer', title: 'তুমি আমার (Remix)'),
+        _item('e', 'Another singer', title: 'তুমি আমার'),
+        _item('f', 'Singer', title: 'Tum Ho'),
+        _item('g', 'Singer', title: 'Tum Ho (Live)'),
+      ]
     ]);
-    expect(tracks.map((song) => song.title), unorderedEquals([
-      'Song 0', 'Song 1', 'Song 2', 'Time 0', 'Place 0', 'Rain 0',
-    ]));
-    expect(blendHomePicks(base, [[], []]), same(base));
+    expect(tracks.map((s) => s.youtubeVideoId), unorderedEquals(['a','d','e','f','g']));
+  });
+
+  test('Refresh replaces the previous nine covers when alternatives exist', () {
+    final source = List.generate(20, (i) => _item('id$i', 'Artist $i'));
+    final first = homeRecommendations([source]).take(9).toList();
+    final next = homeRecommendations([source], rotation: 1, previousPicks: first);
+    final seen = first.map((song) => song.youtubeVideoId).toSet();
+    expect(next.take(9).any((s) => seen.contains(s.youtubeVideoId)), isFalse);
+    expect(next.length, 20);
+    final small = homeRecommendations([source.take(3).toList()], previousPicks: first);
+    expect(small.length, 3);
+  });
+
+  test('Balances favorite collaborations with discovery and artist variety', () {
+    final songs = homeRecommendations([
+      [
+        for (var i = 0; i < 7; i++) _item('new$i', 'New $i'),
+        _item('collab', 'First, Favorite'),
+        _item('repeat', 'First, Other'),
+        _item('solo', 'Favorite'),
+        _item('last', 'Last'),
+      ],
+    ], preferredArtists: ['Favorite']);
+    expect(songs.first.youtubeVideoId, 'collab');
+    expect(songs[1].youtubeVideoId, 'new0');
+    expect(songs[3].youtubeVideoId, 'solo');
+    expect(songs.take(9).map((s) => s.artist.split(', ').first).toSet().length, 9);
+  });
+
+  test('Home keeps the existing filters and rotates mood searches within budget', () {
+    expect(HomeMood.values.map((m) => m.label), [
+      'Quick Picks', 'Romance', 'Feel good', 'Party', 'Energize', 'Commute',
+      'Focus', 'Workout', 'Chill', 'Sleep',
+    ]);
+    for (final mood in HomeMood.values.skip(1)) {
+      final normal = mood.searches(0, dataSaver: false);
+      final refreshed = mood.searches(1, dataSaver: false);
+      expect(normal, [mood.query, mood.alternate]);
+      expect(refreshed.toSet().difference(normal.toSet()), hasLength(1));
+      expect(mood.searches(1, dataSaver: true), [mood.alternate]);
+    }
   });
 
   Future<void> showHome(
     WidgetTester tester, {
     required List<Song> picks,
-    HomeScene? scene,
-    VoidCallback? setup,
     Future<List<Song>> Function(HomeMood)? load,
     void Function(Song, List<Song>, String)? play,
     ValueChanged<Song>? more,
@@ -145,8 +150,6 @@ void main() {
             child: SingleChildScrollView(
               child: HomeRecommendations(
                 picks: picks,
-                scene: scene ?? _scene(automatic: false),
-                onLocalSetup: setup ?? () {},
                 refreshCount: 0,
                 loadMood: load ?? (_) async => [],
                 onRefresh: () async {},
@@ -225,66 +228,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Romantic 0'), findsOneWidget);
     expect(requests, 2);
-    await select(tester, 'For You');
-    await tester.pumpAndSettle();
-    expect(find.text('Song 0'), findsOneWidget);
-  });
-
-  testWidgets('For You keeps picks visible and reuses its filter searches', (tester) async {
-    final weather = Completer<List<Song>>();
-    final calls = <HomeMood>[];
-    await showHome(tester, picks: _songs(2), scene: _scene(), load: (mood) {
-      calls.add(mood);
-      if (mood == HomeMood.weather) return weather.future;
-      return Future.value(_songs(1, mood.label));
-    });
-    expect(find.text('Song 0'), findsOneWidget);
-    weather.complete(_songs(1, 'Rain'));
-    await tester.pumpAndSettle();
-    for (final title in ['Location 0', 'Rain 0', 'Time 0', 'Song 0']) {
-      expect(find.text(title), findsOneWidget);
-    }
-    await select(tester, 'Weather');
-    await tester.pumpAndSettle();
-    expect(find.text('Rain 0'), findsOneWidget);
-    expect(find.text('Time 0'), findsNothing);
     await select(tester, 'Quick Picks');
     await tester.pumpAndSettle();
     expect(find.text('Song 0'), findsOneWidget);
-    expect(find.text('Rain 0'), findsNothing);
-    expect(calls, [HomeMood.time, HomeMood.location, HomeMood.weather]);
-  });
-
-  testWidgets('Location stays optional and time is usable without it', (tester) async {
-    var settings = 0;
-    final calls = <HomeMood>[];
-    await showHome(tester, width: 288, picks: _songs(2), setup: () => settings++,
-        load: (mood) async {
-      calls.add(mood);
-      return _songs(1, mood.label);
-    });
-    await select(tester, 'Location');
-    await tester.pumpAndSettle();
-    expect(calls, isEmpty);
-    await tester.tap(find.text('Settings'));
-    expect(settings, 1);
-    await tester.tap(find.text('Use time instead'));
-    await tester.pumpAndSettle();
-    expect(calls, [HomeMood.time]);
-    expect(find.text('Time 0'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Location opt-out discards pending weather and place results', (tester) async {
-    final pending = Completer<List<Song>>();
-    Future<List<Song>> load(HomeMood mood) => mood == HomeMood.time
-        ? Future.value(_songs(1, 'Clock')) : pending.future;
-    await showHome(tester, picks: _songs(1), scene: _scene(), load: load);
-    await showHome(tester, picks: _songs(1), scene: _scene(local: false), load: load);
-    pending.complete(_songs(1, 'Old location'));
-    await tester.pumpAndSettle();
-    expect(find.text('Clock 0'), findsOneWidget);
-    expect(find.text('Old location 0'), findsNothing);
   });
 
   testWidgets('Narrow screens handle failed loads, retry and one result',
