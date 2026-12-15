@@ -11,6 +11,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
+import 'app_preferences.dart';
 import 'artwork_palette.dart';
 import 'audio_sources.dart';
 import 'diagnostics.dart';
@@ -61,6 +62,7 @@ class PlayerManager extends ChangeNotifier {
   late final AppLifecycleListener _playbackLifecycle;
   final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
+  final Set<String> _sessionPlayedIds = <String>{};
 
   static const MethodChannel _platformChannel =
       MethodChannel('com.soulstream.app/local_audio');
@@ -1039,6 +1041,8 @@ class PlayerManager extends ChangeNotifier {
     _bufferTimer?.cancel();
     _bufferTimer = null;
     final request = ++_playbackRequest;
+    if (song.id.isNotEmpty) _sessionPlayedIds.add(song.id);
+    if (song.youtubeVideoId.isNotEmpty) _sessionPlayedIds.add(song.youtubeVideoId);
     if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
         await _audioPlayer.pause();
@@ -1132,13 +1136,20 @@ class PlayerManager extends ChangeNotifier {
       if (needsMusicStream) {
         if (!_audioSourcesReady) await audioSources.ready;
         if (request != _playbackRequest) return;
-        _loadedStreamQuality = audioSources.streamQuality;
+        AudioQuality effectiveQuality = audioSources.streamQuality;
+        try {
+          final onWifi = await DownloadService().isOnWifi();
+          effectiveQuality = audioSources.effectiveStreamQuality(onWifi: onWifi);
+        } catch (_) {
+          effectiveQuality = audioSources.streamQuality;
+        }
+        _loadedStreamQuality = effectiveQuality;
       }
       final lowQuality = _dataSaverMode || _loadedStreamQuality == AudioQuality.low;
       final variant = localOverride != null || song.isAsset || song.isLiveRadio || song.isLocalDevice
           ? null
           : needsMusicStream
-              ? _cacheVariant(lowQuality ? AudioQuality.low : audioSources.streamQuality, audioSources)
+              ? _cacheVariant(lowQuality ? AudioQuality.low : (_loadedStreamQuality ?? audioSources.streamQuality), audioSources)
               : 'stream';
       final cached = variant == null || !PlaybackCache.supported
           ? null
@@ -1351,12 +1362,20 @@ class PlayerManager extends ChangeNotifier {
       fallbackQuery: '${seed.artist} ${seed.title}',
     );
     if (request != _playbackRequest || mixItems.isEmpty) return;
+    final noRepeat = AppPreferences.instance.noRepeatInSession;
     var added = false;
     for (final item in mixItems) {
       final song = item.toSong();
+      final vid = song.youtubeVideoId;
+      if (noRepeat && vid.isNotEmpty && _sessionPlayedIds.contains(vid)) {
+        continue;
+      }
       if (!_queue.any((existing) => _matchesSong(existing, song))) {
         _queue.add(song);
         added = true;
+        if (noRepeat && vid.isNotEmpty) {
+          _sessionPlayedIds.add(vid);
+        }
       }
     }
     if (added) {
