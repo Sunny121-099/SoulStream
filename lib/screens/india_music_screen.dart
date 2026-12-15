@@ -357,8 +357,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _contextChanged();
   }
 
-  Future<void> _refresh({bool rotate = false}) async {
-    if (_refreshing) return;
+  Future<void> _refresh({bool rotate = false, bool requireMusic = false}) async {
+    if (_refreshing) {
+      if (requireMusic) throw StateError('Home is already refreshing.');
+      return;
+    }
     _refreshing = true;
     if (rotate) {
       final shelves = _lastShelves;
@@ -372,7 +375,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       _shelves = nextShelves;
     });
     try {
-      await nextShelves;
+      final result = await nextShelves;
+      if (requireMusic && !_hasMusic(result)) {
+        throw StateError('No refreshed Home picks.');
+      }
       if (mounted) _warmLeadingTrack();
     } finally {
       _refreshing = false;
@@ -935,7 +941,8 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       backgroundColor: Colors.black,
       body: SoulRefreshWrapper(
         storySubject: 'your Home mix',
-        onRefresh: () => _refresh(rotate: true),
+        musicNotes: true,
+        onRefresh: () => _refresh(rotate: true, requireMusic: true),
         child: FutureBuilder(
           future: _shelves,
           builder: (context, snapshot) {
