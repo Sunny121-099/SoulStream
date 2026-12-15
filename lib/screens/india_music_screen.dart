@@ -16,6 +16,7 @@ import '../services/recommendation_copy.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/home_recommendations.dart';
+import '../widgets/music_shelves.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
@@ -208,6 +209,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   var _signedIn = false;
   late bool _personalized;
   var _refreshCount = 0;
+  var _recommendations = GlobalKey<HomeRecommendationsState>();
   final _previousPicks = <HomeMood, List<Song>>{};
   List<Song> _offlineLocalSongs = const [];
 
@@ -274,6 +276,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     setState(() {
       _signedIn = _auth.isSignedIn;
       _previousPicks.clear();
+      _recommendations = GlobalKey<HomeRecommendationsState>();
       _contextSeedTime = null;
       _contextCandidates = const [];
       _contextArtists = const [];
@@ -340,6 +343,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       setState(() {
         _personalized = sig.$1;
         _previousPicks.clear();
+        _recommendations = GlobalKey<HomeRecommendationsState>();
         _lastShelves = null;
         _shelves = _loadInitialShelves();
       });
@@ -960,8 +964,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (shelves != null && _hasMusic(shelves))
+                        MusicShelves(tracks: _quickPicks(shelves),
+                          onMood: (mood) => _recommendations.currentState?.showMood(mood)),
+                      if (shelves != null && _hasMusic(shelves))
                         HomeRecommendations(
-                          key: ValueKey((_signedIn, _personalized)),
+                          key: _recommendations,
                           picks: _quickPicks(shelves),
                           refreshCount: _refreshCount,
                           loadMood: _loadMood,

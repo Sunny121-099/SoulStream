@@ -1,4 +1,8 @@
 import 'dart:ui';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../widgets/output_controls.dart';
+import '../widgets/playlist_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
@@ -149,122 +153,134 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  void _showQueueSheet(BuildContext context, PlayerManager playerManager) {
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: const Color(0xFF12121A),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.6,
-          minChildSize: 0.4,
-          maxChildSize: 0.9,
-          expand: false,
-          builder: (_, scrollController) {
-            return ListenableBuilder(
-              listenable: playerManager,
-              builder: (context, _) {
-                final queue = playerManager.queue;
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${playerManager.queueTitle} · ${queue.length}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white70),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(color: Colors.white12, height: 1),
-                    Expanded(
-                      child: queue.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'Queue is empty',
-                                style: TextStyle(color: Colors.grey),
-                              ),
-                            )
-                          : ReorderableListView.builder(
-                              scrollController: scrollController,
-                              itemCount: queue.length,
-                              // ignore: deprecated_member_use
-                              onReorder: playerManager.reorderQueue,
-                              proxyDecorator: (child, index, animation) => Material(
-                                type: MaterialType.transparency,
-                                child: child,
-                              ),
-                              itemBuilder: (context, index) {
-                                final item = queue[index];
-                                final isCurrent = index == playerManager.currentIndex;
-                                return Dismissible(
-                                  key: ValueKey('${item.id}_$index'),
-                                  direction: DismissDirection.endToStart,
-                                  background: Container(
-                                    alignment: Alignment.centerRight,
-                                    padding: const EdgeInsets.only(right: 20),
-                                    color: Colors.red.withValues(alpha: 0.7),
-                                    child: const Icon(Icons.delete_outline, color: Colors.white),
-                                  ),
-                                  onDismissed: (_) => playerManager.removeFromQueue(index),
-                                  child: ListTile(
-                                    leading: ArtworkThumb(song: item, size: 42),
-                                    title: Text(
-                                      item.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isCurrent
-                                            ? playerManager.artworkColors.primary
-                                            : Colors.white,
-                                        fontWeight: isCurrent
-                                            ? FontWeight.bold
-                                            : FontWeight.normal,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      item.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.grey[400],
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    trailing: const Icon(
-                                      Icons.drag_handle_rounded,
-                                      color: Colors.white38,
-                                    ),
-                                    onTap: () => playerManager.playQueueItem(index),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                );
-              },
-            );
-          },
+  bool _queueMode = false;
+
+  void _panel(bool queue) {
+    final next = !_showLyrics || queue != _queueMode;
+    setState(() {
+      _queueMode = next && queue;
+      _showLyrics = next;
+      _lastScrolledLine = -1;
+    });
+    widget.lyricsNotifier?.value = next;
+    widget.onLyricsModeChanged?.call(next);
+  }
+
+  Widget _more(PlayerManager player, Song song) => IconButton(
+    tooltip: 'Song options',
+    style: IconButton.styleFrom(backgroundColor: Colors.white12),
+    icon: const Icon(Icons.more_horiz),
+    onPressed: () => _options(player, song),
+  );
+
+  Future<void> _options(PlayerManager player, Song song) async {
+    final action = await showModalBottomSheet<String>(
+      context: context, useRootNavigator: true, isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheet) {
+        Widget option(String name, IconData icon, [String? detail]) => ListTile(
+          leading: Icon(icon), title: Text(name),
+          subtitle: detail == null ? null : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () => Navigator.pop(sheet, name),
+        );
+        return SafeArea(child: Padding(padding: const EdgeInsets.all(14),
+          child: ClipRRect(borderRadius: BorderRadius.circular(28),
+            child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+              child: Material(color: Colors.black54,
+                child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .82),
+                  child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(10), children: [
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                      TextButton.icon(onPressed: () => Navigator.pop(sheet, 'Like'),
+                        icon: Icon(player.isFavorite(song) ? Icons.star : Icons.star_border),
+                        label: Text(player.isFavorite(song) ? 'Unlike' : 'Like')),
+                      TextButton.icon(onPressed: () => Navigator.pop(sheet, 'Share'),
+                        icon: const Icon(Icons.ios_share), label: const Text('Share')),
+                    ]),
+                    const Divider(),
+                    option('Streaming quality', Icons.high_quality_outlined),
+                    if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
+                    option('Add to playlist', Icons.playlist_add),
+                    if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
+                    option('Play next', Icons.queue_play_next),
+                    option('Add to queue', Icons.queue_music),
+                    if (DownloadService().canSaveTrack(song)) option('Download', Icons.download),
+                    const Divider(),
+                    if (song.album.isNotEmpty) option('Open album', Icons.album, song.album),
+                    if (song.artist.isNotEmpty) option('Open artist', Icons.mic_none, song.artist),
+                    option('Song Info', Icons.info_outline),
+                    option('Sleep timer', Icons.bedtime_outlined),
+                  ])))))));
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'Like': player.toggleFavorite(song);
+      case 'Share':
+        final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
+        try {
+          await playerChannel.invokeMethod<void>('shareTrack', {'text': text});
+        } on MissingPluginException {
+          await Clipboard.setData(ClipboardData(text: text));
+        }
+      case 'Streaming quality': await _showQualitySheet(player);
+      case 'Add to playlist': showPlaylistPicker(context, player, song);
+      case 'Start radio': await player.playSong(song);
+      case 'Play next': player.playNextInQueue(song);
+      case 'Add to queue': player.addToQueue(song);
+      case 'Download': await downloadTrack(context, song);
+      case 'Song Info': _showTrackInfo(context, player, song);
+      case 'Open artist' || 'Open album' || 'Open video':
+        final uri = action == 'Open video'
+            ? Uri.https('www.youtube.com', '/watch', {'v': song.youtubeVideoId})
+            : Uri.https('music.youtube.com', '/search',
+                {'q': action == 'Open artist' ? song.artist : '${song.album} ${song.artist}'});
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      case 'Sleep timer':
+        final minutes = await showModalBottomSheet<int>(context: context, useRootNavigator: true,
+          builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+            for (final m in [15, 30, 45, 60, 0])
+              ListTile(title: Text(m == 0 ? 'Turn off timer' : '$m minutes'),
+                onTap: () => Navigator.pop(sheet, m)),
+          ])));
+        if (minutes != null) player.setSleepTimer(minutes == 0 ? null : Duration(minutes: minutes));
+    }
+  }
+
+  Widget _queue(PlayerManager player) {
+    final queue = player.queue;
+    return ReorderableListView.builder(
+      buildDefaultDragHandles: false,
+      padding: EdgeInsets.zero,
+      header: Column(children: [
+        Row(children: [
+          const Expanded(child: Text('Queue', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold))),
+          TextButton(onPressed: () => _panel(true), child: const Text('Done')),
+        ]),
+        if (player.currentSong?.isYouTubeMusic == true)
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('AutoPlay'),
+            subtitle: const Text('Add similar music as the queue runs out'),
+            value: player.autoPlayMix, onChanged: (_) => player.toggleAutoPlayMix()),
+      ]),
+      itemCount: queue.length,
+      // ignore: deprecated_member_use
+      onReorder: player.reorderQueue,
+      itemBuilder: (_, i) {
+        final track = queue[i];
+        return Dismissible(
+          key: ValueKey((track.id, i)),
+          direction: DismissDirection.endToStart,
+          background: const ColoredBox(color: Colors.redAccent,
+            child: Align(alignment: Alignment.centerRight, child: Icon(Icons.delete_outline))),
+          onDismissed: (_) => player.removeFromQueue(i),
+          child: ListTile(contentPadding: EdgeInsets.zero,
+            leading: ArtworkThumb(song: track, size: 44),
+            title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+            selected: player.currentIndex == i, selectedColor: Colors.white,
+            selectedTileColor: Colors.white12,
+            trailing: ReorderableDragStartListener(index: i,
+              child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.drag_handle))),
+            onTap: () => player.playQueueItem(i)),
         );
       },
     );
@@ -591,11 +607,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       Center(
                         child: _QueueHeading(
-                          title: playerManager.queueTitle,
+                          title: 'Playing from ${playerManager.queueTitle}',
                           active: isPlaying && !playerManager.isBuffering,
                           onTap: () {
                             AppHaptics().tabTap();
-                            _showQueueSheet(context, playerManager);
+                            _panel(true);
                           },
                         ),
                       ),
@@ -676,11 +692,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   inactiveColor: Colors.white,
                                   onToggle: () => playerManager.toggleFavorite(song),
                                 ),
+                                _more(playerManager, song),
                               ],
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Expanded(child: _buildLyricsView(playerManager)),
+                          Expanded(child: _queueMode ? _queue(playerManager) : _buildLyricsView(playerManager)),
                         ] else ...[
                           Expanded(
                             child: widget.embedded
@@ -767,6 +784,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     onToggle: () => playerManager.toggleFavorite(song),
                                   ),
                                 ),
+                                _more(playerManager, song),
                               ],
                             ),
                           ),
@@ -776,6 +794,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ),
                 ),
                 const SizedBox(height: 8),
+                if (!_showLyrics && playerManager.lyrics.isSynced)
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: playerManager.positionListenable,
+                    builder: (_, position, _) {
+                      final lines = playerManager.lyrics.syncedLines;
+                      final i = LyricsService.activeLineIndex(lines, position);
+                      return InkWell(onTap: () => _panel(false),
+                        child: Row(children: [
+                          Expanded(child: Text(i < 0 ? 'Lyrics' : lines[i].text,
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
+                          const Icon(Icons.chevron_right, size: 18),
+                        ]));
+                    },
+                  ),
                 if (song.isLiveRadio)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -910,7 +943,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                OutputControls(onPipeline: () => _showTrackInfo(context, playerManager, song)),
+                const SizedBox(height: 4),
                 RepaintBoundary(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -928,17 +962,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                         _UtilityButton(
                           icon: Icons.chat_bubble_outline_rounded,
                           label: 'Lyrics',
-                          active: _showLyrics,
+                          active: _showLyrics && !_queueMode,
                           accent: Colors.white,
                           onTap: () {
                             AppHaptics().tabTap();
-                            final next = !_showLyrics;
-                            setState(() => _showLyrics = next);
-                            widget.lyricsNotifier?.value = next;
-                            widget.onLyricsModeChanged?.call(next);
+                            _panel(false);
                           },
                         ),
-                            TrackDownloadButton(song: song),
+                        _UtilityButton(
+                          icon: Icons.queue_music_rounded, label: 'Queue',
+                          active: _queueMode && _showLyrics, accent: Colors.white,
+                          onTap: () => _panel(true),
+                        ),
                             _UtilityButton(
                               icon: Icons.high_quality_outlined,
                               label: 'Quality',
@@ -1041,7 +1076,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         color: isActive
                             ? highlight
                             : Colors.white.withValues(alpha: flow ? 0.38 : 0.52),
-                        fontSize: flow ? (isActive ? 29 : 23) : (isActive ? 21 : 17),
+                        fontSize: flow ? (isActive ? 34 : 29) : (isActive ? 28 : 22),
                         fontWeight: isActive || flow ? FontWeight.bold : FontWeight.w500,
                         height: 1.35,
                       ),

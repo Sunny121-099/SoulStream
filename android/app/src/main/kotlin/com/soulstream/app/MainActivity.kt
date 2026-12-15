@@ -230,6 +230,40 @@ class MainActivity : AudioServiceActivity() {
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)
                     }
+                    "mediaOutput" -> {
+                        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val stream = AudioManager.STREAM_MUSIC
+                        val max = manager.getStreamMaxVolume(stream).coerceAtLeast(1)
+                        val level = call.argument<Int>("level")
+                        if (level != null && !manager.isVolumeFixed) {
+                            runCatching { manager.setStreamVolume(stream, level.coerceIn(0, max), 0) }
+                        }
+                        val route = runCatching {
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                android.media.MediaRouter2.getInstance(this).systemController
+                                    .selectedRoutes.firstOrNull()?.name?.toString()
+                            } else null
+                        }.getOrNull()
+                        result.success(mapOf("route" to route, "max" to max,
+                            "fixed" to manager.isVolumeFixed, "level" to manager.getStreamVolume(stream)))
+                    }
+                    "switchOutput" -> {
+                        val shown = Build.VERSION.SDK_INT >= 34 && runCatching {
+                            android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()
+                        }.getOrDefault(false)
+                        if (!shown) runCatching {
+                            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                        }
+                        result.success(null)
+                    }
+                    "shareTrack" -> {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
+                        }
+                        startActivity(Intent.createChooser(intent, "Share song"))
+                        result.success(null)
+                    }
                     "getListeningDevice" -> {
                         val manager = getSystemService(AudioManager::class.java)
                         val attributes = AudioAttributes.Builder()

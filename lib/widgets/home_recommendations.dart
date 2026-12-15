@@ -27,10 +27,10 @@ class HomeRecommendations extends StatefulWidget {
   final ValueChanged<Song> onMore;
 
   @override
-  State<HomeRecommendations> createState() => _HomeRecommendationsState();
+  State<HomeRecommendations> createState() => HomeRecommendationsState();
 }
 
-class _HomeRecommendationsState extends State<HomeRecommendations> {
+class HomeRecommendationsState extends State<HomeRecommendations> {
   final _cache = <HomeMood, Future<List<Song>>>{};
   HomeMood _mood = HomeMood.picks;
   bool _refreshing = false;
@@ -42,6 +42,14 @@ class _HomeRecommendationsState extends State<HomeRecommendations> {
       _cache.clear();
       if (_mood != HomeMood.picks) _cache[_mood] = widget.loadMood(_mood);
     }
+  }
+
+  void showMood(HomeMood mood) {
+    if (_mood != mood) _select(mood);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, alignment: .08,
+          duration: const Duration(milliseconds: 320), curve: Curves.easeOut);
+    });
   }
 
   void _select(HomeMood mood) {

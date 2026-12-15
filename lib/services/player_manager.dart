@@ -82,6 +82,17 @@ class PlayerManager extends ChangeNotifier {
   int _retryAttempt = 0;
   bool _recordedCurrentTrack = false;
   bool _extendMix = false;
+  bool get autoPlayMix => _extendMix;
+
+  void toggleAutoPlayMix() {
+    final seed = _currentSong;
+    if (seed == null || !seed.isYouTubeMusic) return;
+    _extendMix = !_extendMix;
+    if (_extendMix) unawaited(_appendUpNextMix(_playbackRequest, seed));
+    unawaited(_savePlayback());
+    notifyListeners();
+  }
+
 
   List<Song> _queue = [];
   List<Song> get queue => List.unmodifiable(_queue);
@@ -1350,7 +1361,7 @@ class PlayerManager extends ChangeNotifier {
       seed.youtubeVideoId,
       fallbackQuery: '${seed.artist} ${seed.title}',
     );
-    if (request != _playbackRequest || mixItems.isEmpty) return;
+    if (!_extendMix || request != _playbackRequest || mixItems.isEmpty) return;
     var added = false;
     for (final item in mixItems) {
       final song = item.toSong();
