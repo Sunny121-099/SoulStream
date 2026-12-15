@@ -26,14 +26,15 @@ void main() {
     await tester.tap(find.text('Lyrics Style · Classic'));
     await tester.pumpAndSettle();
     expect(find.text('Lyrics Style'), findsOneWidget);
-    await tester.tap(find.text('Flow'));
+    expect(find.text('Minimal'), findsOneWidget);
+    await tester.tap(find.text('Karaoke'));
     await tester.pumpAndSettle();
-    expect(appearance.value, LyricsStyle.flow);
+    expect(appearance.value, LyricsStyle.karaoke);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('lyrics_appearance_v1'), 'flow');
+    expect(prefs.getString('lyrics_appearance_v1'), 'karaoke');
     expect(providerChanges, 0);
     await tester.tap(find.text('Sources'));
     await tester.pumpAndSettle();
-    expect(find.text('Lyrics Style · Flow'), findsOneWidget);
+    expect(find.text('Lyrics Style · Karaoke'), findsOneWidget);
   });
 }

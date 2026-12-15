@@ -144,6 +144,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         LyricsStyle.flow => 56.0,
         LyricsStyle.focus => 42.0,
         LyricsStyle.classic => 46.0,
+        LyricsStyle.karaoke => 54.0,
+        LyricsStyle.minimal => 33.0,
       };
       final target = (activeIndex * lineHeight - 90.0).clamp(
         0.0,
@@ -618,7 +620,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       Center(
                         child: _QueueHeading(
-                          title: playerManager.queueTitle,
+                          title: 'Playing from ${playerManager.queueTitle == 'Up next' ? song.displaySource : playerManager.queueTitle}',
                           active: isPlaying && !playerManager.isBuffering,
                           onTap: () {
                             AppHaptics().tabTap();
@@ -1061,19 +1063,27 @@ class _PlayerScreenState extends State<PlayerScreen>
                 final isActive = index == activeIndex;
                 final flow = appearance == LyricsStyle.flow;
                 final focus = appearance == LyricsStyle.focus;
-                final highlight = focus
+                final karaoke = appearance == LyricsStyle.karaoke;
+                final minimal = appearance == LyricsStyle.minimal;
+                final highlight = focus || karaoke
                     ? Color.lerp(playerManager.artworkColors.primary,
-                        Colors.white, 0.65)!
+                        Colors.white, karaoke ? 0.48 : 0.65)!
                     : Colors.white;
+                final fontSize = switch (appearance) {
+                  LyricsStyle.flow => isActive ? 34.0 : 29.0,
+                  LyricsStyle.karaoke => isActive ? 31.0 : 23.0,
+                  LyricsStyle.minimal => isActive ? 20.0 : 17.0,
+                  _ => isActive ? 28.0 : 22.0,
+                };
                 return GestureDetector(
                   key: isActive ? _activeLyricKey : null,
                   onTap: () => playerManager.seek(line.timestamp),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     padding: EdgeInsets.symmetric(
-                        vertical: flow ? 11 : 8, horizontal: 10),
+                        vertical: minimal ? 5 : (flow || karaoke ? 11 : 8), horizontal: 10),
                     decoration: BoxDecoration(
-                      color: isActive
+                      color: isActive && !minimal && !karaoke
                           ? Color.lerp(playerManager.artworkColors.primary,
                               Colors.white, 0.38)!.withValues(alpha: 0.24)
                           : Colors.transparent,
@@ -1085,13 +1095,19 @@ class _PlayerScreenState extends State<PlayerScreen>
                         color: isActive
                             ? highlight
                             : Colors.white.withValues(alpha: flow ? 0.38 : 0.52),
-                        fontSize: flow ? (isActive ? 34 : 29) : (isActive ? 28 : 22),
-                        fontWeight: isActive || flow ? FontWeight.bold : FontWeight.w500,
+                        fontSize: fontSize,
+                        fontWeight: minimal
+                            ? (isActive ? FontWeight.w600 : FontWeight.w400)
+                            : (isActive || flow ? FontWeight.bold : FontWeight.w500),
                         height: 1.35,
                       ),
                       child: isActive
-                          ? TimedLyricText(line: line, position: position)
-                          : Text(line.text),
+                          ? TimedLyricText(
+                              line: line,
+                              position: position,
+                              align: karaoke ? TextAlign.center : null,
+                            )
+                          : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
                     ),
                   ),
                 );
@@ -1109,9 +1125,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       padding: const EdgeInsets.all(16),
       child: Text(
         lyrics.plainLyrics,
+        textAlign: appearance == LyricsStyle.karaoke ? TextAlign.center : null,
         style: TextStyle(
           color: Colors.white.withValues(alpha: 0.85),
-          fontSize: appearance == LyricsStyle.flow ? 23 : 16,
+          fontSize: switch (appearance) {
+            LyricsStyle.flow || LyricsStyle.karaoke => 23,
+            LyricsStyle.minimal => 15,
+            _ => 16,
+          },
           height: 1.6,
         ),
       ),

@@ -4,7 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum LyricsStyle {
   classic('Classic'),
   flow('Flow'),
-  focus('Focus');
+  focus('Focus'),
+  karaoke('Karaoke'),
+  minimal('Minimal');
 
   const LyricsStyle(this.label);
   final String label;
