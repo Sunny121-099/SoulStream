@@ -7,7 +7,6 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
-import 'models/song.dart';
 import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
