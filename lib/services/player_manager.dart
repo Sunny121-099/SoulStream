@@ -11,6 +11,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
+import 'app_preferences.dart';
 import 'artwork_palette.dart';
 import 'audio_sources.dart';
 import 'diagnostics.dart';
@@ -29,14 +30,13 @@ class PlayerManager extends ChangeNotifier {
   static final PlayerManager _instance = PlayerManager._internal();
   factory PlayerManager() => _instance;
 
-  final AudioPlayer _audioPlayer = AudioPlayer(
-    handleInterruptions: false,
-    audioLoadConfiguration: const AudioLoadConfiguration(
-      androidLoadControl: AndroidLoadControl(
-        bufferForPlaybackDuration: Duration(milliseconds: 1000),
-      ),
-    ),
-  );
+  late AudioPlayer _audioPlayer;
+  AudioPlayer? _fadeOutPlayer;
+  Timer? _crossfadeTimer;
+  bool _isCrossfading = false;
+  bool get isCrossfading => _isCrossfading;
+
+  final _playerSubscriptions = <StreamSubscription<dynamic>>[];
   final _audioSubscriptions = <StreamSubscription<dynamic>>[];
   final _audioInterruptions = <String>{};
   int? _resumeAfterInterruption;
@@ -61,11 +61,47 @@ class PlayerManager extends ChangeNotifier {
   late final AppLifecycleListener _playbackLifecycle;
   final YouTubeApiService _youtube = YouTubeApiService();
   final Random _random = Random();
+  final Set<String> _sessionPlayedIds = <String>{};
 
   static const MethodChannel _platformChannel =
       MethodChannel('com.soulstream.app/local_audio');
 
   AudioPlayer get audioPlayer => _audioPlayer;
+
+  bool _eqSupported = false;
+  bool get eqSupported => _eqSupported;
+  int _eqBandCount = 0;
+  int get eqBandCount => _eqBandCount;
+  int _eqMinLevelMb = -1500;
+  int get eqMinLevelMb => _eqMinLevelMb;
+  int _eqMaxLevelMb = 1500;
+  int get eqMaxLevelMb => _eqMaxLevelMb;
+  List<int> _eqCenterFreqsHz = const [];
+  List<int> get eqCenterFreqsHz => List.unmodifiable(_eqCenterFreqsHz);
+
+  bool _loudnessSupported = false;
+  bool get loudnessSupported => _loudnessSupported;
+  bool _loudnessActive = false;
+  bool get loudnessActive => _loudnessActive;
+
+  bool _isPhoneSpeaker = true;
+  bool get isPhoneSpeaker => _isPhoneSpeaker;
+  String _activeOutputDevice = 'Phone Speaker';
+  String get activeOutputDevice => _activeOutputDevice;
+  String _activeRouteType = 'speaker';
+  String get activeRouteType => _activeRouteType;
+
+  bool _spatialSupported = false;
+  bool get spatialSupported => _spatialSupported;
+  bool _spatialActive = false;
+  bool get spatialActive => _spatialActive;
+
+  bool _lastEqEnabled = AppPreferences.instance.eqEnabled;
+  List<int> _lastEqBandLevelsMb = AppPreferences.instance.eqBandLevelsMb;
+  bool _lastLoudnessNorm = AppPreferences.instance.loudnessNormalization;
+  bool _lastDisableLoudnessOnSpeaker =
+      AppPreferences.instance.disableLoudnessOnSpeaker;
+  bool _lastSpatialAudio = AppPreferences.instance.spatialAudio;
 
   Song? _currentSong;
   Song? get currentSong => _currentSong;
@@ -163,6 +199,7 @@ class PlayerManager extends ChangeNotifier {
 
   List<Song> _history = [];
   List<Song> get history => List.unmodifiable(_history);
+  List<Song> get recentQueueHistory => _history.take(25).toList(growable: false);
 
   List<UserPlaylist> _playlists = [];
   List<UserPlaylist> get playlists => List.unmodifiable(_playlists);
@@ -219,10 +256,21 @@ class PlayerManager extends ChangeNotifier {
   static const int _maxHistoryItems = 200;
   static const int maxRecentSearchPlays = 10;
 
+  AudioPlayer _createAudioPlayer() => AudioPlayer(
+        handleInterruptions: false,
+        audioLoadConfiguration: const AudioLoadConfiguration(
+          androidLoadControl: AndroidLoadControl(
+            bufferForPlaybackDuration: Duration(milliseconds: 1000),
+          ),
+        ),
+      );
+
   PlayerManager._internal() {
+    _audioPlayer = _createAudioPlayer();
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
-    _initAudioPlayer();
+    _bindActivePlayerListeners();
+    AppPreferences.instance.addListener(_onAppPreferencesChanged);
     _playbackLifecycle = AppLifecycleListener(
       onHide: () => unawaited(_savePlayback()),
       onDetach: () => unawaited(_savePlayback()),
@@ -230,6 +278,22 @@ class PlayerManager extends ChangeNotifier {
     if (!kIsWeb) unawaited(_listenForInterruptions());
     _loadLibraryData();
     YouTubeMusicAuth().addListener(_onYouTubeAuthChanged);
+  }
+
+  void _onAppPreferencesChanged() {
+    final prefs = AppPreferences.instance;
+    final fxChanged = _lastEqEnabled != prefs.eqEnabled ||
+        !listEquals(_lastEqBandLevelsMb, prefs.eqBandLevelsMb) ||
+        _lastLoudnessNorm != prefs.loudnessNormalization ||
+        _lastDisableLoudnessOnSpeaker != prefs.disableLoudnessOnSpeaker ||
+        _lastSpatialAudio != prefs.spatialAudio;
+    if (!fxChanged) return;
+    _lastEqEnabled = prefs.eqEnabled;
+    _lastEqBandLevelsMb = prefs.eqBandLevelsMb;
+    _lastLoudnessNorm = prefs.loudnessNormalization;
+    _lastDisableLoudnessOnSpeaker = prefs.disableLoudnessOnSpeaker;
+    _lastSpatialAudio = prefs.spatialAudio;
+    unawaited(syncNativeAudioEffects());
   }
 
   void _onYouTubeAuthChanged() {
@@ -241,15 +305,24 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
-  void _initAudioPlayer() {
-    _audioPlayer.playbackEventStream.listen((_) {}, onError: (Object _) {
+  void _bindActivePlayerListeners() {
+    for (final subscription in _playerSubscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _playerSubscriptions.clear();
+
+    final player = _audioPlayer;
+
+    _playerSubscriptions.add(player.playbackEventStream.listen((_) {}, onError: (Object _) {
+      if (!identical(player, _audioPlayer)) return;
       final song = _currentSong;
       if (_hasLoadedTrack && song != null) {
         _handlePlaybackFailure(_playbackRequest, song);
       }
-    });
+    }));
 
-    _audioPlayer.playerStateStream.listen((state) {
+    _playerSubscriptions.add(player.playerStateStream.listen((state) {
+      if (!identical(player, _audioPlayer)) return;
       _isPlaying = state.playing;
       _syncBeatWaves();
       final song = _currentSong;
@@ -270,22 +343,37 @@ class PlayerManager extends ChangeNotifier {
         _handleTrackCompleted();
       }
       notifyListeners();
-    });
+    }));
 
-    _audioPlayer.positionStream.listen((position) {
+    _playerSubscriptions.add(player.positionStream.listen((position) {
+      if (!identical(player, _audioPlayer)) return;
       if (!_hasLoadedTrack) return;
       _position.value = position;
       if (_isPlaying && _checkpointClock.elapsed >= const Duration(seconds: 4)) {
         unawaited(_savePlayback(position: position));
       }
-    });
+    }));
 
-    _audioPlayer.durationStream.listen((dur) {
+    _playerSubscriptions.add(player.durationStream.listen((dur) {
+      if (!identical(player, _audioPlayer)) return;
       if (dur != null && (_hasLoadedTrack || _isLoadingTrack)) {
         _duration = dur;
         notifyListeners();
       }
-    });
+    }));
+  }
+
+  void _cancelCrossfade({bool disposeFadeOut = true}) {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _isCrossfading = false;
+    final old = _fadeOutPlayer;
+    _fadeOutPlayer = null;
+    if (disposeFadeOut && old != null) {
+      unawaited(old.stop().catchError((Object _) {}).whenComplete(() {
+        unawaited(old.dispose().catchError((Object _) {}));
+      }));
+    }
   }
 
   Future<void> _listenForInterruptions() async {
@@ -355,6 +443,7 @@ class PlayerManager extends ChangeNotifier {
   Future<void> pausePlayback() async {
     final request = _playbackRequest;
     _resumeAfterInterruption = null;
+    _cancelCrossfade();
     if (_retryTimer != null) {
       _retryTimer?.cancel();
       _retryTimer = null;
@@ -795,6 +884,10 @@ class PlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  void swipeQueueSong(Song song) => AppPreferences.instance.playNextOnSwipe
+      ? playNextInQueue(song)
+      : addToQueue(song);
+
   void reorderQueue(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= _queue.length) return;
     if (newIndex > oldIndex) newIndex--;
@@ -872,6 +965,78 @@ class PlayerManager extends ChangeNotifier {
       await prefs.setBool(_dataSaverKey, _dataSaverMode);
     } catch (_) {}
     notifyListeners();
+  }
+
+  Future<void> syncNativeAudioEffects() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final sessionId = _audioPlayer.androidAudioSessionId ?? 0;
+      final attach = await _platformChannel.invokeMapMethod<String, dynamic>(
+        'attachAudioEffects',
+        {'audioSessionId': sessionId},
+      );
+      if (attach != null) {
+        _eqSupported = attach['supported'] == true;
+        _eqBandCount = (attach['bandCount'] as num?)?.toInt() ?? 0;
+        _eqMinLevelMb = (attach['minLevelMb'] as num?)?.toInt() ?? -1500;
+        _eqMaxLevelMb = (attach['maxLevelMb'] as num?)?.toInt() ?? 1500;
+        final freqs = attach['centerFreqsHz'];
+        if (freqs is List) {
+          _eqCenterFreqsHz = freqs
+              .whereType<num>()
+              .map((e) => e.toInt())
+              .toList(growable: false);
+        }
+        _loudnessSupported = attach['loudnessSupported'] == true;
+        _spatialSupported = attach['spatialSupported'] == true;
+        if (attach['isPhoneSpeaker'] is bool) {
+          _isPhoneSpeaker = attach['isPhoneSpeaker'] as bool;
+        }
+        if (attach['deviceName'] is String) {
+          _activeOutputDevice = attach['deviceName'] as String;
+        }
+        if (attach['routeType'] is String) {
+          _activeRouteType = attach['routeType'] as String;
+        }
+      }
+
+      final prefs = AppPreferences.instance;
+      await _platformChannel.invokeMethod<bool>('setEqConfig', {
+        'enabled': prefs.eqEnabled,
+        'bandLevelsMb': prefs.eqBandLevelsMb,
+      });
+
+      final loudness = await _platformChannel.invokeMapMethod<String, dynamic>(
+        'setLoudnessNormalization',
+        {
+          'enabled': prefs.loudnessNormalization,
+          'disableOnSpeaker': prefs.disableLoudnessOnSpeaker,
+        },
+      );
+      if (loudness != null) {
+        _loudnessActive = loudness['active'] == true;
+        if (loudness['isPhoneSpeaker'] is bool) {
+          _isPhoneSpeaker = loudness['isPhoneSpeaker'] as bool;
+        }
+        if (loudness['supported'] is bool) {
+          _loudnessSupported = loudness['supported'] as bool;
+        }
+      }
+
+      final spatial = await _platformChannel.invokeMapMethod<String, dynamic>(
+        'setSpatialAudio',
+        {'enabled': prefs.spatialAudio},
+      );
+      if (spatial != null) {
+        _spatialActive = spatial['active'] == true;
+        if (spatial['supported'] is bool) {
+          _spatialSupported = spatial['supported'] as bool;
+        }
+      }
+      notifyListeners();
+    } on PlatformException {
+    } on MissingPluginException {
+    } catch (_) {}
   }
 
   /// Opens Android's built-in system equalizer bound to this player's audio session.
@@ -1034,11 +1199,14 @@ class PlayerManager extends ChangeNotifier {
     final startPosition =
         startAt ?? (!_hasLoadedTrack && isCurrentSong(song) ? _resumePosition : null);
     if (_hasLoadedTrack) unawaited(_savePlayback());
+    _cancelCrossfade();
     _retryTimer?.cancel();
     _retryTimer = null;
     _bufferTimer?.cancel();
     _bufferTimer = null;
     final request = ++_playbackRequest;
+    if (song.id.isNotEmpty) _sessionPlayedIds.add(song.id);
+    if (song.youtubeVideoId.isNotEmpty) _sessionPlayedIds.add(song.youtubeVideoId);
     if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
         await _audioPlayer.pause();
@@ -1069,6 +1237,42 @@ class PlayerManager extends ChangeNotifier {
       _currentIndex = 0;
     }
 
+    final shouldCrossfade =
+        _crossfadeSeconds > 0 && _audioPlayer.playing && !reuseCurrent;
+    if (shouldCrossfade) {
+      final fadingPlayer = _audioPlayer;
+      _fadeOutPlayer = fadingPlayer;
+      _audioPlayer = _createAudioPlayer();
+      _bindActivePlayerListeners();
+      _isCrossfading = true;
+
+      final fadeSeconds = _crossfadeSeconds;
+      const totalSteps = 20;
+      final stepMs = (fadeSeconds * 1000 / totalSteps).round().clamp(20, 500);
+      var step = 0;
+      _crossfadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
+        if (!identical(_fadeOutPlayer, fadingPlayer)) {
+          timer.cancel();
+          return;
+        }
+        step++;
+        final volume = (1.0 - step / totalSteps).clamp(0.0, 1.0);
+        unawaited(fadingPlayer.setVolume(volume).catchError((Object _) {}));
+        if (step >= totalSteps) {
+          timer.cancel();
+          if (identical(_crossfadeTimer, timer)) {
+            _crossfadeTimer = null;
+          }
+          _fadeOutPlayer = null;
+          _isCrossfading = false;
+          unawaited(fadingPlayer.stop().catchError((Object _) {}).whenComplete(() {
+            unawaited(fadingPlayer.dispose().catchError((Object _) {}));
+          }));
+          notifyListeners();
+        }
+      });
+    }
+
     _currentSong = song;
     _resumePosition = startPosition;
     _duration = song.duration;
@@ -1097,7 +1301,7 @@ class PlayerManager extends ChangeNotifier {
     }
 
     try {
-      if (song.isYouTubeMusic && _audioPlayer.playing) {
+      if (!shouldCrossfade && song.isYouTubeMusic && _audioPlayer.playing) {
         await _audioPlayer.pause();
       }
       if (request != _playbackRequest) return;
@@ -1106,17 +1310,6 @@ class PlayerManager extends ChangeNotifier {
       }
       if (request != _playbackRequest) return;
       final localOverride = _downloadService.resolveLocalPath(song);
-
-      if (_crossfadeSeconds > 0 && _audioPlayer.playing) {
-        for (int step = 4; step >= 1; step--) {
-          if (request != _playbackRequest) return;
-          await _audioPlayer.setVolume(step * 0.2);
-          await Future.delayed(
-            Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
-          );
-        }
-      }
-      if (request != _playbackRequest) return;
 
       final mediaItem = MediaItem(
         id: song.id.isNotEmpty ? song.id : song.audioUrl,
@@ -1132,13 +1325,20 @@ class PlayerManager extends ChangeNotifier {
       if (needsMusicStream) {
         if (!_audioSourcesReady) await audioSources.ready;
         if (request != _playbackRequest) return;
-        _loadedStreamQuality = audioSources.streamQuality;
+        AudioQuality effectiveQuality = audioSources.streamQuality;
+        try {
+          final onWifi = await DownloadService().isOnWifi();
+          effectiveQuality = audioSources.effectiveStreamQuality(onWifi: onWifi);
+        } catch (_) {
+          effectiveQuality = audioSources.streamQuality;
+        }
+        _loadedStreamQuality = effectiveQuality;
       }
       final lowQuality = _dataSaverMode || _loadedStreamQuality == AudioQuality.low;
       final variant = localOverride != null || song.isAsset || song.isLiveRadio || song.isLocalDevice
           ? null
           : needsMusicStream
-              ? _cacheVariant(lowQuality ? AudioQuality.low : audioSources.streamQuality, audioSources)
+              ? _cacheVariant(lowQuality ? AudioQuality.low : (_loadedStreamQuality ?? audioSources.streamQuality), audioSources)
               : 'stream';
       final cached = variant == null || !PlaybackCache.supported
           ? null
@@ -1147,11 +1347,20 @@ class PlayerManager extends ChangeNotifier {
       ProviderAudio? selected = cached;
 
       if (needsMusicStream && cached == null) {
-        if (useMusicProviders && !lowQuality &&
-            _loadedStreamQuality == AudioQuality.lossless) {
+        final directStream = audioSources.directSourceStream;
+        final tryDirectCandidates = useMusicProviders && directStream;
+        final tryLosslessCandidates = useMusicProviders &&
+            !lowQuality &&
+            _loadedStreamQuality == AudioQuality.lossless;
+        if (tryDirectCandidates || tryLosslessCandidates) {
+          final candidateQuality = tryDirectCandidates
+              ? (lowQuality
+                  ? AudioQuality.low
+                  : (_loadedStreamQuality ?? audioSources.streamQuality))
+              : AudioQuality.lossless;
           await for (final audio in audioSources.candidates(
             song,
-            AudioQuality.lossless,
+            candidateQuality,
             lookupTimeout: const Duration(milliseconds: 1800),
             lookupBudget: const Duration(seconds: 5),
           )) {
@@ -1247,7 +1456,7 @@ class PlayerManager extends ChangeNotifier {
         streamBitDepth = selected.bitDepth;
         streamSampleRate = selected.sampleRate;
       }
-      final startVolume = _crossfadeSeconds > 0 ? 0.2 : 1.0;
+      final startVolume = shouldCrossfade ? 0.0 : 1.0;
       if ((!song.isLiveRadio && _audioPlayer.speed != _playbackSpeed) ||
           _audioPlayer.volume != startVolume) {
         await Future.wait([
@@ -1280,17 +1489,18 @@ class PlayerManager extends ChangeNotifier {
               lowQuality: audioSources.streamQuality == AudioQuality.low));
         }
       }
-      if (_crossfadeSeconds > 0) {
-        for (int step = 2; step <= 5; step++) {
-          await Future.delayed(
-            Duration(milliseconds: (_crossfadeSeconds * 100).clamp(40, 250)),
-          );
+      if (shouldCrossfade) {
+        const totalSteps = 20;
+        final stepMs = (_crossfadeSeconds * 1000 / totalSteps).round().clamp(20, 500);
+        for (int step = 1; step <= totalSteps; step++) {
+          await Future<void>.delayed(Duration(milliseconds: stepMs));
           if (request != _playbackRequest) return;
-          await _audioPlayer.setVolume(step * 0.2);
+          await _audioPlayer.setVolume((step / totalSteps).clamp(0.0, 1.0));
         }
       }
     } catch (e) {
       if (request != _playbackRequest) return;
+      _cancelCrossfade();
       await _audioPlayer.pause();
       if (request == _playbackRequest) {
         _handlePlaybackFailure(request, song, resumeAt: startPosition);
@@ -1306,6 +1516,7 @@ class PlayerManager extends ChangeNotifier {
     }
     try {
       await _audioPlayer.play();
+      unawaited(syncNativeAudioEffects());
     } catch (_) {
       if (_hasLoadedTrack) _handlePlaybackFailure(request, song);
     }
@@ -1351,12 +1562,20 @@ class PlayerManager extends ChangeNotifier {
       fallbackQuery: '${seed.artist} ${seed.title}',
     );
     if (request != _playbackRequest || mixItems.isEmpty) return;
+    final noRepeat = AppPreferences.instance.noRepeatInSession;
     var added = false;
     for (final item in mixItems) {
       final song = item.toSong();
+      final vid = song.youtubeVideoId;
+      if (noRepeat && vid.isNotEmpty && _sessionPlayedIds.contains(vid)) {
+        continue;
+      }
       if (!_queue.any((existing) => _matchesSong(existing, song))) {
         _queue.add(song);
         added = true;
+        if (noRepeat && vid.isNotEmpty) {
+          _sessionPlayedIds.add(vid);
+        }
       }
     }
     if (added) {
@@ -1508,6 +1727,7 @@ class PlayerManager extends ChangeNotifier {
         ? Duration.zero
         : _validResumePosition(song, _checkpointPosition);
     _resumeAfterInterruption = null;
+    _cancelCrossfade();
     _retryTimer?.cancel();
     _retryTimer = null;
     _bufferTimer?.cancel();
@@ -1560,7 +1780,12 @@ class PlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    AppPreferences.instance.removeListener(_onAppPreferencesChanged);
     _playbackLifecycle.dispose();
+    _cancelCrossfade();
+    for (final subscription in _playerSubscriptions) {
+      unawaited(subscription.cancel());
+    }
     for (final subscription in _audioSubscriptions) {
       unawaited(subscription.cancel());
     }

@@ -49,14 +49,25 @@ class AudioSources extends ChangeNotifier {
   late final Future<void> ready;
   static const _streamKey = 'soulstream_stream_quality_v2';
   static const _downloadKey = 'soulstream_download_quality';
+  static const _wifiStreamKey = 'soulstream_wifi_stream_quality_v1';
+  static const _mobileStreamKey = 'soulstream_mobile_stream_quality_v1';
+  static const _directSourceKey = 'soulstream_direct_source_stream_v1';
   static const _addonUrl = String.fromEnvironment('SOULSTREAM_SPOTIFLAC_URL');
   static const _hifiUrl = String.fromEnvironment('SOULSTREAM_HIFI_URL');
   final _endpoints = <AudioEndpoint, Uri>{};
   AudioQuality _streamQuality = AudioQuality.lossless;
   AudioQuality _downloadQuality = AudioQuality.high;
+  AudioQuality _wifiStreamQuality = AudioQuality.lossless;
+  AudioQuality _mobileStreamQuality = AudioQuality.high;
+  bool _directSourceStream = false;
 
   AudioQuality get streamQuality => _streamQuality;
   AudioQuality get downloadQuality => _downloadQuality;
+  AudioQuality get wifiStreamQuality => _wifiStreamQuality;
+  AudioQuality get mobileStreamQuality => _mobileStreamQuality;
+  bool get directSourceStream => _directSourceStream;
+  AudioQuality effectiveStreamQuality({required bool onWifi}) =>
+      onWifi ? _wifiStreamQuality : _mobileStreamQuality;
   Uri? endpoint(AudioEndpoint endpoint) => _endpoints[endpoint];
   bool get canDownloadMusic =>
       _endpoints.containsKey(AudioEndpoint.tidal) ||
@@ -89,6 +100,17 @@ class AudioSources extends ChangeNotifier {
         (prefs.getString('soulstream_stream_quality') == 'low'
             ? AudioQuality.low
             : AudioQuality.lossless);
+    final savedWifi = prefs.getString(_wifiStreamKey);
+    _wifiStreamQuality = AudioQuality.values
+            .where((quality) => quality.name == savedWifi)
+            .firstOrNull ??
+        _streamQuality;
+    final savedMobile = prefs.getString(_mobileStreamKey);
+    _mobileStreamQuality = AudioQuality.values
+            .where((quality) => quality.name == savedMobile)
+            .firstOrNull ??
+        AudioQuality.high;
+    _directSourceStream = prefs.getBool(_directSourceKey) ?? false;
     if (prefs.getString(_downloadKey) == AudioQuality.low.name) {
       _downloadQuality = AudioQuality.low;
     }
@@ -116,6 +138,30 @@ class AudioSources extends ChangeNotifier {
     } else {
       _streamQuality = value;
     }
+    notifyListeners();
+  }
+
+  Future<void> setNetworkStreamQuality(AudioQuality quality,
+      {required bool forWifi}) async {
+    await ready;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      forWifi ? _wifiStreamKey : _mobileStreamKey,
+      quality.name,
+    );
+    if (forWifi) {
+      _wifiStreamQuality = quality;
+    } else {
+      _mobileStreamQuality = quality;
+    }
+    notifyListeners();
+  }
+
+  Future<void> setDirectSourceStream(bool enabled) async {
+    await ready;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_directSourceKey, enabled);
+    _directSourceStream = enabled;
     notifyListeners();
   }
 

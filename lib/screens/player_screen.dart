@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
@@ -53,6 +54,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     super.initState();
     _showLyrics = widget.lyricsNotifier?.value ?? false;
     widget.lyricsNotifier?.addListener(_onExternalLyricsChanged);
+    AppPreferences.instance.addListener(_onAppPreferencesChanged);
     _snapBackController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 260),
@@ -80,9 +82,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  void _onAppPreferencesChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     widget.lyricsNotifier?.removeListener(_onExternalLyricsChanged);
+    AppPreferences.instance.removeListener(_onAppPreferencesChanged);
     _snapBackController.dispose();
     _lyricsScrollController.dispose();
     super.dispose();
@@ -195,7 +202,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ],
                       ),
                     ),
-                    const Divider(color: Colors.white12, height: 1),
+                    const Divider(color: Colors.white12, height: 1), if (AppPreferences.instance.showQueueHistory && playerManager.recentQueueHistory.isNotEmpty) ...[const Padding(padding: EdgeInsets.fromLTRB(20, 10, 20, 6), child: Align(alignment: Alignment.centerLeft, child: Text('Recently played', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.4)))), SizedBox(height: 68, child: ListView.separated(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), itemCount: playerManager.recentQueueHistory.length > 25 ? 25 : playerManager.recentQueueHistory.length, separatorBuilder: (_, __) => const SizedBox(width: 8), itemBuilder: (context, index) { final item = playerManager.recentQueueHistory[index]; return InkWell(borderRadius: BorderRadius.circular(10), onTap: () => playerManager.playSong(item), child: Container(width: 170, padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(10)), child: Row(children: [ArtworkThumb(song: item, size: 42, borderRadius: 6), const SizedBox(width: 8), Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)), Text(item.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.grey[400], fontSize: 11))]))]))); })), const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 4), child: Align(alignment: Alignment.centerLeft, child: Text('Now Playing', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.4))))],
                     Expanded(
                       child: queue.isEmpty
                           ? const Center(
@@ -488,8 +495,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           );
         }
 
-        final deepTint = Color.lerp(colors.primary, const Color(0xFF0D0D10), 0.72)!;
-        final bottomTint = Color.lerp(colors.secondary, Colors.black, 0.85)!;
+        final playerTheme = AppPreferences.instance.playerTheme; final deepTint = playerTheme == 'simple' ? Colors.black : (playerTheme == 'legacy' ? Color.lerp(colors.primary, const Color(0xFF08080A), 0.88)! : Color.lerp(colors.primary, const Color(0xFF0D0D10), 0.72)!);
+        final bottomTint = playerTheme == 'simple' ? Colors.black : (playerTheme == 'legacy' ? Color.lerp(colors.secondary, Colors.black, 0.94)! : Color.lerp(colors.secondary, Colors.black, 0.85)!);
         final dragFraction = (_dragOffset / 340).clamp(0.0, 1.0);
         final cornerRadius = (_dragOffset * 0.22).clamp(0.0, 32.0);
 
@@ -688,7 +695,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 : Center(
                                     child: Container(
                                       decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(26),
+                                        borderRadius: BorderRadius.circular(AppPreferences.instance.fullScreenCoverArt ? 12 : 26),
                                         boxShadow: [
                                           BoxShadow(
                                             color: accent.withValues(alpha: 0.34),
@@ -699,8 +706,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       ),
                                       child: ArtworkThumb(
                                         song: song,
-                                        size: 280,
-                                        borderRadius: 26,
+                                        size: AppPreferences.instance.fullScreenCoverArt ? MediaQuery.of(context).size.width - 32 : 280,
+                                        borderRadius: AppPreferences.instance.fullScreenCoverArt ? 12 : 26,
                                         iconSize: 92,
                                       ),
                                     ),
@@ -775,34 +782,81 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                if (song.isLiveRadio)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Colors.redAccent,
-                            shape: BoxShape.circle,
+                if (AppPreferences.instance.showStatsForNerds) ...[
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (context) {
+                      final parts = <String>[
+                        if (playerManager.streamCodec != null &&
+                            playerManager.streamCodec!.isNotEmpty)
+                          playerManager.streamCodec!,
+                        if (playerManager.streamBitrate != null)
+                          '${(playerManager.streamBitrate! / 1000).round()} kbps',
+                        if (playerManager.streamSampleRate != null)
+                          '${playerManager.streamSampleRate! / 1000} kHz',
+                        if (playerManager.streamBitDepth != null)
+                          '${playerManager.streamBitDepth}-bit',
+                        if (playerManager.streamSource != null &&
+                            playerManager.streamSource!.isNotEmpty)
+                          playerManager.streamSource!,
+                      ];
+                      if (parts.isEmpty) return const SizedBox.shrink();
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.14),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'LIVE RADIO STREAM',
+                        child: Text(
+                          parts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.1,
-                            fontSize: 12,
+                            color: Colors.white.withValues(alpha: 0.85),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                      ],
-                    ),
-                  )
+                      );
+                    },
+                  ),
+                ],
+                const SizedBox(height: 8),
+                if (song.isLiveRadio) ...[
+                  if (!AppPreferences.instance.hideSongStatus)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Colors.redAccent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'LIVE RADIO STREAM',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.1,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    const SizedBox(height: 16),
+                ]
                 else ...[
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
@@ -829,9 +883,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(_formatDuration(position)),
-                                Text(duration > position
-                                    ? '-${_formatDuration(duration - position)}'
-                                    : _formatDuration(duration)),
+                                Text(AppPreferences.instance.showTotalDuration
+                                    ? _formatDuration(duration)
+                                    : (duration > position
+                                        ? '-${_formatDuration(duration - position)}'
+                                        : _formatDuration(duration))),
                               ],
                             ),
                           ),
@@ -991,16 +1047,16 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
     }
 
-    if (lyrics.isSynced) {
+    if (lyrics.isSynced) { final reduceBlur = AppPreferences.instance.reduceDynamicBlur || AppPreferences.instance.lowResourceMode; Widget wrapBlur(Widget child) => reduceBlur ? child : BackdropFilter(filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12), child: child);
       return ClipRRect(
         key: const ValueKey('lyrics_synced'),
         borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
+        child: wrapBlur(
+          // blur handled by wrapBlur
+          Container(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.25),
+              color: reduceBlur ? const Color(0xFF141418) : Colors.black.withValues(alpha: 0.25),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
             ),
@@ -1047,7 +1103,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                       child: isActive
                           ? TimedLyricText(line: line, position: position)
-                          : Text(line.text),
+                          : (AppPreferences.instance.blurUnfocusedLyrics &&
+                                  AppHaptics().fluidMotion
+                              ? ImageFiltered(
+                                  imageFilter: ImageFilter.blur(
+                                    sigmaX: 1.8,
+                                    sigmaY: 1.8,
+                                  ),
+                                  child: Text(line.text),
+                                )
+                              : Text(line.text)),
                     ),
                   ),
                 );

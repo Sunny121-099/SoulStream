@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
+import '../services/app_preferences.dart';
 import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/listening_context.dart';
@@ -237,6 +238,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _listeningContext.addListener(_contextChanged);
     WeatherAtmosphere.instance.addListener(_onWeatherChanged);
     RecommendationCopy.instance.addListener(_copyChanged);
+    AppPreferences.instance.addListener(_onPrefsChanged);
     _lifecycle = AppLifecycleListener(onResume: () {
       unawaited(WeatherAtmosphere.instance.refresh());
     });
@@ -264,10 +266,15 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _lifecycle.dispose();
     _listeningContext.removeListener(_contextChanged);
     RecommendationCopy.instance.removeListener(_copyChanged);
+    AppPreferences.instance.removeListener(_onPrefsChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
     super.dispose();
   }
+  void _onPrefsChanged() { if (mounted) setState(() {}); }
+  static final RegExp _videoTitlePattern = RegExp(r'\b(official\s+(music\s+)?video|4k\s*video|hd\s*video|full\s*video|music\s*video|lyric\s*video)\b', caseSensitive: false);
+  static bool _looksLikeMusicVideo(String title, [String subtitle = '']) => _videoTitlePattern.hasMatch(title) || (subtitle.isNotEmpty && _videoTitlePattern.hasMatch(subtitle));
+  List<YouTubeVideoItem> _filterHomeTracks(List<YouTubeVideoItem> tracks) => AppPreferences.instance.hideVideosFromHome ? tracks.where((t) => !_looksLikeMusicVideo(t.title, t.channelTitle)).toList(growable: false) : tracks;
 
   void _copyChanged() {
     if (mounted) setState(() {});
@@ -1129,6 +1136,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           future: _shelves,
           builder: (context, snapshot) {
             final shelves = _lastShelves;
+            final prefs = AppPreferences.instance;
             final useTrendingForQuickPicks = shelves != null &&
                 shelves.quickPicks.isEmpty && shelves.trendingForYou.isNotEmpty;
             return ListView(
@@ -1143,14 +1151,15 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (shelves != null)
+                      if (shelves != null && !prefs.hideTopPicks)
                         _quickShelf(
                           context,
                           'Quick Picks',
-                          useTrendingForQuickPicks
+                          _filterHomeTracks(useTrendingForQuickPicks
                               ? shelves.trendingForYou
-                              : shelves.quickPicks,
-                        ),
+                              : shelves.quickPicks),
+                        )
+                      ,if (!prefs.hideFindYourMood)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
                         child: OutlinedButton.icon(
@@ -1193,6 +1202,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           ),
                         if (!useTrendingForQuickPicks)
                           _shelf(context, 'Trending for you', shelves.trendingForYou),
+                        if (!prefs.hideRecents)
                         _shelf(
                           context,
                           'Forgotten favorites',
@@ -1291,6 +1301,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Widget _shelf(
       BuildContext context, String title, List<YouTubeVideoItem> tracks,
       {bool featured = false}) {
+    tracks = _filterHomeTracks(tracks);
     if (tracks.isEmpty) return const SizedBox.shrink();
     final visibleTracks = tracks.take(10).toList(growable: false);
     final width = featured ? 200.0 : 146.0;
