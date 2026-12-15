@@ -25,8 +25,8 @@ void main() {
     MockStreamHandlerEventSink? sink;
     var level = 7;
     messenger.setMockStreamHandler(events, MockStreamHandler.inline(
-      onListen: (_, data) => sink = data,
-      onCancel: (_) => sink = null,
+      onListen: (_, data) { sink = data; },
+      onCancel: (_) { sink = null; },
     ));
     messenger.setMockMethodCallHandler(playerChannel, (_) async => {
       'level': level, 'max': 15, 'fixed': false, 'route': 'Test device',
