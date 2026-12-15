@@ -1322,7 +1322,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
       fit: BoxFit.cover,
       fallbackIcon: fallbackIcon,
       fallbackIconSize: fallbackIconSize,
-      seed: seed,
+      seed: seed ?? '',
     );
     if (AppPreferences.instance.squareVideoThumbnails &&
         PlayerManager.isLikelyMusicVideo(song)) {
