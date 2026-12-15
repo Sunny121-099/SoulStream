@@ -796,6 +796,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       return InkWell(onTap: () => _panel(false),
                         child: Row(children: [
                           Expanded(child: PlayerStatusText(i < 0 ? 'Lyrics' : lines[i].text,
+                            waveActive: isPlaying && !playerManager.isBuffering,
                             maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
                           if (playerManager.lyrics.link != null)
@@ -861,6 +862,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                   child: PlayerStatusText(
                                     qualityText, maxLines: 1,
+                                    waveActive: isPlaying && !playerManager.isBuffering,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(color: Colors.white, fontSize: 11),
                                   ),
@@ -1214,7 +1216,7 @@ class _StatRow extends StatelessWidget {
   }
 }
 
-class _QueueHeading extends StatefulWidget {
+class _QueueHeading extends StatelessWidget {
   const _QueueHeading({required this.title, required this.active, required this.onTap});
 
   final String title;
@@ -1222,85 +1224,23 @@ class _QueueHeading extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_QueueHeading> createState() => _QueueHeadingState();
-}
-
-class _QueueHeadingState extends State<_QueueHeading>
-    with SingleTickerProviderStateMixin {
-  late final _motion = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1800));
-
-  void _updateMotion() {
-    if (widget.active && !MediaQuery.disableAnimationsOf(context)) {
-      if (!_motion.isAnimating) _motion.repeat();
-    } else if (_motion.isAnimating) {
-      _motion.stop();
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _updateMotion();
-  }
-
-  @override
-  void didUpdateWidget(_QueueHeading oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _updateMotion();
-  }
-
-  @override
-  void dispose() {
-    _motion.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final title = Text(
-      widget.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-    );
-    return TextButton(
-      onPressed: widget.onTap,
-      style: TextButton.styleFrom(
-        foregroundColor: Colors.white60,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onTap,
+    style: TextButton.styleFrom(
+      foregroundColor: Colors.white60,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+    ),
+    child: Semantics(
+      hint: 'Open queue',
+      child: PlayerTextWave(
+        active: active,
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        ),
       ),
-      child: Semantics(
-        hint: 'Open queue',
-        child: _motion.isAnimating
-            ? RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _motion,
-                  child: title,
-                  builder: (context, child) {
-                    final offset = _motion.value * 2 - 1;
-                    return ShaderMask(
-                      blendMode: BlendMode.srcIn,
-                      shaderCallback: (bounds) => LinearGradient(
-                        begin: Alignment(offset, 0),
-                        end: Alignment(offset + 2, 0),
-                        colors: const [
-                          Color(0x83FFFFFF),
-                          Color(0x83FFFFFF),
-                          Colors.white,
-                          Color(0x83FFFFFF),
-                          Color(0x83FFFFFF),
-                        ],
-                        stops: const [0, 0.33, 0.5, 0.67, 1],
-                        tileMode: TileMode.repeated,
-                      ).createShader(bounds),
-                      child: child,
-                    );
-                  },
-                ),
-              )
-            : title,
-      ),
-    );
-  }
+    ),
+  );
 }
