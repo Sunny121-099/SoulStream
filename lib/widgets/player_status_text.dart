@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../services/app_haptics.dart';
@@ -70,8 +72,18 @@ class PlayerStatusText extends StatelessWidget {
           if (current != null) current,
         ],
       ),
-      transitionBuilder: (item, animation) =>
-          FadeTransition(opacity: animation, child: item),
+      transitionBuilder: (item, animation) => FadeTransition(
+        opacity: animation,
+        child: AnimatedBuilder(
+          animation: animation,
+          child: item,
+          builder: (_, child) {
+            final progress = animation.value;
+            final lift = 3 * math.sin(progress * 2 * math.pi) * (1 - progress);
+            return Transform.translate(offset: Offset(0, lift), child: child);
+          },
+        ),
+      ),
       child: PlayerTextWave(
         key: ValueKey(text),
         active: waveActive,
