@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
+import '../services/music_request_order.dart';
 import '../widgets/lyrics_credit.dart';
 import 'catalog_screen.dart';
 import '../services/listening_context.dart';
@@ -238,9 +239,12 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     }
     setState(() {
       _entries = [];
+      _querySuggestions = [];
+      _trackSuggestions = [];
+      _results = [];
       _showSuggestions = _directory == null;
       _showLyrics = false;
-      _isSearching = _results.isEmpty;
+      _isSearching = true;
       _hasSearchError = false;
       _statusMessage = null;
     });
@@ -250,23 +254,27 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         await _loadEntries(input, version);
         return;
       }
-      if (input.length > 1) unawaited(_loadEntries(input, version));
-      final results = await Future.wait([
-        _apiService.searchSuggestions(input),
-        _apiService.searchCatalog(input),
-      ]);
-      if (!mounted || version != _searchVersion) return;
-      final suggestions = results[0] as YouTubeSuggestionsResult;
-      final searchResult = results[1] as YouTubeSearchResult;
-      setState(() {
-        _isSearching = false;
-        _querySuggestions = suggestions.queries;
-        _trackSuggestions = suggestions.tracks;
-        _results = searchResult.items;
-        _hasSearchError =
-            searchResult.items.isEmpty && _entries.isEmpty && searchResult.error != null;
-        _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
-      });
+      publishSongSearch<YouTubeSearchResult, YouTubeSuggestionsResult>(
+        searchSongs: () => _apiService.searchCatalog(input),
+        searchSuggestions: () => _apiService.searchSuggestions(input),
+        isCurrent: () => mounted && version == _searchVersion,
+        onSongs: (result) {
+          setState(() {
+            _isSearching = false;
+            _results = result.items;
+            _hasSearchError =
+                result.items.isEmpty && _entries.isEmpty && result.error != null;
+            _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
+          });
+          if (input.length > 1) unawaited(_loadEntries(input, version));
+        },
+        onSuggestions: (suggestions) {
+          setState(() {
+            _querySuggestions = suggestions.queries;
+            _trackSuggestions = suggestions.tracks;
+          });
+        },
+      );
     });
   }
 

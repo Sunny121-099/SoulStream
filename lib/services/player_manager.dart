@@ -16,6 +16,7 @@ import 'audio_sources.dart';
 import 'diagnostics.dart';
 import 'download_service.dart';
 import 'lyrics_service.dart';
+import 'music_request_order.dart';
 import 'playback_cache.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
@@ -1037,7 +1038,6 @@ class PlayerManager extends ChangeNotifier {
   Future<void> _playSong(Song song, {
     List<Song>? queue,
     String? queueTitle,
-    bool useMusicProviders = true,
     int retryAttempt = 0,
     Duration? startAt,
     bool reuseCurrent = false,
@@ -1158,52 +1158,31 @@ class PlayerManager extends ChangeNotifier {
       ProviderAudio? selected = cached;
 
       if (needsMusicStream && cached == null) {
-        if (useMusicProviders && !lowQuality &&
-            _loadedStreamQuality == AudioQuality.lossless) {
-          await for (final audio in audioSources.candidates(
-            song,
-            AudioQuality.lossless,
-            lookupTimeout: const Duration(milliseconds: 1800),
-            lookupBudget: const Duration(seconds: 5),
-          )) {
-            if (request != _playbackRequest) return;
-            try {
-              final length = await _audioPlayer.setAudioSource(
-                  AudioSource.uri(audio.uri, tag: mediaItem),
-                  initialPosition: startPosition)
-                  .timeout(const Duration(seconds: 4));
-              if (_looksTruncated(song, length)) continue;
-            } catch (_) {
-              if (request != _playbackRequest) return;
-              continue;
-            }
-            if (request != _playbackRequest) return;
-            selected = audio;
-            break;
-          }
-        }
-        if (request != _playbackRequest) return;
-        if (selected == null) {
+        Future<ProviderAudio?> loadYouTube() async {
           await for (final stream in _youtube.songAudioFormats(
-              song.youtubeVideoId, lowQuality: lowQuality)) {
-            if (request != _playbackRequest) return;
+            song.youtubeVideoId,
+            lowQuality: lowQuality,
+          )) {
+            if (request != _playbackRequest) return null;
             try {
               final loading = _audioPlayer.setAudioSource(
-                  AudioSource.uri(stream.uri, tag: mediaItem),
-                  initialPosition: startPosition);
-              final length =
-                  await (kIsWeb ? loading : loading.timeout(const Duration(seconds: 12)));
+                AudioSource.uri(stream.uri, tag: mediaItem),
+                initialPosition: startPosition,
+              );
+              final length = await (kIsWeb
+                  ? loading
+                  : loading.timeout(const Duration(seconds: 12)));
+              if (request != _playbackRequest) return null;
               if (_looksTruncated(song, length)) {
                 _youtube.invalidateAudio(song.youtubeVideoId, lowQuality: lowQuality);
                 continue;
               }
             } catch (_) {
-              if (request != _playbackRequest) return;
+              if (request != _playbackRequest) return null;
               _youtube.invalidateAudio(song.youtubeVideoId, lowQuality: lowQuality);
               continue;
             }
-            if (request != _playbackRequest) return;
-            selected = (
+            return (
               uri: stream.uri,
               source: 'YouTube Music',
               codec: stream.codec ?? '',
@@ -1211,12 +1190,43 @@ class PlayerManager extends ChangeNotifier {
               bitDepth: null,
               sampleRate: null,
             );
-            break;
           }
-          if (request != _playbackRequest) return;
-          if (selected == null) {
-            throw StateError('YouTube Music did not provide an audio stream');
+          return null;
+        }
+
+        Future<ProviderAudio?> loadLosslessFallback() async {
+          await for (final audio in audioSources.candidates(
+            song,
+            AudioQuality.lossless,
+            lookupTimeout: const Duration(milliseconds: 1800),
+            lookupBudget: const Duration(seconds: 5),
+          )) {
+            if (request != _playbackRequest) return null;
+            try {
+              final length = await _audioPlayer.setAudioSource(
+                AudioSource.uri(audio.uri, tag: mediaItem),
+                initialPosition: startPosition,
+              ).timeout(const Duration(seconds: 4));
+              if (request != _playbackRequest) return null;
+              if (_looksTruncated(song, length)) continue;
+              return audio;
+            } catch (_) {
+              if (request != _playbackRequest) return null;
+            }
           }
+          return null;
+        }
+
+        selected = await loadPreferredAudio<ProviderAudio>(
+          youtube: loadYouTube,
+          fallback: !lowQuality && _loadedStreamQuality == AudioQuality.lossless
+              ? loadLosslessFallback
+              : null,
+          isCurrent: () => request == _playbackRequest,
+        );
+        if (request != _playbackRequest) return;
+        if (selected == null) {
+          throw StateError('No usable audio stream was available');
         }
       } else if (cached == null) {
         final effectiveUrl = localOverride ?? song.audioUrl;
@@ -1345,7 +1355,6 @@ class PlayerManager extends ChangeNotifier {
       unawaited(_playSong(
         song,
         queue: _queue,
-        useMusicProviders: attempt.isEven,
         retryAttempt: attempt,
         startAt: position,
       ));
