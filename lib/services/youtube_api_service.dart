@@ -529,8 +529,10 @@ class YouTubeApiService {
       final id = row['navigationEndpoint']?['browseEndpoint']?['browseId'];
       if (id is! String || !id.startsWith(kind == CatalogKind.artist ? 'UC' : 'MPRE')) continue;
       final columns = row['flexColumns'];
-      dynamic column(int i) => columns is List && columns.length > i
-          ? columns[i]['musicResponsiveListItemFlexColumnRenderer']?['text'] : null;
+      dynamic column(int i) {
+        if (columns is! List || columns.length <= i) return null;
+        return columns[i]['musicResponsiveListItemFlexColumnRenderer']?['text'];
+      }
       final title = _firstRun(column(0) ?? row['title']).trim();
       if (title.isEmpty) continue;
       final sub = column(1) ?? row['subtitle'];

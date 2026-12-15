@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import '../services/app_haptics.dart';
 
 /// Leave readable pauses at each end of the title. Only animate overflowing text.

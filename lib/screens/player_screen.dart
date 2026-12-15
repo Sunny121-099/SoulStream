@@ -701,7 +701,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                             LyricsCredit(playerManager.lyrics, onSelect: (source) async {
                               final loaded = await playerManager.reloadLyrics(source);
                               if (!loaded && mounted && playerManager.currentSong?.id == song.id) {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                                ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
                                   content: Text('No matching lyrics. Try another source.')));
                               }
                             }),

@@ -1422,7 +1422,9 @@ class PlayerManager extends ChangeNotifier {
       videoId: song.youtubeVideoId, only: only, refresh: refresh,
     );
     if (request != _lyricsRequest || _currentSong == null ||
-        !_matchesSong(_currentSong!, song)) return false;
+        !_matchesSong(_currentSong!, song)) {
+      return false;
+    }
     if (!refresh || !fetched.isEmpty) _lyrics = fetched;
     _isLoadingLyrics = false;
     notifyListeners();

@@ -40,7 +40,9 @@ class LyricsFormats {
       void walk(XmlNode node, Duration? at) {
         if (node is XmlElement) {
           if (node.attributes.any((a) => a.name.local == 'role' &&
-              ['x-translation', 'x-roman', 'x-bg'].contains(a.value))) return;
+              ['x-translation', 'x-roman', 'x-bg'].contains(a.value))) {
+            return;
+          }
           final begin = _time(node.getAttribute('begin'));
           if (begin != null && node != p) explicit = true;
           for (final child in node.children) {

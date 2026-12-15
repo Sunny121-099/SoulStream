@@ -42,7 +42,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   void didChangeDependencies() {
     super.didChangeDependencies();
     _poll?.cancel();
-    if (TickerMode.of(context)) {
+    if (TickerMode.valuesOf(context).enabled) {
       update();
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!dragging && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -64,7 +64,9 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
           'mediaOutput', {'level': value});
       if (result == null || !mounted || ticket != request || dragging) return;
       if (result['max'] == limit && result['level'] == level &&
-          (result['route'] ?? 'Audio output') == route && result['fixed'] == fixed) return;
+          (result['route'] ?? 'Audio output') == route && result['fixed'] == fixed) {
+        return;
+      }
       setState(() {
         limit = result['max'] as int;
         level = (result['level'] as int).toDouble().clamp(0.0, limit.toDouble());

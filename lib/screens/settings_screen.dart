@@ -969,7 +969,9 @@ void _showLyricsSourcesSheet(BuildContext context) {
                         shrinkWrap: true,
                         buildDefaultDragHandles: false,
                         itemCount: config.order.length,
-                        onReorder: config.reorder,
+                        onReorderItem: (oldIndex, newIndex) => config.reorder(
+                          oldIndex, newIndex > oldIndex ? newIndex + 1 : newIndex,
+                        ),
                         itemBuilder: (ctx, index) {
                           final p = config.order[index];
                           final enabled = config.isEnabled(p);
