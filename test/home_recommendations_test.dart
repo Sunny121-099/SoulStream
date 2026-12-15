@@ -120,10 +120,16 @@ void main() {
     expect(find.text('Song mixes'), findsOneWidget);
     await tester.drag(find.byType(PageView), const Offset(-270, 0));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Song 10'));
+    // The artwork and label are painted under a full-cover InkWell.
+    final cover = find.descendant(
+      of: find.byType(PageView),
+      matching: find.byType(InkWell),
+    ).hitTestable().at(1);
+    expect(find.text('Song 10'), findsOneWidget);
+    await tester.tap(cover);
     expect(current, songs[10]);
     expect(queue, songs.take(18).toList());
-    await tester.longPress(find.text('Song 10'));
+    await tester.longPress(cover);
     expect(menu, songs[10]);
     await tester.tap(find.text('Play all'));
     expect(current, songs[18]);
