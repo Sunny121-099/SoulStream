@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
+import '../services/app_preferences.dart';
 import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/home_recommendations.dart';
@@ -243,6 +244,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _listeningContext.addListener(_contextChanged);
     WeatherAtmosphere.instance.addListener(_onWeatherChanged);
     RecommendationCopy.instance.addListener(_copyChanged);
+    AppPreferences.instance.addListener(_copyChanged);
     _lifecycle = AppLifecycleListener(onResume: () {
       unawaited(WeatherAtmosphere.instance.refresh());
     });
@@ -269,6 +271,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     WeatherAtmosphere.instance.removeListener(_onWeatherChanged);
     _lifecycle.dispose();
     _listeningContext.removeListener(_contextChanged);
+    AppPreferences.instance.removeListener(_copyChanged);
     RecommendationCopy.instance.removeListener(_copyChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
@@ -1160,9 +1163,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (shelves != null && _hasMusic(shelves))
+                      if (!AppPreferences.instance.hideTopPicks &&
+                          shelves != null &&
+                          _hasMusic(shelves))
                         MusicShelves(tracks: _quickPicks(shelves)),
-                      if (shelves != null && _hasMusic(shelves))
+                      if (!AppPreferences.instance.hideFindYourMood &&
+                          shelves != null &&
+                          _hasMusic(shelves))
                         HomeRecommendations(
                           key: _recommendations,
                           picks: _quickPicks(shelves),
@@ -1216,11 +1223,12 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                             featured: shelves.personal.isEmpty && i == 0,
                           ),
                         _shelf(context, 'Trending for you', shelves.trendingForYou),
-                        _shelf(
-                          context,
-                          'Forgotten favorites',
-                          shelves.forgottenFavorites,
-                        ),
+                        if (!AppPreferences.instance.hideRecents)
+                          _shelf(
+                            context,
+                            'Forgotten favorites',
+                            shelves.forgottenFavorites,
+                          ),
                         _mixShelf(context, 'Mix playlists', shelves.songMixes),
                       ],
                       if (!_auth.isSignedIn)
@@ -1263,15 +1271,23 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     );
   }
 
-  List<Song> _quickPicks(_HomeShelves shelves) => _rank([
-        shelves.quickPicks,
-        if (_contextShelf case final shelf?) shelf.items,
-        if (_personalized) shelves.personal,
-        shelves.discover.map((pick) => pick.track).toList(),
-        shelves.trendingForYou,
-        shelves.forgottenFavorites,
-        for (final shelf in shelves.ytmHome.take(3)) shelf.items,
-      ]);
+  List<Song> _quickPicks(_HomeShelves shelves) {
+    final ranked = _rank([
+      shelves.quickPicks,
+      if (_contextShelf case final shelf?) shelf.items,
+      if (_personalized) shelves.personal,
+      shelves.discover.map((pick) => pick.track).toList(),
+      shelves.trendingForYou,
+      shelves.forgottenFavorites,
+      for (final shelf in shelves.ytmHome.take(3)) shelf.items,
+    ]);
+    if (AppPreferences.instance.hideVideosFromHome) {
+      return ranked
+          .where((song) => !PlayerManager.isLikelyMusicVideo(song))
+          .toList(growable: false);
+    }
+    return ranked;
+  }
 
   Future<List<Song>> _loadMood(HomeMood mood) async {
     final rotation = _refreshCount;
@@ -1290,11 +1306,46 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
     return tracks;
   }
 
+  Widget _homeCardArtwork({
+    required String url,
+    required Song song,
+    double? width,
+    double? height,
+    IconData fallbackIcon = Icons.album_outlined,
+    double fallbackIconSize = 40,
+    String? seed,
+  }) {
+    final image = ProgressiveArtworkImage(
+      url: url,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      fallbackIcon: fallbackIcon,
+      fallbackIconSize: fallbackIconSize,
+      seed: seed,
+    );
+    if (AppPreferences.instance.squareVideoThumbnails &&
+        PlayerManager.isLikelyMusicVideo(song)) {
+      return Center(
+        child: AspectRatio(
+          aspectRatio: 1.0,
+          child: image,
+        ),
+      );
+    }
+    return image;
+  }
+
   Widget _shelf(
       BuildContext context, String title, List<YouTubeVideoItem> tracks,
       {bool featured = false}) {
-    if (tracks.isEmpty) return const SizedBox.shrink();
-    final visibleTracks = tracks.take(10).toList(growable: false);
+    final filteredTracks = AppPreferences.instance.hideVideosFromHome
+        ? tracks
+            .where((track) => !PlayerManager.isLikelyMusicVideo(track.toSong()))
+            .toList(growable: false)
+        : tracks;
+    if (filteredTracks.isEmpty) return const SizedBox.shrink();
+    final visibleTracks = filteredTracks.take(10).toList(growable: false);
     final width = featured ? 200.0 : 146.0;
     final height = featured ? 248.0 : 146.0;
     return Padding(
@@ -1327,9 +1378,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              ProgressiveArtworkImage(
+                              _homeCardArtwork(
                                 url: track.defaultThumbnail,
-                                fit: BoxFit.cover,
+                                song: track.toSong(),
                                 fallbackIcon: Icons.album_outlined,
                                 fallbackIconSize: 48,
                                 seed: track.title,
@@ -1422,11 +1473,11 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                   color: Colors.white.withValues(alpha: 0.08)),
                             ),
                             clipBehavior: Clip.antiAlias,
-                            child: ProgressiveArtworkImage(
+                            child: _homeCardArtwork(
                               url: track.defaultThumbnail,
+                              song: track.toSong(),
                               width: width,
                               height: height,
-                              fit: BoxFit.cover,
                               fallbackIcon: Icons.album_outlined,
                               fallbackIconSize: 40,
                               seed: track.title,
@@ -1559,8 +1610,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   Widget _discoverShelf(BuildContext context, List<_DiscoverPick> picks) {
-    if (picks.isEmpty) return const SizedBox.shrink();
-    final queue = picks.map((pick) => pick.track.toSong()).toList(growable: false);
+    final filteredPicks = AppPreferences.instance.hideVideosFromHome
+        ? picks
+            .where((pick) => !PlayerManager.isLikelyMusicVideo(pick.track.toSong()))
+            .toList(growable: false)
+        : picks;
+    if (filteredPicks.isEmpty) return const SizedBox.shrink();
+    final queue = filteredPicks.map((pick) => pick.track.toSong()).toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(bottom: 26),
       child: Column(
@@ -1572,10 +1628,10 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
             height: 222,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: picks.length,
+              itemCount: filteredPicks.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
-                final pick = picks[index];
+                final pick = filteredPicks[index];
                 return SizedBox(
                   width: 152,
                   child: InkWell(
@@ -1600,8 +1656,9 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                   color: Colors.white.withValues(alpha: 0.08)),
                             ),
                             clipBehavior: Clip.antiAlias,
-                            child: ProgressiveArtworkImage(
+                            child: _homeCardArtwork(
                               url: pick.track.defaultThumbnail,
+                              song: pick.track.toSong(),
                               width: 152,
                               height: 146,
                               seed: pick.track.title,
