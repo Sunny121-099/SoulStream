@@ -876,7 +876,7 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byType(TextField).first, 'Download quality');
     await tester.pump();
-    await tester.tap(find.text('Download quality').first);
+    await tester.tap(find.descendant(of: find.byType(ListTile), matching: find.text('Download quality')).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pump(const Duration(milliseconds: 450));
