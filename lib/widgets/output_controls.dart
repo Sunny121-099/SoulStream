@@ -147,29 +147,40 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
             trackHeight: 4,
             padding: const EdgeInsets.symmetric(horizontal: 14),
           ),
-          child: SizedBox(height: widget.sheet ? null : 48, child: Slider(
-            semanticFormatterCallback: (value) => '${(100 * value / limit).round()}%',
-            value: level, max: limit.toDouble(), divisions: limit,
-            onChangeStart: (_) {
-              request++;
-              dragging = true;
-              _sent = level.round();
-            },
-            onChanged: fixed ? null : (v) {
-              setState(() => level = v);
-              if (!dragging || _sent != v.round()) {
-                _sent = v.round();
-                unawaited(update(_sent));
-              }
-            },
-            onChangeEnd: (v) {
-              dragging = false;
-              // The Android channel delivers calls in order. Read back the
-              // accepted level after the last write, including volume caps.
-              unawaited(update(_sent == v.round() ? null : v.round()));
-              _sent = null;
-            },
-          )),
+          child: SizedBox(
+            height: widget.sheet ? null : 48,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: level.clamp(0.0, limit.toDouble())),
+              duration: dragging || MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 170),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedLevel, _) => Slider(
+                semanticFormatterCallback: (value) => '${(100 * value / limit).round()}%',
+                value: (dragging ? level : animatedLevel).clamp(0.0, limit.toDouble()),
+                max: limit.toDouble(),
+                onChangeStart: (_) {
+                  request++;
+                  dragging = true;
+                  _sent = level.round();
+                },
+                onChanged: fixed ? null : (v) {
+                  setState(() => level = v);
+                  if (!dragging || _sent != v.round()) {
+                    _sent = v.round();
+                    unawaited(update(_sent));
+                  }
+                },
+                onChangeEnd: (v) {
+                  dragging = false;
+                  // The Android channel delivers calls in order. Read back the
+                  // accepted level after the last write, including volume caps.
+                  unawaited(update(_sent == v.round() ? null : v.round()));
+                  _sent = null;
+                },
+              ),
+            ),
+          ),
         ),
       )),
       const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),
