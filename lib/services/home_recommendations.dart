@@ -1,4 +1,5 @@
 import '../models/song.dart';
+import 'recommendation_filter.dart';
 import 'youtube_api_service.dart';
 
 enum HomeMood {
@@ -90,7 +91,10 @@ List<Song> homeRecommendations(
   final candidates = <_Candidate>[];
   final ids = <String>{};
   final credits = <(String, String)>{};
-  final groups = sources.where((group) => group.isNotEmpty).toList();
+  final groups = sources
+      .map(RecommendationFilter.filterVideos)
+      .where((group) => group.isNotEmpty)
+      .toList();
   for (var i = 0; groups.any((group) => i < group.length); i++) {
     for (final group in groups) {
       if (i >= group.length) continue;
