@@ -121,6 +121,7 @@ void previewChecks() {
     await tap();
     expect(fill(), 0);
     expect(player.isFavorite(first), isFalse);
+    await tester.pump(const Duration(milliseconds: 60)); // Finish the like haptic.
   });
 
   testWidgets('Expansion focuses, songs win the race and collapse keeps results', (tester) async {
@@ -186,7 +187,7 @@ void previewChecks() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late MockStreamHandlerEventSink output;
     messenger.setMockStreamHandler(events, MockStreamHandler.inline(
-        onListen: (_, sink) => output = sink, onCancel: (_) {}));
+        onListen: (_, sink) { output = sink; }, onCancel: (_) {}));
     int level = 3;
     int limit = 15;
     messenger.setMockMethodCallHandler(playerChannel, (call) async {

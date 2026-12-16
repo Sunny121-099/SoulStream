@@ -515,9 +515,22 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 550));
       await tester.tap(find.byTooltip('Search songs or artists'));
-      await tester.pump();
+      await tester.pump(); // Mount the search portal.
+      await tester.pump(const Duration(milliseconds: 16)); // Begin expanding.
+      expect(tester.testTextInput.isVisible, isFalse);
       await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
       expect(tester.testTextInput.isVisible, isTrue);
+      addTearDown(tester.view.resetViewInsets);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 100);
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.byType(TextField), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pump();
       await tester.tap(find.byType(BackButton));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

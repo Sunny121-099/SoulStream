@@ -59,7 +59,8 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   }
 
   bool dismissKeyboard() {
-    final visible = _focusAfterExpand || MediaQuery.viewInsetsOf(context).bottom > 0;
+    // The outer Scaffold can consume the IME inset before it reaches Search.
+    final visible = _focusAfterExpand || View.of(context).viewInsets.bottom > 0;
     _focusAfterExpand = false;
     _focus.unfocus();
     return visible;
@@ -556,7 +557,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final keyboardOpen = View.of(context).viewInsets.bottom > 0;
 
     return Scaffold(
       backgroundColor: Colors.black,

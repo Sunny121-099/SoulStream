@@ -35,6 +35,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
   final _strip = GlobalKey();
   final _chipKeys = {for (final mood in HomeMood.values) mood: GlobalKey()};
   Rect? _pill;
+  List<Rect> _backgrounds = const [];
 
   bool get _reduced => MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
 
@@ -55,7 +56,11 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final rect = _measure(_mood);
-      if (_pill != rect) setState(() => _pill = rect);
+      final backgrounds = HomeMood.values.map(_measure).whereType<Rect>().toList();
+      setState(() {
+        _pill = rect;
+        _backgrounds = backgrounds;
+      });
     });
   }
 
@@ -112,7 +117,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: const BorderSide(color: Colors.white12),
-        backgroundColor: const Color(0x66191921),
+        backgroundColor: const Color(0xFF191921),
         selectedColor: _pill == null ? Colors.white : Colors.transparent,
         color: _pill == null ? null : const WidgetStatePropertyAll(Colors.transparent),
       ),
@@ -129,6 +134,11 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Stack(key: _strip, children: [
+              for (final rect in _backgrounds)
+                Positioned.fromRect(rect: rect, child: IgnorePointer(child: DecoratedBox(
+                  decoration: BoxDecoration(color: const Color(0xFF191921),
+                    borderRadius: BorderRadius.circular(14)),
+                ))),
               if (_pill case final target?)
                 AnimatedPositioned.fromRect(
                   key: ValueKey(_reduced ? _mood.name : 'glide'),

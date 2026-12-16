@@ -132,7 +132,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     String twoDigits(int n) => n.toString().padLeft(2, '0');
     final minutes = twoDigits(duration.inMinutes.remainder(60));
     final seconds = twoDigits(duration.inSeconds.remainder(60));
-    return '$minutes:$seconds';
+    return duration.inHours > 0 ? '${duration.inHours}:$minutes:$seconds' : '$minutes:$seconds';
   }
 
   void _syncLyricsScroll(int activeIndex, LyricsStyle style) {
@@ -190,7 +190,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     final controller = PlayerSheetController.instance;
     bool playlistExists(String id) => player.playlists.any((pl) => pl.id == id);
     bool mixExists(String id) => player.queue.any((s) => s.id == id);
-    final destination = OriginDestination.resolve(source,
+    // A matching song action already opens this exact catalog entry, including
+    // when offline. Keep the artist picker for songs with multiple artists.
+    final sameEntry = source != null && source.valid &&
+        ((source.type == OriginType.album && song.album.isNotEmpty && source.id == song.albumId) ||
+         (source.type == OriginType.artist && song.artist.isNotEmpty && source.id == song.artistId));
+    final destination = OriginDestination.resolve(sameEntry ? null : source,
       canReturn: controller.canReturn, playlistExists: playlistExists,
       mixExists: mixExists, catalog: YouTubeApiService(),
     ).catchError((Object _) => null);
@@ -236,12 +241,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                     option('Add to queue', Icons.queue_music),
                     if (DownloadService().canSaveTrack(song)) option('Download', Icons.download),
                     const Divider(),
-                    if (song.album.isNotEmpty && !(source?.type == OriginType.album &&
-                        source!.valid && source.id == song.albumId))
-                      option('Open album', Icons.album, song.album),
-                    if (song.artist.isNotEmpty && !(source?.type == OriginType.artist &&
-                        source!.valid && source.id == song.artistId))
-                      option('Open artist', Icons.mic_none, song.artist),
+                    if (song.album.isNotEmpty) option('Open album', Icons.album, song.album),
+                    if (song.artist.isNotEmpty) option('Open artist', Icons.mic_none, song.artist),
                     option('Song Info', Icons.info_outline),
                     option('Sleep timer', Icons.bedtime_outlined),
                   ])))))));
