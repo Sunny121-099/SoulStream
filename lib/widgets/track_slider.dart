@@ -108,7 +108,7 @@ class _TrackSliderState extends State<TrackSlider>
               ),
             ),
           ),
-          SizedBox(height: 48, child: Slider(
+          SizedBox(height: 54, child: Slider(
             value: position,
             max: maximum,
             thumbColor: accent,
@@ -181,7 +181,7 @@ class _WaveTrack extends CustomPainter {
       for (double x = unplayedStart; x <= size.width; x += 5.0) {
         final rel = (x - unplayedStart) / math.max(1.0, size.width - unplayedStart);
         final env = math.sin(rel * math.pi);
-        final h = 4.2 *
+        final h = 6.2 *
             env *
             (0.6 + 0.4 * math.sin((x / 52.0 - phase.value * 0.5) * math.pi * 2));
         unplayedHill.lineTo(x, center - h.abs());
@@ -191,7 +191,7 @@ class _WaveTrack extends CustomPainter {
         ..close();
       canvas.drawPath(
         unplayedHill,
-        Paint()..color = Colors.white.withValues(alpha: 0.14),
+        Paint()..color = Colors.white.withValues(alpha: 0.16),
       );
     }
 
@@ -215,12 +215,12 @@ class _WaveTrack extends CustomPainter {
 
     final ribbonSpecs = multiWave
         ? [
-            (wl: 86.0, sp: 1.0, amp: 10.5 * ampScale, phaseOff: 0.2, color: pastelPeak.withValues(alpha: 0.36)),
-            (wl: 62.0, sp: 2.0, amp: 8.6 * ampScale, phaseOff: 1.9, color: softLight.withValues(alpha: 0.48)),
-            (wl: 48.0, sp: 3.0, amp: 7.2 * ampScale, phaseOff: 3.6, color: accent.withValues(alpha: 0.62)),
+            (wl: 86.0, sp: 1.0, amp: 14.5 * ampScale, phaseOff: 0.2, color: pastelPeak.withValues(alpha: 0.40)),
+            (wl: 62.0, sp: 2.0, amp: 11.8 * ampScale, phaseOff: 1.9, color: softLight.withValues(alpha: 0.52)),
+            (wl: 48.0, sp: 3.0, amp: 9.5 * ampScale, phaseOff: 3.6, color: accent.withValues(alpha: 0.66)),
           ]
         : [
-            (wl: 56.0, sp: 1.0, amp: 7.5 * ampScale, phaseOff: 0.0, color: accent.withValues(alpha: 0.56)),
+            (wl: 56.0, sp: 1.0, amp: 11.0 * ampScale, phaseOff: 0.0, color: accent.withValues(alpha: 0.60)),
           ];
 
     for (final layer in ribbonSpecs) {
