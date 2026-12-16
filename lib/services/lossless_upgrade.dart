@@ -86,6 +86,10 @@ class LosslessUpgrade extends ChangeNotifier {
       }
       final verified = status['active'] == true &&
           const {'FLAC', 'WAV'}.contains(status['codec']) && status['rate'] is int;
+      if (verified) {
+        _timer?.cancel();
+        _timer = null;
+      }
       if (verified == active) return;
       codec = verified ? status['codec'] as String : null;
       rate = verified ? status['rate'] as int : null;
