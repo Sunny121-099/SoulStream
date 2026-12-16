@@ -110,7 +110,9 @@ class AudioSources extends ChangeNotifier {
     }
     await ready;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(forDownloads ? _downloadKey : _streamKey, value.name);
+    if (!await prefs.setString(forDownloads ? _downloadKey : _streamKey, value.name)) {
+      throw StateError('Quality preference could not be saved');
+    }
     if (forDownloads) {
       _downloadQuality = value;
     } else {
@@ -137,6 +139,7 @@ class AudioSources extends ChangeNotifier {
     AudioQuality quality, {
     Duration lookupTimeout = const Duration(seconds: 4),
     Duration? lookupBudget,
+    bool strictRecording = false,
   }) async* {
     await ready;
     if (!song.isYouTubeMusic ||
@@ -168,7 +171,7 @@ class AudioSources extends ChangeNotifier {
           : read(tidal, ['search', ''], {'s': query, 'limit': '15'});
       if (addon != null && quality != AudioQuality.low) {
         final data = await read(addon, ['search'], {'q': query});
-        final tracks = _matchingTracks(data['tracks'], song);
+        final tracks = _matchingTracks(data['tracks'], song, strictRecording);
         for (final provider in ['qobuz', 'tidal', 'amazon']) {
           final track = tracks
               .where((track) => track['id'].toString().startsWith('$provider:'))
@@ -198,7 +201,7 @@ class AudioSources extends ChangeNotifier {
       if (tidal == null) return;
       final search = _map((await tidalSearch)?['data']);
       final matches = _matchingTracks(
-          search['items'] ?? _map(search['tracks'])['items'], song);
+          search['items'] ?? _map(search['tracks'])['items'], song, strictRecording);
       final id = matches.firstOrNull?['id'].toString() ?? '';
       if (!RegExp(r'^\d+$').hasMatch(id)) return;
       final data = _map((await read(
@@ -324,7 +327,7 @@ class AudioSources extends ChangeNotifier {
     );
   }
 
-  List<Map> _matchingTracks(dynamic value, Song song) {
+  List<Map> _matchingTracks(dynamic value, Song song, bool strict) {
     String normalized(Object? text) => (text?.toString() ?? '')
         .toLowerCase()
         .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
@@ -364,6 +367,17 @@ class AudioSources extends ChangeNotifier {
         continue;
       }
       final duration = track['duration'];
+      if (strict) {
+        if (duration is! num || !duration.isFinite || duration <= 0 ||
+            (song.duration > Duration.zero &&
+              (duration - song.duration.inMilliseconds / 1000).abs() > 1.25) ||
+            track['explicitlyUnavailable'] == true || track['available'] == false ||
+            track['streamReady'] == false || track['allowStreaming'] == false ||
+            track['drm'] == true || track['encrypted'] == true) continue;
+        final record = track['album'];
+        final album = normalized(record is Map ? record['title'] : record);
+        if (album.isNotEmpty && song.album.isNotEmpty && normalized(song.album) != album) continue;
+      }
       if (duration is num &&
           duration > 0 &&
           song.duration > Duration.zero &&

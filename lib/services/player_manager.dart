@@ -25,6 +25,8 @@ import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
 import 'youtube_music_auth.dart';
+import 'youtube_public_client.dart' show normalizationGain;
+import 'lossless_upgrade.dart';
 import '../widgets/design_effects.dart';
 
 enum LoopModeOption { off, all, one }
@@ -126,6 +128,9 @@ class PlayerManager extends ChangeNotifier {
   String _queueTitle = 'Up next';
   String get queueTitle => _queueTitle;
   int _currentIndex = -1;
+  final _playedOrder = <Song>[];
+  Future<void>? _previousPending;
+  bool _playWhenReady = false;
   int get currentIndex => _currentIndex;
 
   bool _isPlaying = false;
@@ -243,25 +248,52 @@ class PlayerManager extends ChangeNotifier {
   static const String _playlistsKey = 'user_playlists';
   static const String _crossfadeKey = 'crossfade_seconds';
   static const String _dataSaverKey = 'data_saver_mode';
+  static const _skipKey = 'playback_skip_silence_v1';
+  static const _speedKey = 'playback_speed_v1';
   static const String _fadeOutKey = 'fade_out_on_pause';
   bool _fadeOutOnPause = false;
   bool get fadeOutOnPause => _fadeOutOnPause;
 
-  Future<void> setFadeOutOnPause(bool value) async {
-    if (_fadeOutOnPause == value) return;
-    _fadeOutOnPause = value;
-    unawaited(syncPlaybackEngine());
+  final _saves = <String, int>{};
+  Future<void> _persist(String key, Future<bool> Function(SharedPreferences) save,
+      void Function() rollback) async {
+    final version = (_saves[key] ?? 0) + 1;
+    _saves[key] = version;
+    settingsError = null;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_fadeOutKey, value);
-    } catch (_) {}
+      if (_saves[key] != version) return;
+      if (await save(prefs)) return;
+      await prefs.reload();
+    } catch (_) {
+      // Reconcile only the latest change to this setting.
+    }
+    if (_saves[key] != version) return;
+    rollback();
+    settingsError = 'Could not save the change. The previous setting was restored.';
+    notifyListeners();
+    unawaited(syncPlaybackEngine());
+  }
+
+  Future<void> setFadeOutOnPause(bool value) async {
+    if (_fadeOutOnPause == value) return;
+    final previous = _fadeOutOnPause;
+    _fadeOutOnPause = value;
+    if (!value) _cancelSleepFade();
+    await _persist(_fadeOutKey, (p) => p.setBool(_fadeOutKey, value),
+        () => _fadeOutOnPause = previous);
+    await syncPlaybackEngine();
   }
 
   static const int _maxHistoryItems = 200;
   static const int maxRecentSearchPlays = 10;
 
   PlayerManager._internal() {
+    lossless.addListener(() {
+      notifyListeners();
+      unawaited(syncPlaybackEngine());
+    });
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _bindActivePlayerListeners();
@@ -313,101 +345,163 @@ class PlayerManager extends ChangeNotifier {
     );
   }
 
-  Future<void> syncPlaybackEngine() async {
-    final prefs = AppPreferences.instance;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      try {
-        final caps = await _platformChannel.invokeMethod<dynamic>(
-          'getAudioCapabilities',
-          {'preferUsbDac': prefs.preferUsbDac},
-        );
-        if (caps is Map) {
-          _audioRoute = _parseAudioRoute(caps);
-        }
-      } catch (_) {}
-    }
+  int _engineRevision = 0;
+  Future<void>? _engineSync;
+  bool get applyingSettings => _engineSync != null || _settingSpeed;
+  String? settingsError;
+  String? usbStatus;
+  String precisionStatus = 'Waiting for output information';
+  Timer? _outputRefresh;
 
-    final requestedPrecision = prefs.outputPrecision == 'float32'
-        ? OutputPrecision.float32
-        : OutputPrecision.pcm16;
-
-    final effective = PlaybackConflictResolver.resolve(
-      route: _audioRoute,
-      requestedOutputPrecision: requestedPrecision,
-      bitPerfectRequested: prefs.bitPerfectOutput,
-      spatialAudioRequested: prefs.spatialAudio,
-      dolbyAtmosRequested: prefs.dolbyAtmos,
-      eqEnabled: prefs.eqEnabled,
-      loudnessEnabled: prefs.loudnessNormalization,
-      disableOnSpeaker: prefs.disableLoudnessOnSpeaker,
-      skipSilenceEnabled: _skipSilence,
-      fadesEnabled: _fadeOutOnPause,
-      manualCrossfadeSeconds: _crossfadeSeconds.toDouble(),
-      automixEnabled: prefs.automixEnabled,
-      automixModelInstalled: false,
-      beatConfidence: 0.0,
-    );
-    _effectivePlaybackState = effective;
-
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      try {
-        if (effective.bitPerfectState == BitPerfectState.active) {
-          await _platformChannel.invokeMethod<dynamic>('setBitPerfectOutput', {
-            'enabled': true,
-            'sampleRateHz': _audioRoute.verifiedSampleRateHz,
-            'encoding': _audioRoute.verifiedEncoding,
-          });
-        } else {
-          await _platformChannel.invokeMethod<dynamic>('setBitPerfectOutput', {
-            'enabled': false,
-          });
-        }
-      } catch (_) {}
-
-      try {
-        final suspendAll =
-            effective.bitPerfectState == BitPerfectState.active ||
-                effective.dolbyAtmosState == DolbyAtmosState.active;
-        final eqConfig = SevenBandEqConfig(
-          bandsDb: prefs.eqBandsDb,
-          bassDb: prefs.eqBassDb,
-          trebleDb: prefs.eqTrebleDb,
-          balance: prefs.eqBalance,
-          presetName: prefs.eqPreset,
-        );
-        final bandGainsDb = effective.eqActive
-            ? eqConfig.effectiveBandGainsDb()
-            : List<double>.filled(
-                SevenBandEqConfig.centerFrequenciesHz.length,
-                0.0,
-              );
-        final balance = effective.eqActive ? eqConfig.clampedBalance : 0.0;
-        final loudnessGainDb = effective.loudnessActive
-            ? LoudnessNormalizer.computeGainDb()
-            : 0.0;
-        await _platformChannel.invokeMethod<dynamic>('applySevenBandDsp', {
-          'audioSessionId': _audioPlayer.androidAudioSessionId ?? 0,
-          'enabled': effective.eqActive || effective.loudnessActive,
-          'bandGainsDb': bandGainsDb,
-          'balance': balance,
-          'loudnessGainDb': loudnessGainDb,
-          'suspendAll': suspendAll,
-        });
-      } catch (_) {}
-
-      try {
-        await _platformChannel.invokeMethod<dynamic>('setSpatialAudio', {
-          'enabled': effective.spatialAudioState == SpatialAudioState.active,
-        });
-      } catch (_) {}
-    }
-
-    try {
-      await _audioPlayer.setSkipSilenceEnabled(effective.skipSilenceActive);
-    } catch (_) {}
-
-    notifyListeners();
+  // Apply one snapshot at a time. A changed session or preference schedules
+  // another pass and prevents late platform responses becoming current.
+  Future<void> syncPlaybackEngine() {
+    _engineRevision++;
+    if (_engineSync != null) return _engineSync!;
+    final pending = _syncLatest();
+    _engineSync = pending;
+    scheduleMicrotask(() {
+      if (_engineSync == pending) notifyListeners();
+    });
+    return pending;
   }
+
+  Future<void> _syncLatest() async {
+    await Future<void>.value();
+    try {
+      while (true) {
+        final revision = _engineRevision;
+        try {
+          await _applyOutput(revision);
+        } catch (_) {
+          settingsError = 'Could not verify current audio effects. Playback continues.';
+        }
+        if (revision == _engineRevision) break;
+      }
+    } finally {
+      _engineSync = null;
+      notifyListeners();
+    }
+  }
+
+  Future<Map> _engineCall(String method, Map<String, Object?> arguments) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final value = await _platformChannel.invokeMethod<dynamic>(method, arguments)
+            .timeout(const Duration(seconds: 3));
+        if (value is Map) return value;
+      } catch (_) {
+        return const {'reason': 'Android could not apply this setting'};
+      }
+    }
+    return const {'reason': 'Unavailable on this device'};
+  }
+
+  Future<void> _applyOutput(int revision) async {
+    final prefs = AppPreferences.instance;
+    final audio = _audioPlayer;
+    final session = _hasLoadedTrack ? audio.androidAudioSessionId ?? 0 : 0;
+    final live = session > 0 && audio.playing && audio.processingState == ProcessingState.ready;
+    final caps = await _engineCall('getAudioCapabilities', {});
+    if (revision != _engineRevision) return;
+    final route = _parseAudioRoute(caps);
+    final floating = prefs.outputPrecision == 'float32';
+    final output = await _engineCall('configureOutput', {
+      'session': session, 'usb': prefs.preferUsbDac,
+      'float': floating && route.supportsFloat32Pcm,
+      'spatial': prefs.spatialAudio,
+    });
+    if (revision != _engineRevision) return;
+    final rate = output['rate'];
+    final encoding = switch (output['encoding']) { 2 => 'pcm16', 4 => 'float32', _ => null };
+    final verified = live && rate is int && rate > 0 && encoding != null &&
+        output['offload'] == false;
+    final requestMixer = verified && prefs.bitPerfectOutput && route.isUsbDac &&
+        route.supportsBitPerfect && audio.speed == 1 && audio.volume == 1 &&
+        output['inputPcm'] == output['encoding'] && output['inputRate'] == rate &&
+        output['stereo'] == true && output['channels'] == 2;
+    final mixer = await _engineCall('setBitPerfectOutput', {
+      'enabled': requestMixer, 'sampleRateHz': rate, 'encoding': encoding,
+    });
+    if (revision != _engineRevision) return;
+    final direct = requestMixer && mixer['state'] == 'active' && mixer['sampleRateHz'] == rate;
+    final spatial = await _engineCall('setSpatialAudio', {
+      'enabled': live && prefs.spatialAudio && !direct,
+      'channels': output['channels'], 'sampleRate': rate,
+    });
+    if (revision != _engineRevision) return;
+    final gain = streamSource == 'YouTube Music' && !lossless.active
+        ? normalizationGain(_currentSong?.youtubeVideoId ?? '') : null;
+    final suppressLoudness = prefs.disableLoudnessOnSpeaker &&
+        (route.isPhoneSpeaker || route.routeType == AudioRouteType.unknown);
+    final normalize = live && !direct && !suppressLoudness &&
+        prefs.loudnessNormalization && gain != null;
+    final eq = live && prefs.eqEnabled && !direct;
+    final config = SevenBandEqConfig(
+      bandsDb: prefs.eqBandsDb, bassDb: prefs.eqBassDb,
+      trebleDb: prefs.eqTrebleDb, balance: prefs.eqBalance, presetName: prefs.eqPreset,
+    );
+    final dsp = await _engineCall('applySevenBandDsp', {
+      'audioSessionId': session, 'enabled': eq || normalize,
+      'bandGainsDb': eq ? config.effectiveBandGainsDb() : List<double>.filled(7, 0),
+      'balance': eq ? config.clampedBalance : 0.0,
+      'loudnessGainDb': normalize ? gain : 0.0, 'suspendAll': direct,
+    });
+    if (revision != _engineRevision) return;
+    String? silenceFailure;
+    final skip = _skipSilence && !direct;
+    if (_hasLoadedTrack && audio.skipSilenceEnabled != skip) {
+      try {
+        await audio.setSkipSilenceEnabled(skip);
+      } catch (_) {
+        silenceFailure = 'Skip silence could not be applied to this stream';
+        if (revision == _engineRevision) {
+          _skipSilence = !skip && !direct;
+          await _persist(_skipKey, (p) => p.setBool(_skipKey, _skipSilence), () {});
+          settingsError = silenceFailure;
+        }
+      }
+    }
+    if (revision != _engineRevision || audio != _audioPlayer) return;
+    _audioRoute = route;
+    usbStatus = !prefs.preferUsbDac ? null
+        : route.isUsbDac ? 'USB output · ${route.deviceName}'
+        : session <= 0 ? 'Saved · waiting for playback'
+        : output['usbRequested'] == true ? 'USB requested · route not confirmed'
+        : 'USB DAC unavailable on this output';
+    precisionStatus = verified
+        ? 'Android track · ${encoding == 'float32' ? '32-bit float' : '16-bit PCM'} · $rate Hz'
+            '${floating && encoding != 'float32' ? '. Float needs a compatible high-resolution source and output.' : ''}'
+        : 'Waiting for a verified Android output format';
+    final waiting = !live ? 'Waiting for active playback' : null;
+    final dspFailure = waiting ?? (dsp['active'] == true ? null :
+        'Audio processing unavailable on this session');
+    _effectivePlaybackState = PlaybackConflictResolver.resolve(
+      route: route,
+      requestedOutputPrecision: floating ? OutputPrecision.float32 : OutputPrecision.pcm16,
+      bitPerfectRequested: prefs.bitPerfectOutput, bitPerfectConfirmed: direct,
+      outputFailure: waiting ?? (mixer['reason'] as String?) ??
+          'Requires a matching Android 14+ USB mixer, native format and normal speed',
+      spatialAudioRequested: prefs.spatialAudio,
+      spatialConfirmed: verified && spatial['state'] == 'active',
+      spatialFailure: waiting ?? spatial['reason'] as String?,
+      dolbyAtmosRequested: prefs.dolbyAtmos,
+      // No current provider attests to an authorized immersive presentation.
+      // A decoder, codec name or a system spatializer cannot establish this.
+      atmosFailure: waiting ?? (streamCodec == null ? 'Couldn’t verify' : 'Not available for this track'),
+      eqEnabled: prefs.eqEnabled, eqFailure: dspFailure,
+      loudnessEnabled: prefs.loudnessNormalization,
+      loudnessFailure: waiting ?? (gain == null ? 'No loudness measurement for this track'
+          : suppressLoudness ? 'Couldn’t verify speaker route' : dspFailure),
+      disableOnSpeaker: prefs.disableLoudnessOnSpeaker,
+      skipSilenceEnabled: _skipSilence, silenceFailure: silenceFailure ?? waiting,
+      fadesEnabled: _fadeOutOnPause, manualCrossfadeSeconds: _crossfadeSeconds.toDouble(),
+      automixEnabled: prefs.automixEnabled,
+    );
+    if (!_effectivePlaybackState.fadesActive) _cancelSleepFade();
+    if (!_effectivePlaybackState.crossfadeActive && _isCrossfading) _cancelCrossfade();
+  }
+
 
   void _bindActivePlayerListeners() {
     for (final sub in _playerListeners) {
@@ -416,6 +510,9 @@ class PlayerManager extends ChangeNotifier {
     _playerListeners.clear();
 
     final player = _audioPlayer;
+    _playerListeners.add(player.androidAudioSessionIdStream.distinct().listen((_) {
+      if (identical(player, _audioPlayer) && _hasLoadedTrack) unawaited(syncPlaybackEngine());
+    }));
 
     _playerListeners.add(
       player.playbackEventStream.listen((_) {}, onError: (Object _) {
@@ -431,6 +528,16 @@ class PlayerManager extends ChangeNotifier {
       player.playerStateStream.listen((state) {
         if (!identical(player, _audioPlayer)) return;
         _isPlaying = state.playing;
+        if (_hasLoadedTrack) {
+          unawaited(syncPlaybackEngine());
+          _outputRefresh?.cancel();
+          if (state.playing && state.processingState == ProcessingState.ready) {
+            // The renderer can report the actual AudioTrack after ready.
+            _outputRefresh = Timer(const Duration(milliseconds: 450), () {
+              if (_hasLoadedTrack && identical(player, _audioPlayer)) unawaited(syncPlaybackEngine());
+            });
+          }
+        }
         _syncBeatWaves();
         final song = _currentSong;
         if (_hasLoadedTrack &&
@@ -682,6 +789,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> pausePlayback() async {
+    _playWhenReady = false;
     final request = _playbackRequest;
     _resumeAfterInterruption = null;
     _cancelCrossfade();
@@ -696,6 +804,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> resumePlayback() async {
+    _playWhenReady = true;
     _cancelSleepFade();
     if (!_isCrossfading) {
       try {
@@ -761,6 +870,8 @@ class PlayerManager extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _fadeOutOnPause = prefs.getBool(_fadeOutKey) ?? false;
+      _skipSilence = prefs.getBool(_skipKey) ?? false;
+      _playbackSpeed = (prefs.getDouble(_speedKey) ?? 1.0).clamp(0.5, 2.0);
 
       final lastPlayedStr = prefs.getString(_lastPlayedKey);
       if (lastPlayedStr != null && _playbackRequest == 0) {
@@ -791,6 +902,11 @@ class PlayerManager extends ChangeNotifier {
           _queueTitle =
               data['queueTitle'] is String ? data['queueTitle'] : 'Up next';
           _origin = PlaybackOrigin.read(data['origin']);
+          if (data['playedOrder'] case final List history) {
+            for (final index in history.whereType<int>()) {
+              if (index >= 0 && index < _queue.length) _playedOrder.add(_queue[index]);
+            }
+          }
           _extendMix = data['extendMix'] == true;
           notifyListeners();
         } catch (_) {}
@@ -924,6 +1040,7 @@ class PlayerManager extends ChangeNotifier {
       'duration': _duration.inMilliseconds,
       'queue': _queue.map((track) => track.toJson()).toList(),
       'queueTitle': _queueTitle,
+      'playedOrder': _playedOrder.map(_queue.indexOf).where((i) => i >= 0).toList(),
       if (_origin != null) 'origin': _origin!.toJson(),
       'extendMix': _extendMix,
     });
@@ -1211,26 +1328,26 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> toggleSkipSilence() async {
-    _skipSilence = !_skipSilence;
+    final previous = _skipSilence;
+    _skipSilence = !previous;
+    await _persist(_skipKey, (p) => p.setBool(_skipKey, !previous),
+        () => _skipSilence = previous);
     await syncPlaybackEngine();
   }
 
   Future<void> setCrossfadeSeconds(int seconds) async {
+    final previous = _crossfadeSeconds;
     _crossfadeSeconds = seconds.clamp(0, 8);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_crossfadeKey, _crossfadeSeconds);
-    } catch (_) {}
+    await _persist(_crossfadeKey, (p) => p.setInt(_crossfadeKey, _crossfadeSeconds),
+        () => _crossfadeSeconds = previous);
     await syncPlaybackEngine();
   }
 
   Future<void> toggleDataSaverMode() async {
-    _dataSaverMode = !_dataSaverMode;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_dataSaverKey, _dataSaverMode);
-    } catch (_) {}
-    notifyListeners();
+    final previous = _dataSaverMode;
+    _dataSaverMode = !previous;
+    await _persist(_dataSaverKey, (p) => p.setBool(_dataSaverKey, !previous),
+        () => _dataSaverMode = previous);
   }
 
   /// Opens Android's built-in system equalizer bound to this player's audio session.
@@ -1247,12 +1364,35 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
+  int _speedRevision = 0;
+  bool _settingSpeed = false;
   Future<void> setPlaybackSpeed(double speed) async {
-    _playbackSpeed = speed.clamp(0.5, 2.0);
-    try {
-      await _audioPlayer.setSpeed(_playbackSpeed);
-    } catch (_) {}
+    final next = speed.clamp(.5, 2.0);
+    final previous = _playbackSpeed;
+    final revision = ++_speedRevision;
+    final audio = _audioPlayer;
+    _playbackSpeed = next;
+    _settingSpeed = true;
     notifyListeners();
+    try {
+      if (_currentSong?.isLiveRadio != true) await audio.setSpeed(next);
+      if (_speedRevision != revision) return;
+      await _persist(_speedKey, (p) => p.setDouble(_speedKey, next), () {
+        _playbackSpeed = previous;
+        unawaited(_audioPlayer.setSpeed(previous).catchError((Object _) {}));
+      });
+    } catch (_) {
+      if (_speedRevision != revision) return;
+      _playbackSpeed = previous;
+      settingsError = 'Playback speed could not be applied. Restored the previous speed.';
+      try { await audio.setSpeed(previous); } catch (_) {}
+    } finally {
+      if (revision == _speedRevision) {
+        _settingSpeed = false;
+        notifyListeners();
+        unawaited(syncPlaybackEngine());
+      }
+    }
   }
 
   void setSleepTimer(Duration? duration) {
@@ -1457,6 +1597,20 @@ class PlayerManager extends ChangeNotifier {
     await _playSong(_queue[index], queue: _queue, queueTitle: _queueTitle);
   }
 
+  final lossless = LosslessUpgrade();
+  Future<void> upgradeCurrent(Song song) async {
+    if (!isCurrentSong(song) || !_dataSaverMode) return;
+    final current = _audioPlayer;
+    await lossless.start(
+      song: song,
+      session: _hasLoadedTrack ? current.androidAudioSessionId ?? 0 : 0,
+      duration: _duration,
+      allowed: song.isYouTubeMusic && streamSource == 'YouTube Music' && !_isCrossfading,
+      candidates: () => AudioSources.instance.candidates(song, AudioQuality.lossless,
+          strictRecording: true, lookupBudget: const Duration(seconds: 12)),
+    );
+  }
+
   Future<void> changeStreamingQuality(AudioQuality quality) async {
     final sources = AudioSources.instance;
     await sources.ready;
@@ -1532,6 +1686,8 @@ class PlayerManager extends ChangeNotifier {
     Duration? startAt,
     bool reuseCurrent = false,
     bool crossfadeIncoming = false,
+    bool steppingBack = false,
+    bool startPlaying = true,
   }) async {
     final startPosition = startAt ??
         (!_hasLoadedTrack && isCurrentSong(song) ? _resumePosition : null);
@@ -1544,6 +1700,7 @@ class PlayerManager extends ChangeNotifier {
     _retryTimer = null;
     _bufferTimer?.cancel();
     _bufferTimer = null;
+    lossless.cancel();
     final request = ++_playbackRequest;
     if (song.isYouTube && !song.isYouTubeMusic) {
       if (_audioPlayer.playing) {
@@ -1555,7 +1712,15 @@ class PlayerManager extends ChangeNotifier {
       return;
     }
 
-    if (!identical(queue, _queue)) {
+    final sameQueue = identical(queue, _queue);
+    if (sameQueue && !steppingBack && retryAttempt == 0 && !reuseCurrent &&
+        _hasLoadedTrack && _currentSong != null && !_matchesSong(_currentSong!, song)) {
+      _playedOrder.add(_currentSong!);
+      if (_playedOrder.length > 200) _playedOrder.removeAt(0);
+    }
+    _playWhenReady = startPlaying;
+    if (!sameQueue) {
+      _playedOrder.clear();
       _extendMix = (queue == null || queue.isEmpty) && song.isYouTubeMusic;
       _origin = origin ?? (_extendMix ? PlaybackOrigin(OriginType.mix, song.id) : null);
       _queueTitle = queueTitle?.trim().isNotEmpty == true
@@ -1567,8 +1732,9 @@ class PlayerManager extends ChangeNotifier {
                   : 'Up next';
     }
     if (queue != null && queue.isNotEmpty) {
-      _queue = List<Song>.from(queue);
-      _currentIndex = _queue.indexWhere((s) => _matchesSong(s, song));
+      if (!sameQueue) _queue = List<Song>.from(queue);
+      _currentIndex = _queue.indexOf(song);
+      if (_currentIndex == -1) _currentIndex = _queue.indexWhere((s) => _matchesSong(s, song));
       if (_currentIndex == -1) {
         _queue.add(song);
         _currentIndex = _queue.length - 1;
@@ -1592,6 +1758,7 @@ class PlayerManager extends ChangeNotifier {
     _lastFailedSong = null;
     _isLoadingTrack = true;
     _hasLoadedTrack = false;
+    unawaited(syncPlaybackEngine());
     _retryAttempt = retryAttempt;
     if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
@@ -1791,7 +1958,7 @@ class PlayerManager extends ChangeNotifier {
       _resumePosition = null;
       unawaited(_savePlayback(position: startPosition));
       unawaited(syncPlaybackEngine());
-      unawaited(_startPlayback(request, song));
+      if (_playWhenReady) unawaited(_startPlayback(request, song));
       if (cached == null &&
           selected != null &&
           variant != null &&
@@ -1867,6 +2034,7 @@ class PlayerManager extends ChangeNotifier {
         song,
         queue: _queue,
         retryAttempt: attempt,
+        startPlaying: _playWhenReady,
         startAt: position,
       ));
     });
@@ -2065,6 +2233,9 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> stopPlayback({bool keepSelection = false}) async {
+    _outputRefresh?.cancel();
+    lossless.cancel();
+    _playWhenReady = false;
     final checkpoint = _savePlayback();
     final song = _currentSong;
     final position = song == null
@@ -2089,6 +2260,7 @@ class PlayerManager extends ChangeNotifier {
       _lyricsService.cancel();
       _currentSong = null;
       _queue = [];
+      _playedOrder.clear();
       _origin = null;
       _currentIndex = -1;
       _duration = Duration.zero;
@@ -2099,6 +2271,7 @@ class PlayerManager extends ChangeNotifier {
     await _audioPlayer.stop();
     if (request == _playbackRequest) {
       _useCachedSource(null);
+      unawaited(syncPlaybackEngine());
       notifyListeners();
     }
     await checkpoint;
@@ -2122,19 +2295,42 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
-  Future<void> playPrevious() async {
-    _cancelCrossfade();
-    _cancelSleepFade();
-    if (_queue.isNotEmpty && _currentIndex - 1 >= 0) {
-      _currentIndex--;
-      await playSong(_queue[_currentIndex], queue: _queue);
-    }
+  // Serialize transport presses so a second tap sees the completed seek.
+  Future<void> playPrevious() {
+    final request = _playbackRequest;
+    final pending = _previousPending ?? Future<void>.value();
+    final action = pending.then((_) async {
+      if (request != _playbackRequest || _currentSong == null) return;
+      if (_checkpointPosition > const Duration(seconds: 3)) {
+        await seek(Duration.zero);
+        return;
+      }
+      int prior = -1;
+      while (_playedOrder.isNotEmpty && prior < 0) {
+        final track = _playedOrder.removeLast();
+        prior = _queue.indexOf(track);
+      }
+      if (prior < 0 && !_isShuffling) prior = _currentIndex - 1;
+      if (prior < 0 || prior >= _queue.length) {
+        await seek(Duration.zero);
+        return;
+      }
+      final playing = _isLoadingTrack ? _playWhenReady : _audioPlayer.playing;
+      await _playSong(_queue[prior], queue: _queue, steppingBack: true,
+          startAt: Duration.zero, startPlaying: playing);
+    });
+    _previousPending = action;
+    return action.whenComplete(() {
+      if (identical(_previousPending, action)) _previousPending = null;
+    });
   }
 
   @override
   void dispose() {
     _lyricsRequest++;
     _lyricsService.cancel();
+    _outputRefresh?.cancel();
+    lossless.dispose();
     _playbackLifecycle.dispose();
     AppPreferences.instance.removeListener(_onPreferencesChanged);
     _cancelCrossfade(restoreVolume: false);

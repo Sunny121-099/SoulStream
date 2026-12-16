@@ -19,7 +19,7 @@ class AudioQualityTile extends StatelessWidget {
         final description = switch ((forDownloads, value)) {
           (false, AudioQuality.high) => 'Prefer streams above 120 kbps',
           (false, AudioQuality.low) => 'Prefer streams below 120 kbps',
-          (false, AudioQuality.lossless) => 'Prefer FLAC, ALAC or WAV',
+          (false, AudioQuality.lossless) => 'YouTube first, then lossless fallback',
           (true, AudioQuality.high || AudioQuality.lossless) =>
             'Prefer FLAC, ALAC or WAV',
           (true, AudioQuality.low) => 'Save smaller audio files',
@@ -38,9 +38,14 @@ class AudioQualityTile extends StatelessWidget {
           trailing: DropdownButton<AudioQuality>(
             value: value,
             underline: const SizedBox.shrink(),
-            onChanged: (quality) {
+            onChanged: (quality) async {
               if (quality != null) {
-                sources.setQuality(quality, forDownloads: forDownloads);
+                try {
+                  await sources.setQuality(quality, forDownloads: forDownloads);
+                } catch (_) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Could not save audio quality. Please try again.')));
+                }
               }
             },
             items: [

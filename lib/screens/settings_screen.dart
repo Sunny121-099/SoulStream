@@ -119,37 +119,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
               const SizedBox(height: 22),
-              _sectionHeader('AUDIO QUALITY'),
-              _settingsCard([
-                ListTile(
-                  leading: const Icon(Icons.extension_outlined,
-                      color: Colors.white),
-                  title: const Text('Sources',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text(
-                    'Where audio comes from and configured servers',
-                    style: TextStyle(color: Colors.white54),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded,
-                      color: Colors.white54),
-                  onTap: () => _openPage(context, const _SourcesSettingsPage()),
-                ),
-                const AudioQualityTile(),
-                const AudioQualityTile(forDownloads: true),
-                SwitchListTile(
-                  secondary: const Icon(Icons.data_saver_on_outlined,
-                      color: Colors.white),
-                  title: const Text('Data saver',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text(
-                    'Use lower-bitrate audio and skip preloading',
-                    style: TextStyle(color: Colors.white54),
-                  ),
-                  value: player.dataSaverMode,
-                  onChanged: (_) => player.toggleDataSaverMode(),
-                ),
-              ]),
-              const SizedBox(height: 22),
               _settingsCard([
                 _navTile(
                   icon: Icons.download_for_offline_outlined,
@@ -684,6 +653,13 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
   Widget build(BuildContext context) {
     final player = PlayerManager();
     final prefs = AppPreferences.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([player, prefs]),
+      builder: (context, _) => _playback(context, player, prefs),
+    );
+  }
+
+  Widget _playback(BuildContext context, PlayerManager player, AppPreferences prefs) {
     final effective = player.effectivePlaybackState;
     final route = player.audioRoute;
     final highlightId = widget.highlightId;
@@ -716,8 +692,44 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
 
     return _SettingsSubPageScaffold(
       title: 'Playback',
-      listenable: Listenable.merge([player, prefs]),
       children: [
+        if (player.applyingSettings) const LinearProgressIndicator(minHeight: 2),
+        if (prefs.saveError ?? player.settingsError case final String message)
+          Padding(padding: const EdgeInsets.all(10),
+            child: Text(message, style: const TextStyle(color: Colors.amberAccent))),
+              _sectionHeader('AUDIO QUALITY'),
+              _settingsCard([
+                _HighlightableSetting(settingId: 'sources_servers', highlightId: highlightId, child: ListTile(
+                  leading: const Icon(Icons.extension_outlined,
+                      color: Colors.white),
+                  title: const Text('Sources',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                    'Where audio comes from and configured servers',
+                    style: TextStyle(color: Colors.white54),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded,
+                      color: Colors.white54),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const _SourcesSettingsPage())),
+                )),
+                _HighlightableSetting(settingId: 'streaming_quality', highlightId: highlightId,
+                  child: const AudioQualityTile()),
+                _HighlightableSetting(settingId: 'downloads_quality', highlightId: highlightId,
+                  child: const AudioQualityTile(forDownloads: true)),
+                _HighlightableSetting(settingId: 'sources_data_saver', highlightId: highlightId, child: SwitchListTile(
+                  secondary: const Icon(Icons.data_saver_on_outlined,
+                      color: Colors.white),
+                  title: const Text('Data saver',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                    'Use lower-bitrate audio and skip preloading',
+                    style: TextStyle(color: Colors.white54),
+                  ),
+                  value: player.dataSaverMode,
+                  onChanged: (_) => player.toggleDataSaverMode(),
+                )),
+              ]),
+              const SizedBox(height: 22),
         _sectionHeader('AUDIO OUTPUT & HARDWARE'),
         _settingsCard([
           _HighlightableSetting(
@@ -753,14 +765,13 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     onSelectionChanged: (selection) async {
                       if (selection.isEmpty) return;
                       await prefs.setOutputPrecision(selection.first);
-                      unawaited(player.syncPlaybackEngine());
                     },
                   ),
                   const SizedBox(height: 10),
                   Text(
                     'Selected: $selectedPrecisionLabel\n'
                 'Actual verified output: $verifiedOutputLabel${effective.outputPrecisionReason != null ? '\n${effective.outputPrecisionReason}' : ''}\n'
-                'Note: Float processing does not prove 32-bit hardware DAC output.',
+                '${player.precisionStatus}',
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ],
@@ -775,15 +786,12 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               title: const Text('Prefer USB DAC',
                   style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
-                route.isUsbDac
-                    ? 'Active USB DAC: ${route.deviceName}'
-                    : 'Current route: ${route.deviceName} (${route.routeType.name})',
+                player.usbStatus ?? 'Current route · ${route.deviceName} (${route.routeType.name})',
                 style: const TextStyle(color: Colors.white54),
               ),
               value: prefs.preferUsbDac,
               onChanged: (v) async {
                 await prefs.setPreferUsbDac(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -801,7 +809,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: prefs.bitPerfectOutput,
               onChanged: (v) async {
                 await prefs.setBitPerfectOutput(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -818,14 +825,13 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                   style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
                 effective.loudnessActive
-                    ? 'Active · LUFS target balancing'
+                    ? 'Active · measured track gain'
                     : (effective.loudnessReason ?? 'Off'),
                 style: const TextStyle(color: Colors.white54),
               ),
               value: prefs.loudnessNormalization,
               onChanged: (v) async {
                 await prefs.setLoudnessNormalization(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -845,7 +851,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: prefs.disableLoudnessOnSpeaker,
               onChanged: (v) async {
                 await prefs.setDisableLoudnessOnSpeaker(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -894,7 +899,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     inactiveColor: Colors.white24,
                     onChanged: (v) {
                       player.setCrossfadeSeconds(v.round());
-                      unawaited(player.syncPlaybackEngine());
                     },
                   ),
                   if (effective.crossfadeReason != null)
@@ -918,13 +922,12 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                   style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
                 effective.automixReason ??
-                    'Beat-matched transitions between compatible tracks',
+                    'Off · beat-matched transitions',
                 style: const TextStyle(color: Colors.white54),
               ),
               value: prefs.automixEnabled,
               onChanged: (v) async {
                 await prefs.setAutomixEnabled(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -933,7 +936,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
             title: const Text('Automix model',
                 style: TextStyle(fontWeight: FontWeight.w600)),
             subtitle: Text(
-              'Version: ${player.automixModelInfo.version} · ${player.automixModelInfo.blockerReason}',
+              'Unavailable · ${player.automixModelInfo.blockerReason}',
               style: const TextStyle(color: Colors.white54),
             ),
           ),
@@ -951,7 +954,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${activeAutomixMode.maxWorkers} worker${activeAutomixMode.maxWorkers == 1 ? '' : 's'} · ${activeAutomixMode.lookAheadSeconds}s look-ahead · ${activeAutomixMode.allowMetered ? 'Metered allowed' : 'Wi-Fi only'}',
+                    'Saved for a compatible model · ${activeAutomixMode.maxWorkers} worker${activeAutomixMode.maxWorkers == 1 ? '' : 's'} · ${activeAutomixMode.lookAheadSeconds}s look-ahead · ${activeAutomixMode.allowMetered ? 'Metered allowed' : 'Wi-Fi only'}',
                     style: const TextStyle(color: Colors.white54, fontSize: 12.5),
                   ),
                   const SizedBox(height: 10),
@@ -973,7 +976,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                           ),
                           onSelected: (_) async {
                             await prefs.setAutomixPerformance(mode.name);
-                            unawaited(player.syncPlaybackEngine());
                           },
                         ),
                     ],
@@ -996,7 +998,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: player.skipSilence,
               onChanged: (_) {
                 player.toggleSkipSilence();
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -1015,7 +1016,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: player.fadeOutOnPause,
               onChanged: (v) {
                 player.setFadeOutOnPause(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -1037,7 +1037,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: prefs.spatialAudio,
               onChanged: (v) async {
                 await prefs.setSpatialAudio(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -1055,7 +1054,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
               value: prefs.dolbyAtmos,
               onChanged: (v) async {
                 await prefs.setDolbyAtmos(v);
-                unawaited(player.syncPlaybackEngine());
               },
             ),
           ),
@@ -1191,7 +1189,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                               await prefs.setEqBassDb(0.0);
                               await prefs.setEqTrebleDb(0.0);
                               await prefs.setEqBalance(0.0);
-                              unawaited(player.syncPlaybackEngine());
                             },
                             child: const Text('Reset'),
                           ),
@@ -1215,7 +1212,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                         value: prefs.eqEnabled,
                         onChanged: (v) async {
                           await prefs.setEqEnabled(v);
-                          unawaited(player.syncPlaybackEngine());
                         },
                       ),
                       const SizedBox(height: 8),
@@ -1244,7 +1240,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                                 await prefs.setEqEnabled(true);
                                 await prefs.setEqPreset(entry.key);
                                 await prefs.setEqBandsDb(entry.value);
-                                unawaited(player.syncPlaybackEngine());
                               },
                             ),
                         ],
@@ -1282,7 +1277,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                                   await prefs.setEqEnabled(true);
                                   await prefs.setEqPreset('Custom');
                                   await prefs.setEqBandsDb(updated);
-                                  unawaited(player.syncPlaybackEngine());
                                 },
                               ),
                             ),
@@ -1320,7 +1314,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                               onChanged: (v) async {
                                 await prefs.setEqEnabled(true);
                                 await prefs.setEqBassDb(v);
-                                unawaited(player.syncPlaybackEngine());
                               },
                             ),
                           ),
@@ -1353,7 +1346,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                               onChanged: (v) async {
                                 await prefs.setEqEnabled(true);
                                 await prefs.setEqTrebleDb(v);
-                                unawaited(player.syncPlaybackEngine());
                               },
                             ),
                           ),
@@ -1386,7 +1378,6 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                               onChanged: (v) async {
                                 await prefs.setEqEnabled(true);
                                 await prefs.setEqBalance(v);
-                                unawaited(player.syncPlaybackEngine());
                               },
                             ),
                           ),
@@ -2118,12 +2109,12 @@ class _MiscSettingsPage extends StatelessWidget {
 
 class _SettingsSubPageScaffold extends StatelessWidget {
   final String title;
-  final Listenable listenable;
+  final Listenable? listenable;
   final List<Widget> children;
 
   const _SettingsSubPageScaffold({
     required this.title,
-    required this.listenable,
+    this.listenable,
     required this.children,
   });
 
@@ -2142,8 +2133,12 @@ class _SettingsSubPageScaffold extends StatelessWidget {
               ),
         ),
       ),
-      body: ListenableBuilder(
-        listenable: listenable,
+      // Build all Playback targets so search can reveal even the final row.
+      body: listenable == null ? SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      ) : ListenableBuilder(
+        listenable: listenable!,
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
           children: children,

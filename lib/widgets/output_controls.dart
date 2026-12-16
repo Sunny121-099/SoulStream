@@ -139,8 +139,10 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
             activeTrackColor: Color.lerp(accent, Colors.white, .22),
             inactiveTrackColor: Colors.white24,
             thumbColor: accent,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayColor: accent.withValues(alpha: .14),
+            thumbShape: widget.sheet ? const RoundSliderThumbShape(enabledThumbRadius: 6)
+                : SliderComponentShape.noThumb,
+            overlayShape: widget.sheet ? null : const RoundSliderOverlayShape(overlayRadius: 24),
+            overlayColor: widget.sheet ? accent.withValues(alpha: .14) : Colors.transparent,
             tickMarkShape: SliderTickMarkShape.noTickMark,
             trackHeight: 4,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -204,7 +206,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
         ),
       ]);
     }
-    final info = [if (player.streamCodec != null) player.streamCodec!,
+    final info = [if (player.lossless.active) player.lossless.codec! else if (player.streamCodec != null) player.streamCodec!,
       if (player.streamSampleRate != null) '${player.streamSampleRate! / 1000} kHz'];
     return SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start, children: [

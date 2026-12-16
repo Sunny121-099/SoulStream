@@ -1,5 +1,6 @@
 package com.soulstream.app
 
+import com.soulstream.audio.SoulRenderers
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
@@ -404,6 +405,15 @@ class MainActivity : AudioServiceActivity() {
                             "powerSaver" to powerSaver
                         ))
                     }
+                    "configureOutput", "prepareUpgrade", "upgradeStatus", "cancelUpgrade" -> {
+                        try {
+                            val args = call.arguments<Map<String, Any>>() ?: emptyMap()
+                            result.success(SoulRenderers.command(call.method,
+                                call.argument<Int>("session") ?: 0, args))
+                        } catch (e: Exception) {
+                            result.error("audio_output", "Android could not apply this audio change", null)
+                        }
+                    }
                     "getAudioCapabilities" -> {
                         val preferUsbDac = call.argument<Boolean>("preferUsbDac") ?: false
                         result.success(buildAudioCapabilities(preferUsbDac))
@@ -436,7 +446,8 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "setSpatialAudio" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
-                        result.success(setSpatialAudio(enabled))
+                        result.success(setSpatialAudio(enabled, call.argument<Int>("channels") ?: 0,
+                            call.argument<Int>("sampleRate") ?: 0))
                     }
                     "publishDownload", "recoverDownloadCover", "sharedDownloadExists", "readSharedCover", "deleteSharedDownload" -> {
                         Thread {
@@ -525,11 +536,9 @@ class MainActivity : AudioServiceActivity() {
             }
         }.getOrNull()
 
-        val activeDevice = if (preferUsbDac && usbDevice != null) {
-            usbDevice
-        } else {
-            routedDevice ?: usbDevice ?: wiredDevice ?: btDevice ?: speakerDevice ?: outputs.firstOrNull()
-        }
+        // A connected device or a user's preference is not proof of routing.
+        val activeDevice = routedDevice ?: outputs.singleOrNull()
+            ?: if (usbDevice == null && btDevice == null && wiredDevice == null) speakerDevice else null
 
         val isUsbDac = activeDevice != null && (
             activeDevice.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
@@ -580,7 +589,7 @@ class MainActivity : AudioServiceActivity() {
         val supportsAtmosPassthrough =
             AudioFormat.ENCODING_E_AC3_JOC in encodings || AudioFormat.ENCODING_AC4 in encodings
 
-        val isVerifiedUsbActive = bitPerfectUsbDevice != null && activeDevice?.id == bitPerfectUsbDevice?.id
+        val isVerifiedUsbActive = bitPerfectUsbDevice != null && routedDevice?.id == bitPerfectUsbDevice?.id
         val verifiedSampleRateHz = if (isVerifiedUsbActive) verifiedBitPerfectSampleRateHz else null
         val verifiedEncoding = if (isVerifiedUsbActive) verifiedBitPerfectEncoding else null
 
@@ -697,6 +706,15 @@ class MainActivity : AudioServiceActivity() {
         }
 
         bitPerfectUsbDevice = usbDevice
+        val accepted = runCatching {
+            audioManager.getPreferredMixerAttributes(mediaAttrs, usbDevice)
+        }.getOrNull()
+        if (accepted != match || !runCatching {
+            audioManager.getAudioDevicesForAttributes(mediaAttrs).singleOrNull()?.id == usbDevice.id
+        }.getOrDefault(false)) {
+            clearBitPerfectMixer()
+            return mapOf("state" to "unavailable", "reason" to "Could not verify the selected USB mixer.")
+        }
         val verifiedRate = match.format.sampleRate
         val verifiedEnc = formatEncodingName(match.format.encoding)
         verifiedBitPerfectSampleRateHz = verifiedRate
@@ -722,6 +740,13 @@ class MainActivity : AudioServiceActivity() {
         }
         val cutoffFrequencies = floatArrayOf(105f, 275f, 700f, 1700f, 4200f, 10500f, 20000f)
 
+        if (audioSessionId <= 0 || !enabled || suspendAll) {
+            val previous = dynamicsProcessing
+            val cleared = runCatching { previous?.release() }.isSuccess
+            dynamicsProcessing = null
+            attachedDspSessionId = 0
+            return mapOf("active" to false, "supported" to cleared, "bandCount" to 7)
+        }
         if (audioSessionId > 0 && (dynamicsProcessing == null || attachedDspSessionId != audioSessionId)) {
             runCatching { dynamicsProcessing?.release() }
             dynamicsProcessing = null
@@ -762,10 +787,6 @@ class MainActivity : AudioServiceActivity() {
             return mapOf("supported" to false, "active" to false, "bandCount" to 7)
         }
 
-        if (suspendAll || !enabled) {
-            runCatching { dp.enabled = false }
-            return mapOf("supported" to true, "active" to false, "bandCount" to 7)
-        }
 
         val clampedBalance = balance.coerceIn(-1.0, 1.0)
         val leftBalanceDb = if (clampedBalance > 0.0) {
@@ -804,10 +825,15 @@ class MainActivity : AudioServiceActivity() {
             dp.enabled
         }.getOrDefault(false)
 
+        if (!active) {
+            runCatching { dp.release() }
+            dynamicsProcessing = null
+            attachedDspSessionId = 0
+        }
         return mapOf("supported" to true, "active" to active, "bandCount" to 7)
     }
 
-    private fun setSpatialAudio(enabled: Boolean): Map<String, Any?> {
+    private fun setSpatialAudio(enabled: Boolean, channels: Int, sampleRate: Int): Map<String, Any?> {
         if (Build.VERSION.SDK_INT < 32) {
             return mapOf(
                 "state" to "unavailable",
@@ -835,6 +861,21 @@ class MainActivity : AudioServiceActivity() {
                 }
             )
         }
+        val mask = when (channels) {
+            2 -> AudioFormat.CHANNEL_OUT_STEREO
+            6 -> AudioFormat.CHANNEL_OUT_5POINT1
+            8 -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+            else -> 0
+        }
+        val verified = mask != 0 && sampleRate > 0 && runCatching {
+            spatializer.canBeSpatialized(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                AudioFormat.Builder().setChannelMask(mask).setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+        }.getOrDefault(false)
+        if (!verified) return mapOf("state" to "unavailable",
+            "reason" to "Android cannot verify spatial processing for this format.")
         return if (spatializer.isEnabled) {
             mapOf("state" to "active", "reason" to null)
         } else {

@@ -9,6 +9,10 @@ import 'youtube_catalog_auth_stub.dart'
 
 String? _catalogVisitor;
 
+// YouTube reports the track's measured loudness relative to its target.
+final _trackGain = <String, double>{};
+double? normalizationGain(String videoId) => _trackGain[videoId];
+
 Future<http.Response> searchYouTubeMusic(String query,
         {bool playlists = false}) =>
     _catalogRequest('search', {
@@ -234,6 +238,11 @@ Future<ResolvedAudio> _fetchCatalogAudio(String videoId,
       throw StateError('Track is unavailable right now');
     }
 
+    final measured = player['playerConfig']?['audioConfig']?['loudnessDb'];
+    if (measured is num && measured.isFinite) {
+      if (_trackGain.length >= 128) _trackGain.remove(_trackGain.keys.first);
+      _trackGain[videoId] = (-measured.toDouble()).clamp(-12.0, 0.0);
+    }
     final rawManifest = player['streamingData']?['hlsManifestUrl'];
     final master = rawManifest is String ? Uri.tryParse(rawManifest) : null;
     if (master != null &&

@@ -165,157 +165,106 @@ class AppPreferences extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> setOutputPrecision(String value) async {
-    if (_outputPrecision == value) return;
-    _outputPrecision = value;
+  String? saveError;
+  final _writes = <String, int>{};
+
+  Future<void> _setAudio<T>(String key, T old, T next, void Function(T) apply,
+      Future<bool> Function(SharedPreferences, T) persist) async {
+    if (old == next) return;
+    final version = (_writes[key] ?? 0) + 1;
+    _writes[key] = version;
+    saveError = null;
+    apply(next);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_outputPrecisionKey, value);
-    } catch (_) {}
+      if (_writes[key] != version) return;
+      if (await persist(prefs, next)) return;
+      await prefs.reload();
+    } catch (_) {
+      // Keep the displayed preference consistent with the last good write.
+    }
+    if (_writes[key] == version) {
+      apply(old);
+      saveError = 'Could not save that playback setting. The previous value was restored.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> setOutputPrecision(String value) async {
+    await _setAudio(_outputPrecisionKey, _outputPrecision, value,
+        (v) => _outputPrecision = v, (prefs, v) => prefs.setString(_outputPrecisionKey, v));
   }
 
   Future<void> setPreferUsbDac(bool value) async {
-    if (_preferUsbDac == value) return;
-    _preferUsbDac = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_preferUsbDacKey, value);
-    } catch (_) {}
+    await _setAudio(_preferUsbDacKey, _preferUsbDac, value,
+        (v) => _preferUsbDac = v, (prefs, v) => prefs.setBool(_preferUsbDacKey, v));
   }
 
   Future<void> setBitPerfectOutput(bool value) async {
-    if (_bitPerfectOutput == value) return;
-    _bitPerfectOutput = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_bitPerfectOutputKey, value);
-    } catch (_) {}
+    await _setAudio(_bitPerfectOutputKey, _bitPerfectOutput, value,
+        (v) => _bitPerfectOutput = v, (prefs, v) => prefs.setBool(_bitPerfectOutputKey, v));
   }
 
   Future<void> setLoudnessNormalization(bool value) async {
-    if (_loudnessNormalization == value) return;
-    _loudnessNormalization = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_loudnessNormalizationKey, value);
-    } catch (_) {}
+    await _setAudio(_loudnessNormalizationKey, _loudnessNormalization, value,
+        (v) => _loudnessNormalization = v, (prefs, v) => prefs.setBool(_loudnessNormalizationKey, v));
   }
 
   Future<void> setDisableLoudnessOnSpeaker(bool value) async {
-    if (_disableLoudnessOnSpeaker == value) return;
-    _disableLoudnessOnSpeaker = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_disableLoudnessOnSpeakerKey, value);
-    } catch (_) {}
+    await _setAudio(_disableLoudnessOnSpeakerKey, _disableLoudnessOnSpeaker, value,
+        (v) => _disableLoudnessOnSpeaker = v, (prefs, v) => prefs.setBool(_disableLoudnessOnSpeakerKey, v));
   }
 
   Future<void> setAutomixEnabled(bool value) async {
-    if (_automixEnabled == value) return;
-    _automixEnabled = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_automixEnabledKey, value);
-    } catch (_) {}
+    await _setAudio(_automixEnabledKey, _automixEnabled, value,
+        (v) => _automixEnabled = v, (prefs, v) => prefs.setBool(_automixEnabledKey, v));
   }
 
   Future<void> setAutomixPerformance(String value) async {
-    if (_automixPerformance == value) return;
-    _automixPerformance = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_automixPerformanceKey, value);
-    } catch (_) {}
+    await _setAudio(_automixPerformanceKey, _automixPerformance, value,
+        (v) => _automixPerformance = v, (prefs, v) => prefs.setString(_automixPerformanceKey, v));
   }
 
   Future<void> setSpatialAudio(bool value) async {
-    if (_spatialAudio == value) return;
-    _spatialAudio = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_spatialAudioKey, value);
-    } catch (_) {}
+    await _setAudio(_spatialAudioKey, _spatialAudio, value,
+        (v) => _spatialAudio = v, (prefs, v) => prefs.setBool(_spatialAudioKey, v));
   }
 
   Future<void> setDolbyAtmos(bool value) async {
-    if (_dolbyAtmos == value) return;
-    _dolbyAtmos = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_dolbyAtmosKey, value);
-    } catch (_) {}
+    await _setAudio(_dolbyAtmosKey, _dolbyAtmos, value,
+        (v) => _dolbyAtmos = v, (prefs, v) => prefs.setBool(_dolbyAtmosKey, v));
   }
 
   Future<void> setEqEnabled(bool value) async {
-    if (_eqEnabled == value) return;
-    _eqEnabled = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_eqEnabledKey, value);
-    } catch (_) {}
+    await _setAudio(_eqEnabledKey, _eqEnabled, value,
+        (v) => _eqEnabled = v, (prefs, v) => prefs.setBool(_eqEnabledKey, v));
   }
 
   Future<void> setEqBandsDb(List<double> value) async {
     if (value.length != 7) return;
-    _eqBandsDb = List<double>.from(value);
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-        _eqBandsDbKey,
-        _eqBandsDb.map((v) => v.toString()).toList(growable: false),
-      );
-    } catch (_) {}
+    await _setAudio(_eqBandsDbKey, _eqBandsDb, List<double>.of(value),
+        (v) => _eqBandsDb = v, (prefs, v) => prefs.setStringList(_eqBandsDbKey, v.map((db) => db.toString()).toList()));
   }
 
   Future<void> setEqBassDb(double value) async {
-    if (_eqBassDb == value) return;
-    _eqBassDb = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_eqBassDbKey, value);
-    } catch (_) {}
+    await _setAudio(_eqBassDbKey, _eqBassDb, value,
+        (v) => _eqBassDb = v, (prefs, v) => prefs.setDouble(_eqBassDbKey, v));
   }
 
   Future<void> setEqTrebleDb(double value) async {
-    if (_eqTrebleDb == value) return;
-    _eqTrebleDb = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_eqTrebleDbKey, value);
-    } catch (_) {}
+    await _setAudio(_eqTrebleDbKey, _eqTrebleDb, value,
+        (v) => _eqTrebleDb = v, (prefs, v) => prefs.setDouble(_eqTrebleDbKey, v));
   }
 
   Future<void> setEqBalance(double value) async {
-    if (_eqBalance == value) return;
-    _eqBalance = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_eqBalanceKey, value);
-    } catch (_) {}
+    await _setAudio(_eqBalanceKey, _eqBalance, value,
+        (v) => _eqBalance = v, (prefs, v) => prefs.setDouble(_eqBalanceKey, v));
   }
 
   Future<void> setEqPreset(String value) async {
-    if (_eqPreset == value) return;
-    _eqPreset = value;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_eqPresetKey, value);
-    } catch (_) {}
+    await _setAudio(_eqPresetKey, _eqPreset, value,
+        (v) => _eqPreset = v, (prefs, v) => prefs.setString(_eqPresetKey, v));
   }
 
   Future<void> setPreferMusicOnlyVersion(bool value) async {

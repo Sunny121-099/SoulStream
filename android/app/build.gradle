@@ -77,3 +77,8 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Match the pinned just_audio Android renderer.
+    implementation "androidx.media3:media3-exoplayer:1.4.1"
+}

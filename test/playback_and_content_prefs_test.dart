@@ -180,7 +180,9 @@ void main() {
       final bitPerfectOn = PlaybackConflictResolver.resolve(
         route: capableRoute,
         bitPerfectRequested: true,
+        bitPerfectConfirmed: true,
         spatialAudioRequested: true,
+        spatialConfirmed: true,
         eqEnabled: true,
         loudnessEnabled: true,
         skipSilenceEnabled: true,
@@ -212,6 +214,7 @@ void main() {
         route: capableRoute,
         bitPerfectRequested: false,
         spatialAudioRequested: true,
+        spatialConfirmed: true,
         eqEnabled: true,
         loudnessEnabled: true,
         skipSilenceEnabled: true,
@@ -262,11 +265,33 @@ void main() {
       expect(onUsb.loudnessReason, isNull);
     });
 
+    test('A preference and decoder cannot verify an active Dolby or USB stream', () {
+      final state = PlaybackConflictResolver.resolve(route: capableRoute,
+        dolbyAtmosRequested: true, bitPerfectRequested: true, eqEnabled: true,
+        automixEnabled: true, manualCrossfadeSeconds: 4, skipSilenceEnabled: true);
+      expect(state.dolbyAtmosState, DolbyAtmosState.unavailable);
+      expect(state.bitPerfectState, BitPerfectState.unavailable);
+      expect(state.eqActive, isTrue);
+      expect(state.skipSilenceActive, isTrue);
+      expect(state.automixReason, contains('model'));
+      expect(state.effectiveCrossfadeSeconds, 4);
+      final rejected = PlaybackConflictResolver.resolve(route: capableRoute,
+        spatialAudioRequested: true, dolbyAtmosRequested: true, authorizedAtmosStream: true,
+        eqEnabled: true, eqFailure: 'Rejected by audio session');
+      expect(rejected.spatialAudioState, SpatialAudioState.unavailable);
+      expect(rejected.dolbyAtmosState, DolbyAtmosState.unavailable);
+      expect(rejected.eqActive, isFalse);
+      expect(rejected.eqReason, 'Rejected by audio session');
+    });
+
     test('Dolby Atmos Active suspends secondary spatial audio', () {
       final state = PlaybackConflictResolver.resolve(
         route: capableRoute,
         dolbyAtmosRequested: true,
+        authorizedAtmosStream: true,
+        verifiedAtmosPath: true,
         spatialAudioRequested: true,
+        spatialConfirmed: true,
       );
       expect(state.dolbyAtmosState, DolbyAtmosState.active);
       expect(state.spatialAudioState, SpatialAudioState.unavailable);

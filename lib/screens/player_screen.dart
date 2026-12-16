@@ -215,9 +215,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .82),
                   child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(10), children: [
                     Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                      TextButton.icon(onPressed: () => Navigator.pop(sheet, 'Like'),
-                        icon: Icon(player.isFavorite(song) ? Icons.star : Icons.star_border),
-                        label: Text(player.isFavorite(song) ? 'Unlike' : 'Like')),
+                      ListenableBuilder(listenable: player, builder: (_, __) {
+                        final liked = player.isFavorite(song);
+                        return TextButton.icon(
+                          onPressed: player.isCurrentSong(song) ? () => Navigator.pop(sheet, 'Like') : null,
+                          icon: Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                              color: liked ? player.artworkColors.primary : Colors.white),
+                          label: Text(liked ? 'Unlike' : 'Like'));
+                      }),
                       TextButton.icon(onPressed: () => Navigator.pop(sheet, 'Share'),
                         icon: const Icon(Icons.ios_share), label: const Text('Share')),
                     ]),
@@ -233,7 +238,24 @@ class _PlayerScreenState extends State<PlayerScreen>
                         );
                       },
                     ),
-                    option('Streaming quality', Icons.high_quality_outlined),
+                    ListenableBuilder(listenable: player, builder: (context, _) {
+                      if (!player.dataSaverMode) return option('Streaming quality', Icons.high_quality_outlined);
+                      if (!player.isCurrentSong(song)) return const SizedBox.shrink();
+                      final upgrade = player.lossless;
+                      return ListTile(
+                        leading: upgrade.preparing
+                            ? const SizedBox.square(dimension: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.high_quality_outlined),
+                        title: Text(upgrade.preparing ? 'Preparing lossless…'
+                            : upgrade.active ? 'Lossless' : 'Upgrade quality'),
+                        subtitle: Text(upgrade.reason ?? (upgrade.active
+                            ? 'Playing this song in lossless'
+                            : 'This song only · Data saver stays on')),
+                        onTap: upgrade.preparing || upgrade.active
+                            ? null : () => player.upgradeCurrent(song),
+                      );
+                    }),
                     if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
                     option('Add to playlist', Icons.playlist_add),
                     if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
@@ -266,7 +288,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (!widget.embedded) Navigator.pop(context);
           controller.returnTo(source);
         }
-      case 'Like': player.toggleFavorite(song);
+      case 'Like': if (player.isCurrentSong(song)) player.toggleFavorite(song);
       case 'Share':
         final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
         try {
@@ -626,7 +648,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         loopMode == LoopModeOption.off ? Colors.white60 : Colors.white;
     final topPad = MediaQuery.paddingOf(context).top;
     final tall = MediaQuery.sizeOf(context).height >= 660;
-    final qualityText = describePlaybackFormat(
+    final upgrade = playerManager.lossless;
+    final qualityText = upgrade.active
+        ? 'Lossless · ${describePlaybackFormat(codec: upgrade.codec, bitDepth: 16, sampleRate: upgrade.rate)}'
+        : describePlaybackFormat(
       codec: playerManager.streamCodec,
       bitrate: playerManager.streamBitrate,
       bitDepth: playerManager.streamBitDepth,
@@ -657,7 +682,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         child: Container(
                           width: 44,
                           height: 4.5,
-                          margin: const EdgeInsets.only(bottom: 10),
+                          margin: const EdgeInsets.only(bottom: 5),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.5),
                             borderRadius: BorderRadius.circular(999),

@@ -1,0 +1,29 @@
+// just_audio 0.9.46 has no renderer factory parameter. Extend a build-local
+// copy of its Android sources, never the shared Flutter package cache.
+project(':just_audio') { plugin ->
+    plugin.pluginManager.withPlugin('com.android.library') {
+        def generated = plugin.layout.buildDirectory.dir('generated/soulstream/java')
+        def javaPath = 'com/ryanheise/just_audio/AudioPlayer.java'
+        def task = plugin.tasks.register('soulStreamRenderer', Sync) {
+            from(plugin.file('src/main/java'))
+            into(generated)
+            filteringCharset = 'UTF-8'
+            filesMatching(javaPath) {
+                filter { String line ->
+                    line.replace('ExoPlayer.Builder builder = new ExoPlayer.Builder(context);',
+                        'com.soulstream.audio.SoulRenderers soul = new com.soulstream.audio.SoulRenderers(context); ExoPlayer.Builder builder = new ExoPlayer.Builder(context, soul);')
+                      .replace('player = builder.build();', 'player = builder.build(); soul.attach(player);')
+                      .replace('player.setMediaSource(mediaSource);', 'com.soulstream.audio.SoulRenderers.resetSource(player, false); player.setMediaSource(mediaSource);')
+                      .replace('player.release();', 'com.soulstream.audio.SoulRenderers.resetSource(player, true); player.release();')
+                }
+            }
+            doLast {
+                def code = new File(generated.get().asFile, javaPath).getText('UTF-8')
+                if (!code.contains('soul.attach(player)') || !code.contains('SoulRenderers.resetSource(player, false)'))
+                    throw new GradleException('Check the pinned just_audio renderer adapter')
+            }
+        }
+        plugin.android.sourceSets.main.java.setSrcDirs([generated.get().asFile, rootProject.file('playback')])
+        plugin.tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn(task) }
+    }
+}

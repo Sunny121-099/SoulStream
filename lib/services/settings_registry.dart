@@ -494,12 +494,19 @@ class SettingsRegistry {
       ],
     ),
 
-    // Sources
+    // Audio quality
+    SettingsControlEntry(
+      id: 'streaming_quality',
+      title: 'Streaming quality',
+      subtitle: 'Choose audio quality for playback',
+      category: SettingsCategory.playback,
+      synonyms: <String>['bitrate', 'audio quality', 'lossless', 'high', 'low'],
+    ),
     SettingsControlEntry(
       id: 'sources_servers',
-      title: 'Audio servers & endpoints',
+      title: 'Sources',
       subtitle: 'Where audio comes from and configured servers',
-      category: SettingsCategory.sources,
+      category: SettingsCategory.playback,
       synonyms: <String>[
         'sources',
         'servers',
@@ -513,7 +520,7 @@ class SettingsRegistry {
       id: 'sources_data_saver',
       title: 'Data saver',
       subtitle: 'Use lower-bitrate audio and skip preloading',
-      category: SettingsCategory.sources,
+      category: SettingsCategory.playback,
       synonyms: <String>[
         'data saver',
         'low bitrate',
@@ -528,7 +535,7 @@ class SettingsRegistry {
       id: 'downloads_quality',
       title: 'Download quality',
       subtitle: 'Audio quality for offline saved tracks',
-      category: SettingsCategory.downloads,
+      category: SettingsCategory.playback,
       synonyms: <String>[
         'download quality',
         'offline',

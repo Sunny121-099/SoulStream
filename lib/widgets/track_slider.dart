@@ -80,9 +80,10 @@ class _TrackSliderState extends State<TrackSlider>
         padding: const EdgeInsets.symmetric(horizontal: 14),
         activeTrackColor: Colors.transparent,
         inactiveTrackColor: Colors.transparent,
-        overlayColor: accent.withValues(alpha: 0.16),
+        overlayColor: Colors.transparent,
         trackHeight: 4,
-        thumbShape: _SamsungWaveThumbShape(accentColor: accent),
+        thumbShape: SliderComponentShape.noThumb,
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 24),
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -139,54 +140,6 @@ class _TrackSliderState extends State<TrackSlider>
         ],
       ),
     ));
-  }
-}
-
-class _SamsungWaveThumbShape extends SliderComponentShape {
-  const _SamsungWaveThumbShape({required this.accentColor});
-
-  final Color accentColor;
-
-  @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(18, 18);
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset center, {
-    required Animation<double> activationAnimation,
-    required Animation<double> enableAnimation,
-    required bool isDiscrete,
-    required TextPainter labelPainter,
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required TextDirection textDirection,
-    required double value,
-    required double textScaleFactor,
-    required Size sizeWithOverflow,
-  }) {
-    final canvas = context.canvas;
-    final r = 7.4 + activationAnimation.value * 1.6;
-    canvas.drawCircle(
-      center,
-      r + 3.0,
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.28)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-    );
-    canvas.drawCircle(
-      center,
-      r,
-      Paint()..color = accentColor,
-    );
-    canvas.drawCircle(
-      center,
-      r,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6,
-    );
   }
 }
 

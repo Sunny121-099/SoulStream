@@ -111,14 +111,14 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         selected: selected,
         showCheckmark: false,
         onSelected: (_) => _select(mood),
-        labelStyle: TextStyle(
-          color: selected ? Colors.black : Colors.white,
+        labelStyle: const TextStyle(
+          color: Colors.white,
           fontWeight: FontWeight.w700,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: const BorderSide(color: Colors.white12),
         backgroundColor: const Color(0xFF191921),
-        selectedColor: _pill == null ? Colors.white : Colors.transparent,
+        selectedColor: _pill == null ? const Color(0xff51515e) : Colors.transparent,
         color: _pill == null ? null : const WidgetStatePropertyAll(Colors.transparent),
       ),
     );
@@ -147,7 +147,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
                   curve: Curves.easeOutCubic,
                   child: IgnorePointer(child: DecoratedBox(
                     key: const ValueKey('quick_picks_indicator'),
-                    decoration: BoxDecoration(color: Colors.white,
+                    decoration: BoxDecoration(color: const Color(0xff51515e),
+                      border: Border.all(color: Colors.white60, width: 1.4),
                       borderRadius: BorderRadius.circular(14)),
                   )),
                 ),

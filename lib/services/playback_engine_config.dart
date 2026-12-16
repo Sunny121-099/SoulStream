@@ -184,6 +184,16 @@ class PlaybackConflictResolver {
     bool bitPerfectRequested = false,
     bool spatialAudioRequested = false,
     bool dolbyAtmosRequested = false,
+    bool bitPerfectConfirmed = false,
+    bool authorizedAtmosStream = false,
+    bool verifiedAtmosPath = false,
+    bool spatialConfirmed = false,
+    String? outputFailure,
+    String? spatialFailure,
+    String? eqFailure,
+    String? loudnessFailure,
+    String? silenceFailure,
+    String? atmosFailure,
     bool eqEnabled = false,
     bool loudnessEnabled = false,
     bool disableOnSpeaker = true,
@@ -212,9 +222,9 @@ class PlaybackConflictResolver {
     String? bitPerfectReason;
     if (!bitPerfectRequested) {
       bitPerfectState = BitPerfectState.off;
-    } else if (!route.supportsBitPerfect) {
+    } else if (!route.supportsBitPerfect || !bitPerfectConfirmed) {
       bitPerfectState = BitPerfectState.unavailable;
-      bitPerfectReason =
+      bitPerfectReason = outputFailure ??
           'Bit-Perfect output is unavailable on the current audio route';
       reasons['bitPerfect'] = bitPerfectReason;
     } else {
@@ -230,10 +240,13 @@ class PlaybackConflictResolver {
       dolbyAtmosState = DolbyAtmosState.unavailable;
       dolbyAtmosReason = bitPerfectSuspensionReason;
       reasons['dolbyAtmos'] = dolbyAtmosReason;
-    } else if (!(route.supportsAtmosDecoder || route.supportsAtmosPassthrough)) {
+    } else if (!authorizedAtmosStream || !verifiedAtmosPath ||
+        !(route.supportsAtmosDecoder || route.supportsAtmosPassthrough)) {
       dolbyAtmosState = DolbyAtmosState.unavailable;
-      dolbyAtmosReason =
-          'Dolby Atmos is unavailable on the current audio route';
+      dolbyAtmosReason = atmosFailure ?? (!authorizedAtmosStream
+          ? 'Not available for this track'
+          : !route.supportsAtmosDecoder && !route.supportsAtmosPassthrough
+              ? 'Unsupported on this output' : 'Couldn’t verify');
       reasons['dolbyAtmos'] = dolbyAtmosReason;
     } else {
       dolbyAtmosState = DolbyAtmosState.active;
@@ -252,9 +265,9 @@ class PlaybackConflictResolver {
       spatialAudioState = SpatialAudioState.unavailable;
       spatialAudioReason = dolbyAtmosSuspensionReason;
       reasons['spatialAudio'] = spatialAudioReason;
-    } else if (!route.supportsSpatializer) {
+    } else if (!route.supportsSpatializer || !spatialConfirmed) {
       spatialAudioState = SpatialAudioState.unavailable;
-      spatialAudioReason =
+      spatialAudioReason = spatialFailure ??
           'Spatial audio is unavailable on the current audio route';
       reasons['spatialAudio'] = spatialAudioReason;
     } else {
@@ -382,6 +395,18 @@ class PlaybackConflictResolver {
       }
     }
 
+    if (eqActive && eqFailure != null) {
+      eqActive = false;
+      reasons['eq'] = eqReason = eqFailure;
+    }
+    if (loudnessActive && loudnessFailure != null) {
+      loudnessActive = false;
+      reasons['loudness'] = loudnessReason = loudnessFailure;
+    }
+    if (skipSilenceActive && silenceFailure != null) {
+      skipSilenceActive = false;
+      reasons['skipSilence'] = skipSilenceReason = silenceFailure;
+    }
     return EffectivePlaybackState(
       requestedOutputPrecision: requestedOutputPrecision,
       effectiveOutputPrecision: effectiveOutputPrecision,
