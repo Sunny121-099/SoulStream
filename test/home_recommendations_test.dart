@@ -15,6 +15,8 @@ YouTubeVideoItem _item(String id, String artist, {String? title}) =>
       title: title ?? 'Song $id',
       channelTitle: artist,
       thumbnailUrl: '',
+      artistId: 'UC_${artist.trim()}',
+      album: 'Album $id',
     );
 
 List<Song> _songs(int count, [String name = 'Song']) => List.generate(
