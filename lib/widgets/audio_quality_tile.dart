@@ -43,8 +43,10 @@ class AudioQualityTile extends StatelessWidget {
                 try {
                   await sources.setQuality(quality, forDownloads: forDownloads);
                 } catch (_) {
-                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Could not save audio quality. Please try again.')));
+                  }
                 }
               }
             },

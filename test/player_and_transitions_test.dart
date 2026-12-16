@@ -59,6 +59,9 @@ void main() {
   Duration? lastLoadPosition;
   Uri? lastLoadUri;
   var failJustAudioLoad = false;
+  int mediaLoads = 0;
+  int durationUs = 12000000;
+  bool rejectSpeed = false;
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -103,12 +106,16 @@ void main() {
             .setMockMethodCallHandler(
                 MethodChannel('com.ryanheise.just_audio.methods.$id'),
                 (inner) async {
+          if (inner.method == 'setSpeed' && rejectSpeed) {
+            throw PlatformException(code: 'rejected', message: 'Unsupported speed');
+          }
           if (inner.method == 'load' || inner.method == 'seek') {
             final args = inner.arguments as Map;
             final loading = inner.method == 'load';
             final failed = loading && failJustAudioLoad;
             final position = (args[loading ? 'initialPosition' : 'position'] as int?) ?? 0;
             if (loading) {
+              mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
             }
@@ -117,7 +124,7 @@ void main() {
               'updateTime': DateTime.now().millisecondsSinceEpoch,
               'updatePosition': position,
               'bufferedPosition': 0,
-              'duration': 12000000,
+              'duration': durationUs,
               'icyMetadata': null,
               'currentIndex': 0,
               'androidAudioSessionId': 0,
@@ -801,10 +808,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
     await tester.pump();
+    expect(find.text('AUDIO QUALITY'), findsNothing);
+    expect(find.text('Downloads'), findsOneWidget);
     await tester.tap(find.text('Playback'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 420));
     await tester.pump();
+    for (final text in ['Sources', 'Streaming quality', 'Download quality', 'Data saver',
+        'Dolby Atmos', 'Equalizer', 'Playback speed']) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(tester.getTopLeft(find.text('AUDIO QUALITY')).dy,
+        lessThan(tester.getTopLeft(find.text('AUDIO OUTPUT & HARDWARE')).dy));
     final tile = find.widgetWithText(SwitchListTile, 'Fade out before pausing');
     final before = tester.widget<SwitchListTile>(tile).value;
     await tester.ensureVisible(tile);
@@ -817,7 +832,98 @@ void main() {
     expect(PlayerManager().fadeOutOnPause, !before);
     expect(tester.widget<SwitchListTile>(tile).value, !before,
         reason: 'The open Playback page must reflect the stored fade value');
+    for (final title in ['Prefer USB DAC', 'Dolby Atmos', 'Loudness normalization',
+        'Automix [Beta]', 'Bit-perfect output', 'Skip silence', 'Data saver']) {
+      final control = find.widgetWithText(SwitchListTile, title);
+      final was = tester.widget<SwitchListTile>(control).value;
+      await tester.ensureVisible(control);
+      await tester.pump();
+      await tester.tap(control);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<SwitchListTile>(control).value, !was, reason: title);
+      await tester.tap(control);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.tap(tile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Previous restarts in place, steps through actual history and keeps pause', () async {
+    final player = PlayerManager();
+    durationUs = 150000000;
+    addTearDown(() async {
+      durationUs = 12000000;
+      await player.stopPlayback();
+    });
+    final songs = List.generate(4, (i) => Song(id: 'prev$i', title: 'Track $i',
+      artist: 'Tests', album: '', audioUrl: 'https://example.test/$i.mp3',
+      imageUrl: '', duration: const Duration(seconds: 150)));
+    await player.playSong(songs[0], queue: songs, queueTitle: 'Original');
+    await player.playQueueItem(3);
+    await player.pausePlayback();
+    await player.seek(const Duration(seconds: 30));
+    final loads = mediaLoads;
+    await player.playPrevious();
+    expect(player.currentIndex, 3);
+    expect(player.audioPlayer.position, Duration.zero);
+    expect(mediaLoads, loads);
+    expect(player.audioPlayer.playing, isFalse);
+    await player.playPrevious();
+    expect(player.currentIndex, 0); // jumped over 1 and 2
+    expect(player.audioPlayer.playing, isFalse);
+    await player.seek(const Duration(seconds: 1));
+    final firstLoads = mediaLoads;
+    await player.playPrevious();
+    expect(player.currentIndex, 0);
+    expect(player.audioPlayer.position, Duration.zero);
+    expect(mediaLoads, firstLoads);
+    for (final second in [1, 3]) {
+      await player.playQueueItem(1);
+      await player.pausePlayback();
+      await player.seek(Duration(seconds: second));
+      await player.playPrevious();
+      expect(player.currentIndex, 0);
+      expect(player.audioPlayer.playing, isFalse);
+    }
+    await player.playQueueItem(2);
+    await player.seek(const Duration(seconds: 30));
+    final beforeRapid = mediaLoads;
+    await Future.wait([player.playPrevious(), player.playPrevious()]);
+    expect(player.currentIndex, 0);
+    expect(mediaLoads, beforeRapid + 1);
+    expect(player.audioPlayer.playing, isTrue);
+    expect(player.queue, songs);
+    expect(player.queueTitle, 'Original');
+  });
+
+  test('Speed rejection rolls back, Data saver remains on for the next track', () async {
+    final player = PlayerManager();
+    await player.playSong(resumedSong, queue: const [resumedSong, queuedSong]);
+    if (!player.dataSaverMode) await player.toggleDataSaverMode();
+    final savedQuality = AudioSources.instance.streamQuality;
+    await player.upgradeCurrent(resumedSong);
+    expect(player.lossless.reason, isNotNull);
+    expect(player.audioPlayer.playing, isTrue);
+    expect(AudioSources.instance.streamQuality, savedQuality);
+    await player.playNext();
+    expect(player.dataSaverMode, isTrue);
+    expect(player.lossless.active, isFalse);
+    expect(player.lossless.reason, isNull);
+    final before = player.playbackSpeed;
+    rejectSpeed = true;
+    try {
+      await player.setPlaybackSpeed(1.5);
+      expect(player.playbackSpeed, before);
+      expect(player.settingsError, contains('speed'));
+    } finally {
+      rejectSpeed = false;
+      await player.toggleDataSaverMode();
+      await player.stopPlayback();
+    }
   });
 
   previewChecks();

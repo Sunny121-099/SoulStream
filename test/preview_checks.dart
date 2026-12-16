@@ -169,6 +169,9 @@ void previewChecks() {
         onScrub: (value) => preview = value))));
     Slider slider() => tester.widget<Slider>(find.byType(Slider));
     await show(10000);
+    expect(SliderTheme.of(tester.element(find.byType(Slider))).thumbShape,
+        SliderComponentShape.noThumb);
+    expect(tester.getSize(find.byType(Slider)).height, greaterThanOrEqualTo(48));
     slider().onChangeStart!(10000);
     slider().onChanged!(71456);
     await show(11500);
@@ -205,6 +208,9 @@ void previewChecks() {
         onPipeline: () {}, leading: const SizedBox(), trailing: const SizedBox()))));
     await flush();
     expect(slider().value, 3);
+    expect(SliderTheme.of(tester.element(find.byType(Slider))).thumbShape,
+        SliderComponentShape.noThumb);
+    expect(tester.getSize(find.byType(Slider)).height, greaterThanOrEqualTo(48));
     slider().onChangeStart!(3);
     slider().onChanged!(8);
     await flush();

@@ -48,12 +48,13 @@ class LosslessUpgrade extends ChangeNotifier {
     reason = null;
     notifyListeners();
     try {
-      final match = await candidates().where((a) =>
+      final matches = await candidates().where((a) =>
           a.uri.scheme == 'https' && a.uri.userInfo.isEmpty &&
           (a.codec == 'FLAC' || a.codec == 'WAV') &&
           (a.bitDepth == null || a.bitDepth == 16))
-          .firstOrNull.timeout(const Duration(seconds: 15));
+          .take(1).toList().timeout(const Duration(seconds: 15));
       if (ticket != _ticket) return;
+      final match = matches.firstOrNull;
       if (match == null) {
         _fail('No matching lossless recording from your configured sources');
         return;

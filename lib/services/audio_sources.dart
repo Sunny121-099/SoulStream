@@ -373,7 +373,9 @@ class AudioSources extends ChangeNotifier {
               (duration - song.duration.inMilliseconds / 1000).abs() > 1.25) ||
             track['explicitlyUnavailable'] == true || track['available'] == false ||
             track['streamReady'] == false || track['allowStreaming'] == false ||
-            track['drm'] == true || track['encrypted'] == true) continue;
+            track['drm'] == true || track['encrypted'] == true) {
+          continue;
+        }
         final record = track['album'];
         final album = normalized(record is Map ? record['title'] : record);
         if (album.isNotEmpty && song.album.isNotEmpty && normalized(song.album) != album) continue;

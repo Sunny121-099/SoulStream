@@ -396,6 +396,9 @@ void main() {
     });
 
     test('SettingsRegistry.search finds all key Playback and Content Preferences controls', () {
+      for (final query in ['Sources', 'Data saver', 'Streaming quality', 'Download quality']) {
+        expect(SettingsRegistry.search(query).first.category, SettingsCategory.playback);
+      }
       expect(
         SettingsRegistry.search('crossfade').map((e) => e.id),
         contains('playback_crossfade'),

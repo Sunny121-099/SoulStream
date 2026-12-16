@@ -183,6 +183,12 @@ void main() {
       await tester.tap(romance);
       await tester.pump();
       expect(tester.widget<ChoiceChip>(romance).selected, isTrue);
+      final label = tester.widget<ChoiceChip>(romance).labelStyle!.color!;
+      final paint = tester.widget<DecoratedBox>(pill).decoration as BoxDecoration;
+      for (final color in [paint.color!, const Color(0xFF191921)]) {
+        final ratio = (label.computeLuminance() + .05) / (color.computeLuminance() + .05);
+        expect(ratio, greaterThanOrEqualTo(4.5));
+      }
       if (!reduced) {
         expect(tester.getRect(pill), start);
         await tester.pump(const Duration(milliseconds: 45));
