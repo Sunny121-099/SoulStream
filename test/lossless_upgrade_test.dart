@@ -59,7 +59,7 @@ void main() {
     upgrade.cancel();
     expect(upgrade.active, isFalse);
     expect(calls.last, 'cancelUpgrade');
-    await stream.close();
+    unawaited(stream.close());
   });
 
   test('Song change invalidates a late candidate without touching the next session', () async {
