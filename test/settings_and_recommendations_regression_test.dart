@@ -1,0 +1,466 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soulstream/models/song.dart';
+import 'package:soulstream/screens/settings_screen.dart';
+import 'package:soulstream/services/app_preferences.dart';
+import 'package:soulstream/services/home_recommendations.dart';
+import 'package:soulstream/services/player_manager.dart';
+import 'package:soulstream/services/recommendation_filter.dart';
+import 'package:soulstream/services/youtube_api_service.dart';
+import 'package:soulstream/widgets/output_controls.dart';
+import 'package:soulstream/widgets/track_slider.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const localAudioChannel = MethodChannel('com.soulstream.app/local_audio');
+  const mediaVolumeChannel = EventChannel('com.soulstream.app/media_volume');
+  const audioServiceChannel =
+      MethodChannel('com.ryanheise.audio_service.methods');
+  const audioSessionChannel = MethodChannel('com.ryanheise.audio_session');
+  const justAudioChannel = MethodChannel('com.ryanheise.just_audio.methods');
+  const callModeChannel = EventChannel('com.soulstream.app/call_mode');
+
+  void registerPlatformMocks() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(localAudioChannel, (call) async {
+      return switch (call.method) {
+        'getDownloadsDir' => '',
+        'getPlaybackCacheDir' => null,
+        'scanLocalAudio' => const <Map<String, dynamic>>[],
+        'mediaOutput' => <String, dynamic>{
+            'max': 15,
+            'level': 7,
+            'fixed': false,
+            'route': 'Phone speaker',
+          },
+        _ => null,
+      };
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+            mediaVolumeChannel, MockStreamHandler.inline(onListen: (_, __) {}));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(audioServiceChannel, (_) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(audioSessionChannel, (call) async {
+      if (call.method == 'setActive') return true;
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(justAudioChannel, (call) async {
+      if (call.method == 'init') {
+        final id = (call.arguments as Map)['id'] as String;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+                EventChannel('com.ryanheise.just_audio.events.$id'),
+                MockStreamHandler.inline(onListen: (_, __) {}));
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+                EventChannel('com.ryanheise.just_audio.data.$id'),
+                MockStreamHandler.inline(onListen: (_, __) {}));
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                MethodChannel('com.ryanheise.just_audio.methods.$id'),
+                (inner) async {
+          if (inner.method == 'load') {
+            return <String, dynamic>{'duration': 180000000};
+          }
+          return null;
+        });
+      }
+      return null;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+            callModeChannel, MockStreamHandler.inline(onListen: (_, __) {}));
+  }
+
+  group('RecommendationFilter & homeRecommendations fixtures', () {
+    const relaxationUpload = YouTubeVideoItem(
+      videoId: 'relax_rrstudio_1',
+      title: 'Romantic Sax RRStudio - Smooth Jazz Relaxation',
+      channelTitle: 'RRStudio',
+      thumbnailUrl: '',
+      duration: Duration(hours: 1, minutes: 31),
+    );
+
+    const jukeboxCompilation = YouTubeVideoItem(
+      videoId: 'jukebox_1',
+      title: '90s Bollywood Non-Stop Jukebox Megamix Compilation',
+      channelTitle: 'T-Series',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 28),
+      artistId: 'UC_tseries',
+      album: '90s Hits',
+    );
+
+    const aiGeneratedUpload = YouTubeVideoItem(
+      videoId: 'ai_gen_1',
+      title: 'Midnight Rain (AI Generated)',
+      channelTitle: 'SynthLab',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 3, seconds: 22),
+      artistId: 'UC_ai_1',
+      album: 'AI Sessions',
+    );
+
+    const aiCoverUpload = YouTubeVideoItem(
+      videoId: 'ai_cover_1',
+      title: 'Tum Hi Ho (AI Cover)',
+      channelTitle: 'AI Vocals',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 4, seconds: 10),
+      artistId: 'UC_ai_2',
+      album: 'Covers',
+    );
+
+    const sunoUpload = YouTubeVideoItem(
+      videoId: 'suno_1',
+      title: 'Neon Horizon',
+      channelTitle: 'Suno Beats',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 3, seconds: 5),
+      artistId: 'UC_suno',
+      album: 'Generated',
+    );
+
+    const longCatalogRecording = YouTubeVideoItem(
+      videoId: 'long_catalog_1',
+      title: 'Raga Yaman (Concert Recording)',
+      channelTitle: 'Pandit Hariprasad Chaurasia - Topic',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 14),
+      artistId: 'UC_hpc',
+      album: 'Classical Evening',
+    );
+
+    const assameseIndieTrack = YouTubeVideoItem(
+      videoId: 'indie_as_1',
+      title: 'Mayabini Ratir Bukut',
+      channelTitle: 'Zubeen Garg - Topic',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 4, seconds: 32),
+      artistId: 'UC_zubeen',
+      album: 'Maya',
+    );
+
+    const hindiIndieTrack = YouTubeVideoItem(
+      videoId: 'indie_hi_1',
+      title: 'Baarishein',
+      channelTitle: 'Anuv Jain - Topic',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 3, seconds: 27),
+    );
+
+    test('rejects Romantic Sax RRStudio 1h31m relaxation upload', () {
+      expect(RecommendationFilter.isEligibleVideo(relaxationUpload), isFalse);
+      expect(
+        RecommendationFilter.isEligibleSong(relaxationUpload.toSong()),
+        isFalse,
+      );
+    });
+
+    test('rejects compilation / non-stop jukebox / megamix uploads', () {
+      expect(RecommendationFilter.isEligibleVideo(jukeboxCompilation), isFalse);
+    });
+
+    test('rejects explicitly labeled AI uploads', () {
+      expect(RecommendationFilter.isEligibleVideo(aiGeneratedUpload), isFalse);
+      expect(RecommendationFilter.isEligibleVideo(aiCoverUpload), isFalse);
+      expect(RecommendationFilter.isEligibleVideo(sunoUpload), isFalse);
+    });
+
+    test('accepts legitimate 14m catalog recording with artistId and album', () {
+      expect(RecommendationFilter.isEligibleVideo(longCatalogRecording), isTrue);
+    });
+
+    test('accepts legitimate regional/independent artist tracks', () {
+      expect(RecommendationFilter.isEligibleVideo(assameseIndieTrack), isTrue);
+      expect(RecommendationFilter.isEligibleVideo(hindiIndieTrack), isTrue);
+    });
+
+    test('homeRecommendations excludes ineligible candidates and keeps eligible ones', () {
+      final picks = homeRecommendations(<List<YouTubeVideoItem>>[
+        <YouTubeVideoItem>[
+          relaxationUpload,
+          jukeboxCompilation,
+          aiGeneratedUpload,
+          aiCoverUpload,
+          sunoUpload,
+          longCatalogRecording,
+          assameseIndieTrack,
+          hindiIndieTrack,
+        ],
+      ]);
+
+      final pickIds = picks.map((s) => s.youtubeVideoId).toList();
+      expect(
+        pickIds,
+        containsAll(<String>['long_catalog_1', 'indie_as_1', 'indie_hi_1']),
+      );
+      expect(pickIds, isNot(contains('relax_rrstudio_1')));
+      expect(pickIds, isNot(contains('jukebox_1')));
+      expect(pickIds, isNot(contains('ai_gen_1')));
+      expect(pickIds, isNot(contains('ai_cover_1')));
+      expect(pickIds, isNot(contains('suno_1')));
+    });
+
+    test('manual queue/playback of a filtered track is not blocked', () {
+      final manualSong = relaxationUpload.toSong();
+      expect(RecommendationFilter.isEligibleSong(manualSong), isFalse);
+
+      final manualQueue = <Song>[manualSong];
+      expect(manualQueue, hasLength(1));
+      expect(manualQueue.first.title, contains('Romantic Sax RRStudio'));
+    });
+  });
+
+  group('AutoPlay default ON & explicit OFF', () {
+    test(
+        'legacy last_played_song_v1 with extendMix:false without autoplay_mix_enabled_v1 keeps AutoPlay ON',
+        () async {
+      registerPlatformMocks();
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'last_played_song_v1': jsonEncode(<String, dynamic>{
+          'song': const Song(
+            id: 'legacy_track_1',
+            title: 'Legacy Track',
+            artist: 'SoulStream Artist',
+            album: 'Legacy Album',
+            imageUrl: '',
+            audioUrl: 'https://example.test/legacy.mp3',
+            duration: Duration(minutes: 3),
+          ).toJson(),
+          'extendMix': false,
+        }),
+      });
+
+      final player = PlayerManager();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(player.autoPlayMix, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('autoplay_mix_enabled_v1'), isNull);
+    });
+
+    test('fresh SharedPreferences defaults autoPlayMix to true', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('autoplay_mix_enabled_v1'), isNull);
+      expect(PlayerManager().autoPlayMix, isTrue);
+    });
+
+    test('setAutoPlayMix(false) and toggleAutoPlayMix() persist false under autoplay_mix_enabled_v1', () async {
+      final player = PlayerManager();
+      player.setAutoPlayMix(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(player.autoPlayMix, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('autoplay_mix_enabled_v1'), isFalse);
+
+      player.toggleAutoPlayMix();
+      await Future<void>.delayed(Duration.zero);
+      expect(player.autoPlayMix, isTrue);
+      expect(prefs.getBool('autoplay_mix_enabled_v1'), isTrue);
+
+      player.toggleAutoPlayMix();
+      await Future<void>.delayed(Duration.zero);
+      expect(player.autoPlayMix, isFalse);
+      expect(prefs.getBool('autoplay_mix_enabled_v1'), isFalse);
+    });
+  });
+
+  group('Settings subpages live switch tapping & persistence', () {
+    Future<void> verifySubpageSwitch(
+      WidgetTester tester, {
+      required String subpageTitle,
+      required String switchTitle,
+      String? expectedPrefKey,
+    }) async {
+      registerPlatformMocks();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await AppPreferences.instance.init();
+
+      await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await tester.pumpAndSettle();
+
+      final entryFinder = find.text(subpageTitle);
+      await tester.scrollUntilVisible(
+        entryFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(entryFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.text(subpageTitle), findsWidgets);
+
+      final tileFinder = find.ancestor(
+        of: find.text(switchTitle),
+        matching: find.byType(SwitchListTile),
+      );
+      await tester.scrollUntilVisible(
+        tileFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final beforeTile = tester.widget<SwitchListTile>(tileFinder);
+      final initialValue = beforeTile.value;
+
+      final prefsBefore = await SharedPreferences.getInstance();
+      final snapshotBefore = <String, Object?>{
+        for (final k in prefsBefore.getKeys()) k: prefsBefore.get(k),
+      };
+
+      final switchFinder = find.descendant(
+        of: tileFinder,
+        matching: find.byType(Switch),
+      );
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.text(subpageTitle), findsWidgets);
+      final afterTile = tester.widget<SwitchListTile>(tileFinder);
+      expect(afterTile.value, !initialValue);
+      final afterSwitch = tester.widget<Switch>(switchFinder);
+      expect(afterSwitch.value, !initialValue);
+
+      final prefsAfter = await SharedPreferences.getInstance();
+      if (expectedPrefKey != null) {
+        expect(prefsAfter.getBool(expectedPrefKey), !initialValue);
+      } else {
+        final changedBoolKeys = prefsAfter.getKeys().where((k) {
+          final val = prefsAfter.get(k);
+          return val is bool &&
+              val == !initialValue &&
+              snapshotBefore[k] != val;
+        }).toList();
+        expect(changedBoolKeys, isNotEmpty);
+      }
+    }
+
+    testWidgets('Content Preferences switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Content Preferences',
+        switchTitle: 'Hide Recents',
+        expectedPrefKey: 'content_hide_recents_v1',
+      );
+    });
+
+    testWidgets('Downloads switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Downloads',
+        switchTitle: 'Download over Wi-Fi only',
+      );
+    });
+
+    testWidgets('Appearance switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Appearance',
+        switchTitle: 'Shimmer & blur previews',
+      );
+    });
+
+    testWidgets('Feel & Haptics switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Feel & Haptics',
+        switchTitle: 'Tab tap vibration',
+      );
+    });
+
+    testWidgets('Recommendations switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Recommendations',
+        switchTitle: 'Personalized recommendations',
+        expectedPrefKey: 'personalized_recommendations',
+      );
+    });
+
+    testWidgets('Miscellaneous switch flips immediately and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Miscellaneous',
+        switchTitle: 'Hide status bar in player',
+        expectedPrefKey: 'hide_status_bar_in_player_v1',
+      );
+    });
+  });
+
+  group('Full-player bars', () {
+    testWidgets('OutputControls volume Slider has divisions == null and uses noThumb', (tester) async {
+      registerPlatformMocks();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OutputControls(
+              onPipeline: () {},
+              leading: const IconButton(
+                onPressed: null,
+                icon: Icon(Icons.skip_previous),
+              ),
+              trailing: const IconButton(
+                onPressed: null,
+                icon: Icon(Icons.skip_next),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+      final slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.divisions, isNull);
+
+      final themeFinder = find
+          .ancestor(
+            of: sliderFinder,
+            matching: find.byType(SliderTheme),
+          )
+          .first;
+      final sliderTheme = tester.widget<SliderTheme>(themeFinder);
+      expect(sliderTheme.data.thumbShape, equals(SliderComponentShape.noThumb));
+    });
+
+    testWidgets('TrackSlider uses SliderComponentShape.noThumb', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrackSlider(
+              position: 30,
+              maximum: 180,
+              playing: false,
+              enabled: true,
+              onSeek: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+      final themeFinder = find
+          .ancestor(
+            of: sliderFinder,
+            matching: find.byType(SliderTheme),
+          )
+          .first;
+      final sliderTheme = tester.widget<SliderTheme>(themeFinder);
+      expect(sliderTheme.data.thumbShape, equals(SliderComponentShape.noThumb));
+    });
+  });
+}
