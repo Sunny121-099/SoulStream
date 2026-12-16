@@ -227,6 +227,7 @@ void previewChecks() {
     level = 22;
     output.success(level);
     await flush();
+    await tester.pump(const Duration(milliseconds: 220));
     expect(slider().max, 30);
     expect(slider().value, 22);
     await tester.pumpWidget(const SizedBox());
