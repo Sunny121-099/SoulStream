@@ -344,7 +344,7 @@ void main() {
           'signedIn': false,
           'savedAt': DateTime.now().millisecondsSinceEpoch,
           'quickPicks': [
-            {'id': 'quick', 'title': 'Quick song'},
+            {'id': 'quick', 'title': 'Quick song', 'artist': 'Quick Artist', 'artistId': 'UC_quick_artist', 'album': 'Quick Album'},
           ],
         }),
       });
