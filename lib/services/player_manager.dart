@@ -387,8 +387,9 @@ class PlayerManager extends ChangeNotifier {
   Future<Map> _engineCall(String method, Map<String, Object?> arguments) async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
-        final value = await _platformChannel.invokeMethod<dynamic>(method, arguments)
-            .timeout(const Duration(seconds: 3));
+        final operation = _platformChannel.invokeMethod<dynamic>(method, arguments);
+        final value = await (_hasLoadedTrack
+            ? operation.timeout(const Duration(seconds: 3)) : operation);
         if (value is Map) return value;
       } catch (_) {
         return const {'reason': 'Android could not apply this setting'};

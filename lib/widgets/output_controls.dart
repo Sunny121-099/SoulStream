@@ -147,7 +147,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
             trackHeight: 4,
             padding: const EdgeInsets.symmetric(horizontal: 14),
           ),
-          child: Slider(
+          child: SizedBox(height: widget.sheet ? null : 48, child: Slider(
             semanticFormatterCallback: (value) => '${(100 * value / limit).round()}%',
             value: level, max: limit.toDouble(), divisions: limit,
             onChangeStart: (_) {
@@ -169,7 +169,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
               unawaited(update(_sent == v.round() ? null : v.round()));
               _sent = null;
             },
-          ),
+          )),
         ),
       )),
       const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),

@@ -108,7 +108,7 @@ class _TrackSliderState extends State<TrackSlider>
               ),
             ),
           ),
-          Slider(
+          SizedBox(height: 48, child: Slider(
             value: position,
             max: maximum,
             thumbColor: accent,
@@ -136,7 +136,7 @@ class _TrackSliderState extends State<TrackSlider>
                     widget.onSeek(value);
                   }
                 : null,
-          ),
+          )),
         ],
       ),
     ));

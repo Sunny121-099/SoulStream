@@ -403,6 +403,25 @@ void main() {
       expect(find.text('This phone'), findsNothing);
       expect(find.text('Lyrics'), findsOneWidget);
 
+      await tester.tap(find.byTooltip('Song options'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.widgetWithText(TextButton, 'Like'), findsOneWidget);
+      expect(find.byIcon(Icons.star_border), findsNothing);
+      await tester.tap(find.text('Like'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      await tester.pump();
+      expect(player.isFavorite(testSong), isTrue);
+      await tester.tap(find.byTooltip('Song options'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Unlike'), findsOneWidget);
+      await tester.tap(find.text('Unlike'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      await tester.pump();
+      expect(player.isFavorite(testSong), isFalse);
       final audioFormat = find.text('Audio format unavailable');
       expect(audioFormat, findsOneWidget);
       await tester.tap(audioFormat);
@@ -849,6 +868,21 @@ void main() {
     await tester.tap(tile);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Search opens Playback and reveals the correct quality setting', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Download quality');
+    await tester.pump();
+    await tester.tap(find.text('Download quality').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Playback'), findsOneWidget);
+    expect(find.text('Download quality').hitTestable(), findsOneWidget);
+    expect(find.text('Streaming quality'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

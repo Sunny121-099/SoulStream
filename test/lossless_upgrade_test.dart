@@ -17,13 +17,13 @@ void main() {
   testWidgets('Delayed preparation keeps the renderer clock, including seek, pause and speed', (tester) async {
     final stream = StreamController<ProviderAudio>();
     final calls = <String>[];
+    final payloads = <Map<String, Object>>[];
     var live = 94000;
     var playing = true;
     var speed = 1.0;
     final upgrade = LosslessUpgrade(send: (method, args) async {
       calls.add(method);
-      expect(args['session'], 15);
-      expect(args.containsKey('position'), isFalse);
+      payloads.add(args);
       if (method == 'upgradeStatus' && playing && live >= 98000) {
         return {'active': true, 'codec': 'FLAC', 'rate': 44100};
       }
@@ -50,7 +50,9 @@ void main() {
     expect(upgrade.active, isFalse);
     live = 99000;
     await tester.pump(const Duration(milliseconds: 250));
-    expect(upgrade.active, isTrue);
+    await tester.pump();
+    expect(upgrade.active, isTrue, reason: 'Calls $calls, reason ${upgrade.reason}');
+    expect(payloads.every((payload) => payload['session'] == 15 && !payload.containsKey('position')), isTrue);
     expect(upgrade.rate, 44100);
     expect(speed, 1.5);
     expect(calls.toSet(), {'prepareUpgrade', 'upgradeStatus'});
