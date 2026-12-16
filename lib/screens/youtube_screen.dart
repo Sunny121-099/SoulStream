@@ -7,6 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
 import '../services/music_request_order.dart';
+import '../models/playback_origin.dart';
+import '../services/app_haptics.dart';
 import '../widgets/lyrics_credit.dart';
 import 'catalog_screen.dart';
 import '../services/listening_context.dart';
@@ -21,19 +23,68 @@ import '../widgets/timed_lyric_text.dart';
 
 class YouTubeScreen extends StatefulWidget {
   const YouTubeScreen({
-    super.key, this.searchRequest, this.searchFocus, this.onBack,
+    super.key, this.searchRequest, this.searchFocus, this.onBack, this.api,
   });
 
   final ValueNotifier<String?>? searchRequest;
   final FocusNode? searchFocus;
   final VoidCallback? onBack;
+  final YouTubeApiService? api;
 
   @override
-  State<YouTubeScreen> createState() => _YouTubeScreenState();
+  State<YouTubeScreen> createState() => YouTubeScreenState();
 }
 
-class _YouTubeScreenState extends State<YouTubeScreen> {
-  final YouTubeApiService _apiService = YouTubeApiService();
+class YouTubeScreenState extends State<YouTubeScreen> {
+  late final YouTubeApiService _apiService = widget.api ?? YouTubeApiService();
+  final _localFocus = FocusNode();
+  FocusNode get _focus => widget.searchFocus ?? _localFocus;
+  bool _expanded = false;
+  bool _focusAfterExpand = false;
+  String _resultQuery = '';
+
+  void expandSearch() {
+    if (_expanded) {
+      _focus.requestFocus();
+      return;
+    }
+    _focusAfterExpand = true;
+    setState(() => _expanded = true);
+  }
+
+  void _finishExpansion() {
+    if (!mounted || !_expanded || !_focusAfterExpand) return;
+    _focusAfterExpand = false;
+    _focus.requestFocus();
+  }
+
+  bool dismissKeyboard() {
+    final visible = _focusAfterExpand || MediaQuery.viewInsetsOf(context).bottom > 0;
+    _focusAfterExpand = false;
+    _focus.unfocus();
+    return visible;
+  }
+
+  void _collapseInput() {
+    dismissKeyboard();
+    setState(() => _expanded = false);
+  }
+
+  void returnToResults(PlaybackOrigin source) {
+    final mode = SoulSearchMode.values.asNameMap()[source.mode];
+    if (mode == null) return;
+    dismissKeyboard();
+    final reuse = _resultQuery == source.id && _searchMode == mode &&
+        _directory == null && (_results.isNotEmpty || _trackSuggestions.isNotEmpty);
+    setState(() {
+      _expanded = true;
+      _inputController.text = source.id;
+      _searchMode = mode;
+      _directory = null;
+    });
+    if (!reuse) unawaited(_handleSubmit(source.id));
+  }
+
   final LyricsService _lyricsService = LyricsService();
   final PlayerManager _playerManager = PlayerManager();
   final TextEditingController _inputController = TextEditingController();
@@ -119,7 +170,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     if (mode == SoulSearchMode.song && _inputController.text.trim().isNotEmpty) {
       _onQueryChanged(_inputController.text);
     } else {
-      widget.searchFocus?.requestFocus();
+      expandSearch();
     }
   }
 
@@ -144,6 +195,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     widget.searchRequest?.removeListener(_onSearchRequest);
     _playerManager.removeListener(_onPlayerManagerChanged);
+    _localFocus.dispose();
     _inputController.dispose();
     _ytController?.close();
     super.dispose();
@@ -152,6 +204,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   void _onSearchRequest() {
     final query = widget.searchRequest?.value;
     if (query == null) return;
+    _expanded = true;
     _directory = null;
     _searchMode = SoulSearchMode.song;
     _inputController.text = query;
@@ -218,6 +271,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     final input = raw.trim();
     if (input.isEmpty) {
+      _resultQuery = '';
       _searchVersion++;
       setState(() {
         _isSearching = false;
@@ -254,6 +308,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         await _loadEntries(input, version);
         return;
       }
+      if (input.length > 1) unawaited(_loadEntries(input, version));
       publishSongSearch<YouTubeSearchResult, YouTubeSuggestionsResult>(
         searchSongs: () => _apiService.searchCatalog(input),
         searchSuggestions: () => _apiService.searchSuggestions(input),
@@ -261,15 +316,16 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         onSongs: (result) {
           setState(() {
             _isSearching = false;
+            _resultQuery = input;
             _results = result.items;
             _hasSearchError =
                 result.items.isEmpty && _entries.isEmpty && result.error != null;
             _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
           });
-          if (input.length > 1) unawaited(_loadEntries(input, version));
         },
         onSuggestions: (suggestions) {
           setState(() {
+            _resultQuery = input;
             _querySuggestions = suggestions.queries;
             _trackSuggestions = suggestions.tracks;
           });
@@ -287,6 +343,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     final version = ++_searchVersion;
     setState(() {
       _isSearching = true;
+      _results = [];
+      _trackSuggestions = [];
+      _querySuggestions = [];
       _entries = [];
       _showSuggestions = false;
       _showLyrics = false;
@@ -322,6 +381,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
     setState(() {
       _isSearching = false;
+      _resultQuery = input;
       _results = searchResult.items;
       _hasSearchError =
           searchResult.items.isEmpty && _entries.isEmpty && searchResult.error != null;
@@ -520,7 +580,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white12),
                 ),
-                child: BackButton(onPressed: widget.onBack, color: Colors.white),
+                child: BackButton(onPressed: () {
+                  if (!dismissKeyboard()) widget.onBack?.call();
+                }, color: Colors.white),
               ),
         actions: [
           IconButton(
@@ -540,12 +602,31 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-                child: ValueListenableBuilder<TextEditingValue>(
+                child: LayoutBuilder(builder: (context, box) {
+                  final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+                  if (reduced && _focusAfterExpand) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) => _finishExpansion());
+                  }
+                  return Align(alignment: AlignmentDirectional.centerStart,
+                    child: AnimatedContainer(
+                      key: const ValueKey('search_width'),
+                      duration: reduced ? Duration.zero : const Duration(milliseconds: 265),
+                      curve: Curves.easeOutCubic,
+                      width: _expanded ? box.maxWidth : 48,
+                      height: 50,
+                      onEnd: _finishExpansion,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999), color: const Color(0xff18181c)),
+                      child: _expanded ? OverflowBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        minWidth: box.maxWidth, maxWidth: box.maxWidth,
+                        child: ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _inputController,
                   builder: (context, value, _) {
                     return TextField(
                       controller: _inputController,
-                      focusNode: widget.searchFocus,
+                      focusNode: _focus,
                       style: const TextStyle(color: Colors.white),
                       textInputAction: TextInputAction.search,
                       onChanged: _onQueryChanged,
@@ -568,33 +649,20 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                               color: Colors.white70),
                           onPressed: () => _handleSubmit(value.text),
                         ),
-                        suffixIcon: value.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear,
-                                    color: Colors.white60),
-                                onPressed: () {
-                                  _searchDebounce?.cancel();
-                                  _inputController.clear();
-                                  _searchVersion++;
-                                  setState(() {
-                                    _isSearching = false;
-                                    _showSuggestions = false;
-                                    _querySuggestions = [];
-                                    _trackSuggestions = [];
-                                    _statusMessage = null;
-                                    _hasSearchError = false;
-                                    _results = [];
-                                    _entries = [];
-                                  });
-                                },
-                              )
-                            : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-                                ? IconButton(
-                                    icon: const Icon(Icons.mic_none_rounded),
-                                    tooltip: 'Hum or sing a song',
-                                    onPressed: _findByHumming,
-                                  )
-                                : null,
+                        suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (value.text.isNotEmpty)
+                            IconButton(tooltip: 'Clear search', icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                _inputController.clear();
+                                _onQueryChanged('');
+                                _focus.requestFocus();
+                              })
+                          else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                            IconButton(icon: const Icon(Icons.mic_none_rounded),
+                              tooltip: 'Hum or sing a song', onPressed: _findByHumming),
+                          IconButton(icon: const Icon(Icons.unfold_less_rounded),
+                            tooltip: 'Collapse search', onPressed: _collapseInput),
+                        ]),
                         filled: true,
                         fillColor: const Color(0xFF18181C),
                         enabledBorder: OutlineInputBorder(
@@ -613,6 +681,14 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                     );
                   },
                 ),
+                      ) : IconButton(
+                        tooltip: 'Expand search',
+                        onPressed: expandSearch,
+                        icon: const Icon(Icons.search_rounded, color: Colors.white70),
+                      ),
+                    ),
+                  );
+                }),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
@@ -1042,7 +1118,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                                           FocusManager.instance.primaryFocus
                                               ?.unfocus();
                                           _playerManager.recordSearchPlay(song);
-                                          _playerManager.playSong(song);
+                                          _playerManager.playSong(song, origin: _resultQuery.isEmpty
+                                              ? null : PlaybackOrigin(OriginType.search, _resultQuery, mode: _searchMode.name));
                                         },
                                       ),
                                     );

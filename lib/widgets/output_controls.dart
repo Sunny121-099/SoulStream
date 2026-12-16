@@ -25,6 +25,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   bool fixed = true;
   bool dragging = false;
   int request = 0;
+  int? _sent;
+  bool _visible = false;
   Timer? _poll;
   StreamSubscription<dynamic>? _volumeSubscription;
 
@@ -46,7 +48,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   void didChangeDependencies() {
     super.didChangeDependencies();
     _poll?.cancel();
-    if (TickerMode.valuesOf(context).enabled) {
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (_visible) {
       _listenForVolume();
       update();
       _poll = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -68,14 +71,16 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   }
 
   void _stopListeningForVolume() {
+    request++;
+    dragging = false;
+    _sent = null;
     unawaited(_volumeSubscription?.cancel());
     _volumeSubscription = null;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        TickerMode.valuesOf(context).enabled) {
+    if (state == AppLifecycleState.resumed && _visible) {
       _listenForVolume();
       unawaited(update());
     } else {
@@ -124,21 +129,46 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
+    final accent = player.artworkColors.primary;
     final slider = Row(children: [
       const Icon(Icons.volume_down_rounded, size: 19, color: Colors.white60),
-      Expanded(child: Slider(
-        semanticFormatterCallback: (value) => '${(100 * value / limit).round()}%',
-        value: level, max: limit.toDouble(), activeColor: Colors.white,
-        inactiveColor: Colors.white30,
-        onChangeStart: (_) => dragging = true,
-        onChanged: fixed ? null : (v) {
-          setState(() => level = v);
-          update(v.round());
-        },
-        onChangeEnd: (v) {
-          dragging = false;
-          update(v.round());
-        },
+      Expanded(child: Semantics(
+        label: 'Media volume',
+        child: SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: Color.lerp(accent, Colors.white, .22),
+            inactiveTrackColor: Colors.white24,
+            thumbColor: accent,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+            overlayColor: accent.withValues(alpha: .14),
+            tickMarkShape: SliderTickMarkShape.noTickMark,
+            trackHeight: 4,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+          ),
+          child: Slider(
+            semanticFormatterCallback: (value) => '${(100 * value / limit).round()}%',
+            value: level, max: limit.toDouble(), divisions: limit,
+            onChangeStart: (_) {
+              request++;
+              dragging = true;
+              _sent = level.round();
+            },
+            onChanged: fixed ? null : (v) {
+              setState(() => level = v);
+              if (!dragging || _sent != v.round()) {
+                _sent = v.round();
+                unawaited(update(_sent));
+              }
+            },
+            onChangeEnd: (v) {
+              dragging = false;
+              // The Android channel delivers calls in order. Read back the
+              // accepted level after the last write, including volume caps.
+              unawaited(update(_sent == v.round() ? null : v.round()));
+              _sent = null;
+            },
+          ),
+        ),
       )),
       const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),
     ]);

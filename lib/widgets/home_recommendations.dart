@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import '../models/playback_origin.dart';
 import '../services/app_haptics.dart';
 import '../services/home_recommendations.dart';
 import 'design_effects.dart';
@@ -21,7 +22,7 @@ class HomeRecommendations extends StatefulWidget {
   final List<Song> picks;
   final int refreshCount;
   final Future<List<Song>> Function(HomeMood) loadMood;
-  final void Function(Song, List<Song>, String) onPlay;
+  final void Function(Song, List<Song>, String, PlaybackOrigin) onPlay;
   final ValueChanged<Song> onMore;
 
   @override
@@ -31,6 +32,48 @@ class HomeRecommendations extends StatefulWidget {
 class HomeRecommendationsState extends State<HomeRecommendations> {
   final _cache = <HomeMood, Future<List<Song>>>{};
   HomeMood _mood = HomeMood.picks;
+  final _strip = GlobalKey();
+  final _chipKeys = {for (final mood in HomeMood.values) mood: GlobalKey()};
+  Rect? _pill;
+
+  bool get _reduced => MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+
+  Rect? _measure(HomeMood mood) {
+    final strip = _strip.currentContext?.findRenderObject();
+    final chip = _chipKeys[mood]?.currentContext?.findRenderObject();
+    if (chip is! RenderBox || strip is! RenderBox || !chip.hasSize) return null;
+    final bounds = chip.localToGlobal(Offset.zero, ancestor: strip) & chip.size;
+    return Rect.fromCenter(
+      center: bounds.center, width: bounds.width, height: math.max(32.0, bounds.height - 8));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.textScalerOf(context);
+    Directionality.of(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rect = _measure(_mood);
+      if (_pill != rect) setState(() => _pill = rect);
+    });
+  }
+
+  void _reveal() {
+    final chip = _chipKeys[_mood]?.currentContext;
+    if (chip == null) return;
+    final scroll = Scrollable.of(chip, axis: Axis.horizontal);
+    scroll.position.ensureVisible(chip.findRenderObject()!, alignment: .5,
+      duration: _reduced ? Duration.zero : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic);
+  }
+
+  void returnToMood(HomeMood mood) {
+    if (_mood != mood) _select(mood, fromMenu: true);
+    _reveal();
+    Scrollable.ensureVisible(context, alignment: .05,
+        duration: _reduced ? Duration.zero : const Duration(milliseconds: 250));
+  }
 
   @override
   void didUpdateWidget(HomeRecommendations oldWidget) {
@@ -41,14 +84,16 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     }
   }
 
-  void _select(HomeMood mood) {
-    AppHaptics().tabTap();
+  void _select(HomeMood mood, {bool fromMenu = false}) {
+    if (!fromMenu) AppHaptics().tabTap();
     setState(() {
       _mood = mood == _mood ? HomeMood.picks : mood;
+      _pill = _measure(_mood);
       if (_mood != HomeMood.picks) {
         _cache.putIfAbsent(_mood, () => widget.loadMood(_mood));
       }
     });
+    if (!fromMenu) _reveal();
   }
 
   Widget _chip(HomeMood mood) {
@@ -56,6 +101,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: ChoiceChip(
+        key: _chipKeys[mood],
         label: Text(mood.label),
         selected: selected,
         showCheckmark: false,
@@ -66,8 +112,9 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: const BorderSide(color: Colors.white12),
-        backgroundColor: const Color(0xFF191921),
-        selectedColor: Colors.white,
+        backgroundColor: const Color(0x66191921),
+        selectedColor: _pill == null ? Colors.white : Colors.transparent,
+        color: _pill == null ? null : const WidgetStatePropertyAll(Colors.transparent),
       ),
     );
   }
@@ -81,7 +128,21 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: Row(children: HomeMood.values.map(_chip).toList()),
+            child: Stack(key: _strip, children: [
+              if (_pill case final target?)
+                AnimatedPositioned.fromRect(
+                  key: ValueKey(_reduced ? _mood.name : 'glide'),
+                  rect: target,
+                  duration: _reduced ? Duration.zero : const Duration(milliseconds: 235),
+                  curve: Curves.easeOutCubic,
+                  child: IgnorePointer(child: DecoratedBox(
+                    key: const ValueKey('quick_picks_indicator'),
+                    decoration: BoxDecoration(color: Colors.white,
+                      borderRadius: BorderRadius.circular(14)),
+                  )),
+                ),
+              Row(children: HomeMood.values.map(_chip).toList()),
+            ]),
           ),
           const SizedBox(height: 12),
           if (_mood == HomeMood.picks)
@@ -145,7 +206,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
         _CoverPages(
           key: ValueKey((_mood, widget.refreshCount, covers.length)),
           covers: covers,
-          onTap: (song) => widget.onPlay(song, covers, _mood.label),
+          onTap: (song) => widget.onPlay(song, covers, _mood.label,
+              PlaybackOrigin(OriginType.quickPicks, _mood.name)),
           onMore: widget.onMore,
         ),
         if (mix.isNotEmpty) ...[
@@ -161,7 +223,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
                 ),
               ),
               OutlinedButton(
-                onPressed: () => widget.onPlay(mix.first, mix, title),
+                onPressed: () => widget.onPlay(mix.first, mix, title,
+                    PlaybackOrigin(OriginType.mix, mix.first.id)),
                 child: const Text('Play all'),
               ),
             ],
@@ -169,7 +232,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
           _MixRows(
             key: ValueKey((_mood, widget.refreshCount, mix.length)),
             tracks: mix,
-            onTap: (song) => widget.onPlay(song, mix, title),
+            onTap: (song) => widget.onPlay(song, mix, title,
+                PlaybackOrigin(OriginType.mix, mix.first.id)),
             onMore: widget.onMore,
           ),
         ],

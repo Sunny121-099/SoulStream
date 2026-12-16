@@ -150,7 +150,7 @@ class IndiaMusicScreen extends StatefulWidget {
   final VoidCallback onSearch;
 
   @override
-  State<IndiaMusicScreen> createState() => _IndiaMusicScreenState();
+  State<IndiaMusicScreen> createState() => IndiaMusicScreenState();
 }
 
 typedef _DiscoverPick = ({YouTubeVideoItem track, String seedTitle});
@@ -177,7 +177,7 @@ const _HomeShelves _emptyHomeShelves = (
   accountTaste: [],
 );
 
-class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
+class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   final _catalog = YouTubeApiService();
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
@@ -218,6 +218,13 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
           _player.mostPlayedLovedSongs.any((s) => s.isYouTubeMusic));
   var _refreshCount = 0;
   var _recommendations = GlobalKey<HomeRecommendationsState>();
+  bool canReturnToPicks(String id) =>
+      _recommendations.currentState != null && HomeMood.values.asNameMap().containsKey(id);
+
+  void returnToPicks(String id) {
+    final mood = HomeMood.values.asNameMap()[id];
+    if (mood != null) _recommendations.currentState?.returnToMood(mood);
+  }
   final _previousPicks = <HomeMood, List<Song>>{};
   List<Song> _offlineLocalSongs = const [];
 
@@ -1163,10 +1170,6 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!AppPreferences.instance.hideFindYourMood &&
-                          shelves != null &&
-                          _hasMusic(shelves))
-                        MusicShelves(tracks: _quickPicks(shelves)),
                       if (!AppPreferences.instance.hideTopPicks &&
                           shelves != null &&
                           _hasMusic(shelves))
@@ -1175,13 +1178,17 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                           picks: _quickPicks(shelves),
                           refreshCount: _refreshCount,
                           loadMood: _loadMood,
-                          onPlay: (song, queue, title) => _player.playSong(
-                            song, queue: queue, queueTitle: title,
+                          onPlay: (song, queue, title, origin) => _player.playSong(
+                            song, queue: queue, queueTitle: title, origin: origin,
                           ),
                           onMore: (song) => SongTile.showMenu(
                             context, song: song, playerManager: _player,
                           ),
                         ),
+                      if (!AppPreferences.instance.hideFindYourMood &&
+                          shelves != null &&
+                          _hasMusic(shelves))
+                        MusicShelves(tracks: _quickPicks(shelves)),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 18),
                         child: OutlinedButton.icon(
@@ -1772,6 +1779,7 @@ class _IndiaMusicScreenState extends State<IndiaMusicScreen> {
                         builder: (_) => PlaylistTracksScreen(
                           catalog: _catalog,
                           playlist: mix,
+                          isMix: true,
                         ),
                       ),
                     ),

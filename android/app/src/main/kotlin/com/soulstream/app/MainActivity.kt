@@ -155,7 +155,19 @@ class MainActivity : AudioServiceActivity() {
                             handler.postDelayed(this, 350L)
                         }
                     }
+                    val deviceObserver = object : AudioDeviceCallback() {
+                        private fun refreshRoute() {
+                            previous = null
+                            emitIfChanged()
+                        }
+                        override fun onAudioDevicesAdded(devices: Array<out AudioDeviceInfo>?) = refreshRoute()
+                        override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>?) = refreshRoute()
+                    }
+                    val observingDevices = runCatching {
+                        audio.registerAudioDeviceCallback(deviceObserver, handler)
+                    }.isSuccess
                     removeVolumeObserver = {
+                        if (observingDevices) audio.unregisterAudioDeviceCallback(deviceObserver)
                         handler.removeCallbacks(poll)
                         if (registered) contentResolver.unregisterContentObserver(observer)
                     }

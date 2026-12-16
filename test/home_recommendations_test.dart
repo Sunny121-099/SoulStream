@@ -152,7 +152,7 @@ void main() {
                 picks: picks,
                 refreshCount: 0,
                 loadMood: load ?? (_) async => [],
-                onPlay: play ?? (_, __, ___) {},
+                onPlay: (s, q, t, _) => play?.call(s, q, t),
                 onMore: more ?? (_) {},
               ),
             ),
@@ -168,6 +168,34 @@ void main() {
     await tester.ensureVisible(chip);
     await tester.pump();
     await tester.tap(chip);
+  }
+
+  for (final reduced in [false, true]) {
+    testWidgets('One pill follows rapid taps with reduced motion $reduced', (tester) async {
+      final platform = tester.binding.platformDispatcher;
+      platform.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: reduced);
+      addTearDown(platform.clearAccessibilityFeaturesTestValue);
+      await showHome(tester, width: 600, picks: _songs(1));
+      final pill = find.byKey(const ValueKey('quick_picks_indicator'));
+      final start = tester.getRect(pill);
+      final romance = find.widgetWithText(ChoiceChip, 'Romance');
+      final next = find.widgetWithText(ChoiceChip, 'Feel good');
+      await tester.tap(romance);
+      await tester.pump();
+      expect(tester.widget<ChoiceChip>(romance).selected, isTrue);
+      if (!reduced) {
+        expect(tester.getRect(pill), start);
+        await tester.pump(const Duration(milliseconds: 45));
+        expect(tester.getRect(pill).left, greaterThan(start.left));
+      }
+      await tester.tap(next);
+      await tester.pump();
+      expect(tester.widget<ChoiceChip>(next).selected, isTrue);
+      if (!reduced) await tester.pump(const Duration(milliseconds: 300));
+      expect(pill, findsOneWidget);
+      expect(tester.getRect(pill).center.dx, closeTo(tester.getRect(next).center.dx, .1));
+      expect(tester.getRect(pill).width, closeTo(tester.getRect(next).width, .1));
+    });
   }
 
   testWidgets('Two pages of nine covers and an independent Play all queue',

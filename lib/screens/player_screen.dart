@@ -5,6 +5,10 @@ import '../widgets/output_controls.dart';
 import '../widgets/player_title.dart';
 import '../widgets/player_status_text.dart';
 import 'catalog_screen.dart';
+import 'origin_destination.dart';
+import '../models/playback_origin.dart';
+import '../services/player_sheet_controller.dart';
+import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
@@ -55,6 +59,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _showLyrics = false;
   int _lastScrolledLine = -1;
   double _dragOffset = 0.0;
+  final _scrub = ValueNotifier<({String id, Duration at})?>(null);
 
   @override
   void initState() {
@@ -93,6 +98,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     widget.lyricsNotifier?.removeListener(_onExternalLyricsChanged);
     _snapBackController.dispose();
     _lyricsScrollController.dispose();
+    _scrub.dispose();
     super.dispose();
   }
 
@@ -180,6 +186,14 @@ class _PlayerScreenState extends State<PlayerScreen>
   );
 
   Future<void> _options(PlayerManager player, Song song) async {
+    final source = player.origin;
+    final controller = PlayerSheetController.instance;
+    bool playlistExists(String id) => player.playlists.any((pl) => pl.id == id);
+    bool mixExists(String id) => player.queue.any((s) => s.id == id);
+    final destination = OriginDestination.resolve(source,
+      canReturn: controller.canReturn, playlistExists: playlistExists,
+      mixExists: mixExists, catalog: YouTubeApiService(),
+    ).catchError((Object _) => null);
     final action = await showModalBottomSheet<String>(
       context: context, useRootNavigator: true, isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -203,6 +217,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                         icon: const Icon(Icons.ios_share), label: const Text('Share')),
                     ]),
                     const Divider(),
+                    FutureBuilder<OriginDestination?>(
+                      future: destination,
+                      builder: (context, snapshot) {
+                        final target = snapshot.data;
+                        if (target == null || source != player.origin) return const SizedBox.shrink();
+                        return ListTile(
+                          leading: Icon(target.icon), title: Text(target.source.label),
+                          onTap: () => Navigator.pop(sheet, 'returnToOrigin'),
+                        );
+                      },
+                    ),
                     option('Streaming quality', Icons.high_quality_outlined),
                     if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
                     option('Add to playlist', Icons.playlist_add),
@@ -211,8 +236,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                     option('Add to queue', Icons.queue_music),
                     if (DownloadService().canSaveTrack(song)) option('Download', Icons.download),
                     const Divider(),
-                    if (song.album.isNotEmpty) option('Open album', Icons.album, song.album),
-                    if (song.artist.isNotEmpty) option('Open artist', Icons.mic_none, song.artist),
+                    if (song.album.isNotEmpty && !(source?.type == OriginType.album &&
+                        source!.valid && source.id == song.albumId))
+                      option('Open album', Icons.album, song.album),
+                    if (song.artist.isNotEmpty && !(source?.type == OriginType.artist &&
+                        source!.valid && source.id == song.artistId))
+                      option('Open artist', Icons.mic_none, song.artist),
                     option('Song Info', Icons.info_outline),
                     option('Sleep timer', Icons.bedtime_outlined),
                   ])))))));
@@ -220,6 +249,22 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case 'returnToOrigin':
+        final target = await destination;
+        if (!mounted || target == null || source == null || source != player.origin) return;
+        if (source.type == OriginType.mix) {
+          if (mixExists(source.id) && !(_queueMode && _showLyrics)) _panel(true);
+        } else if (target.page != null) {
+          if (source.type == OriginType.playlist && !playlistExists(source.id)) return;
+          await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+            settings: RouteSettings(name: target.page is CatalogScreen
+                ? 'soulstream/catalog' : 'soulstream/playlist'),
+            builder: (_) => target.page!,
+          ));
+        } else if (controller.canReturn(source)) {
+          if (!widget.embedded) Navigator.pop(context);
+          controller.returnTo(source);
+        }
       case 'Like': player.toggleFavorite(song);
       case 'Share':
         final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
@@ -687,9 +732,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     ),
                                 ),
                                 SweetHeartButton(
+                                  key: ValueKey(('like', song.id)),
+                                  liquid: true,
+                                  activeColor: accent,
                                   isFavorite: isFav,
                                   inactiveColor: Colors.white,
-                                  onToggle: () => playerManager.toggleFavorite(song),
+                                  onToggle: () {
+                                    if (playerManager.isCurrentSong(song)) playerManager.toggleFavorite(song);
+                                  },
                                 ),
                                 _more(playerManager, song),
                               ],
@@ -771,10 +821,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     shape: BoxShape.circle,
                                   ),
                                   child: SweetHeartButton(
+                                  key: ValueKey(('like', song.id)),
+                                  liquid: true,
+                                  activeColor: accent,
                                     isFavorite: isFav,
                                     inactiveColor: Colors.white,
                                     size: 24,
-                                    onToggle: () => playerManager.toggleFavorite(song),
+                                    onToggle: () {
+                                    if (playerManager.isCurrentSong(song)) playerManager.toggleFavorite(song);
+                                  },
                                   ),
                                 ),
                                 _more(playerManager, song),
@@ -833,17 +888,25 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   )
                 else ...[
-                  ValueListenableBuilder<Duration>(
-                    valueListenable: playerManager.positionListenable,
-                    builder: (context, position, _) => Column(
-                      children: [
+                  ListenableBuilder(
+                    listenable: Listenable.merge([
+                      playerManager.positionListenable, playerManager.bufferedListenable, _scrub,
+                    ]),
+                    builder: (context, _) {
+                      final preview = _scrub.value;
+                      final position = preview != null && preview.id == song.id
+                          ? preview.at : playerManager.positionListenable.value;
+                      return Column(children: [
                         TrackSlider(
                           readPulse: () => playerManager.beatWaveLevel,
                           key: ValueKey(song.id),
                           position: position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue),
                           maximum: maxSliderValue,
+                          buffered: playerManager.bufferedListenable.value.inMilliseconds.toDouble(),
+                          onScrub: (ms) => _scrub.value = ms == null ? null :
+                              (id: song.id, at: Duration(milliseconds: ms.round())),
                           playing: isPlaying,
-                          enabled: duration > Duration.zero,
+                          enabled: duration > Duration.zero && !playerManager.isLoadingTrack,
                           accentColor: accent,
                           onSeek: (value) => playerManager.seek(
                             Duration(milliseconds: value.round()),
@@ -867,15 +930,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     style: const TextStyle(color: Colors.white, fontSize: 11),
                                   ),
                                 )),
-                                Text(duration > position
-                                    ? '-${_formatDuration(duration - position)}'
-                                    : _formatDuration(duration)),
+                                Text('-${_formatDuration(duration > position ? duration - position : Duration.zero)}'),
                               ],
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ]);
+                    },
                   ),
                 ],
                 const SizedBox(height: 10),

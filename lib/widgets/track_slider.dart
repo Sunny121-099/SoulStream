@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/weather_atmosphere.dart';
+import '../services/app_haptics.dart';
 
 class TrackSlider extends StatefulWidget {
   const TrackSlider({
@@ -14,10 +15,14 @@ class TrackSlider extends StatefulWidget {
     required this.onSeek,
     this.accentColor = const Color(0xFFFF526D),
     this.readPulse,
+    this.buffered = 0,
+    this.onScrub,
   });
 
   final double position;
   final double maximum;
+  final double buffered;
+  final ValueChanged<double?>? onScrub;
   final bool playing;
   final bool enabled;
   final ValueChanged<double> onSeek;
@@ -55,19 +60,22 @@ class _TrackSliderState extends State<TrackSlider>
 
   @override
   Widget build(BuildContext context) {
-    final wave = widget.enabled &&
+    final maximum = math.max(1.0, widget.maximum);
+    final enabled = widget.enabled && widget.maximum > 0;
+    final wave = enabled &&
+        AppHaptics().fluidMotion &&
         widget.playing &&
         !MediaQuery.disableAnimationsOf(context) &&
         _dragPosition == null;
     if (wave && !_phase.isAnimating) _phase.repeat();
     if (!wave && _phase.isAnimating) _phase.stop();
 
-    final position = _dragPosition ?? widget.position;
+    final position = (_dragPosition ?? widget.position).clamp(0.0, maximum);
     final direction = Directionality.of(context);
     final multiWave = WeatherAtmosphere.instance.multiWaveSlider;
     final accent = _vibrantAccent();
 
-    return SliderTheme(
+    return Semantics(label: 'Playback position', child: SliderTheme(
       data: SliderTheme.of(context).copyWith(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         activeTrackColor: Colors.transparent,
@@ -86,7 +94,8 @@ class _TrackSliderState extends State<TrackSlider>
               child: RepaintBoundary(
                 child: CustomPaint(
                   painter: _WaveTrack(
-                    position / widget.maximum,
+                    position / maximum,
+                    widget.buffered / maximum,
                     wave,
                     direction,
                     _phase,
@@ -99,35 +108,37 @@ class _TrackSliderState extends State<TrackSlider>
             ),
           ),
           Slider(
-            value: position.clamp(0, widget.maximum),
-            max: widget.maximum,
+            value: position,
+            max: maximum,
             thumbColor: accent,
             semanticFormatterCallback: (value) {
               final seconds = (value / 1000).round();
               return '${seconds ~/ 60} minutes ${seconds % 60} seconds';
             },
-            onChangeStart: widget.enabled
+            onChangeStart: enabled
                 ? (value) => setState(() => _dragPosition = value)
                 : null,
-            onChanged: widget.enabled
+            onChanged: enabled
                 ? (value) {
                     if (_dragPosition == null) {
                       widget.onSeek(value);
                     } else {
                       setState(() => _dragPosition = value);
+                      widget.onScrub?.call(value);
                     }
                   }
                 : null,
-            onChangeEnd: widget.enabled
+            onChangeEnd: enabled
                 ? (value) {
                     setState(() => _dragPosition = null);
+                    widget.onScrub?.call(null);
                     widget.onSeek(value);
                   }
                 : null,
           ),
         ],
       ),
-    );
+    ));
   }
 }
 
@@ -182,6 +193,7 @@ class _SamsungWaveThumbShape extends SliderComponentShape {
 class _WaveTrack extends CustomPainter {
   _WaveTrack(
     this.progress,
+    this.buffered,
     this.wave,
     this.direction,
     this.phase, {
@@ -191,6 +203,7 @@ class _WaveTrack extends CustomPainter {
   }) : super(repaint: phase);
 
   final double progress;
+  final double buffered;
   final bool wave;
   final TextDirection direction;
   final Animation<double> phase;
@@ -235,6 +248,11 @@ class _WaveTrack extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     canvas.drawLine(Offset(end, center), Offset(size.width, center), linePaint);
+    final loaded = size.width * buffered.clamp(0.0, 1.0);
+    if (loaded > end) {
+      canvas.drawLine(Offset(end, center), Offset(loaded, center),
+          linePaint..color = Colors.white54);
+    }
     if (end <= 0) return;
 
     // Samsung Music layered overlapping translucent mountain ribbon waves
@@ -286,6 +304,7 @@ class _WaveTrack extends CustomPainter {
   @override
   bool shouldRepaint(_WaveTrack oldDelegate) =>
       oldDelegate.progress != progress ||
+      oldDelegate.buffered != buffered ||
       oldDelegate.wave != wave ||
       oldDelegate.direction != direction ||
       oldDelegate.accent != accent ||

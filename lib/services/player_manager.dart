@@ -11,6 +11,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
+import '../models/playback_origin.dart';
 import 'app_preferences.dart';
 import 'artwork_palette.dart';
 import 'audio_sources.dart';
@@ -120,6 +121,8 @@ class PlayerManager extends ChangeNotifier {
 
   List<Song> _queue = [];
   List<Song> get queue => List.unmodifiable(_queue);
+  PlaybackOrigin? _origin;
+  PlaybackOrigin? get origin => _origin;
   String _queueTitle = 'Up next';
   String get queueTitle => _queueTitle;
   int _currentIndex = -1;
@@ -154,6 +157,8 @@ class PlayerManager extends ChangeNotifier {
   double _playbackSpeed = 1.0;
   double get playbackSpeed => _playbackSpeed;
 
+  final _buffered = ValueNotifier(Duration.zero);
+  ValueListenable<Duration> get bufferedListenable => _buffered;
   final _position = ValueNotifier(Duration.zero);
   ValueListenable<Duration> get positionListenable => _position;
 
@@ -450,6 +455,13 @@ class PlayerManager extends ChangeNotifier {
       }),
     );
 
+    _playerListeners.add(
+      player.bufferedPositionStream.listen((duration) {
+        if (identical(player, _audioPlayer) && _hasLoadedTrack) {
+          _buffered.value = duration;
+        }
+      }),
+    );
     _playerListeners.add(
       player.positionStream.listen((position) {
         if (!identical(player, _audioPlayer) || !_hasLoadedTrack) return;
@@ -778,6 +790,7 @@ class PlayerManager extends ChangeNotifier {
           }
           _queueTitle =
               data['queueTitle'] is String ? data['queueTitle'] : 'Up next';
+          _origin = PlaybackOrigin.read(data['origin']);
           _extendMix = data['extendMix'] == true;
           notifyListeners();
         } catch (_) {}
@@ -911,6 +924,7 @@ class PlayerManager extends ChangeNotifier {
       'duration': _duration.inMilliseconds,
       'queue': _queue.map((track) => track.toJson()).toList(),
       'queueTitle': _queueTitle,
+      if (_origin != null) 'origin': _origin!.toJson(),
       'extendMix': _extendMix,
     });
     _checkpointWrite = _checkpointWrite.then((_) async {
@@ -938,6 +952,8 @@ class PlayerManager extends ChangeNotifier {
     return _favorites.any((item) => _matchesSong(item, song));
   }
 
+  final _likeWrites = <String, Future<void>>{};
+
   void toggleFavorite(Song song) {
     final bool nowLiked;
     if (isFavorite(song)) {
@@ -955,8 +971,18 @@ class PlayerManager extends ChangeNotifier {
       unawaited(_downloadService.downloadSong(song));
     }
     if (song.isYouTubeMusic && YouTubeMusicAuth().isSignedIn) {
-      unawaited(
-          _youtube.setVideoLikeStatus(song.youtubeVideoId, liked: nowLiked));
+      // Preserve tap order per recording even if the network is slow.
+      final id = song.youtubeVideoId;
+      final pending = _likeWrites[id] ?? Future<void>.value();
+      final write = pending.then((_) async {
+        if (isFavorite(song) == nowLiked) {
+          await _youtube.setVideoLikeStatus(id, liked: nowLiked);
+        }
+      }).catchError((Object _) {});
+      _likeWrites[id] = write;
+      unawaited(write.whenComplete(() {
+        if (_likeWrites[id] == write) _likeWrites.remove(id);
+      }));
     }
   }
 
@@ -1422,8 +1448,9 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
-  Future<void> playSong(Song song, {List<Song>? queue, String? queueTitle}) =>
-      _playSong(song, queue: queue, queueTitle: queueTitle);
+  Future<void> playSong(Song song, {List<Song>? queue, String? queueTitle,
+      PlaybackOrigin? origin}) =>
+      _playSong(song, queue: queue, queueTitle: queueTitle, origin: origin);
 
   Future<void> playQueueItem(int index) async {
     if (index < 0 || index >= _queue.length) return;
@@ -1500,6 +1527,7 @@ class PlayerManager extends ChangeNotifier {
     Song song, {
     List<Song>? queue,
     String? queueTitle,
+    PlaybackOrigin? origin,
     int retryAttempt = 0,
     Duration? startAt,
     bool reuseCurrent = false,
@@ -1529,6 +1557,7 @@ class PlayerManager extends ChangeNotifier {
 
     if (!identical(queue, _queue)) {
       _extendMix = (queue == null || queue.isEmpty) && song.isYouTubeMusic;
+      _origin = origin ?? (_extendMix ? PlaybackOrigin(OriginType.mix, song.id) : null);
       _queueTitle = queueTitle?.trim().isNotEmpty == true
           ? queueTitle!.trim()
           : (queue == null || queue.length <= 1) && song.isYouTubeMusic
@@ -1552,6 +1581,7 @@ class PlayerManager extends ChangeNotifier {
     _currentSong = song;
     _resumePosition = startPosition;
     _duration = song.duration;
+    _buffered.value = Duration.zero;
     _position.value = startPosition ?? Duration.zero;
     streamBitrate = null;
     streamCodec = null;
@@ -1756,6 +1786,7 @@ class PlayerManager extends ChangeNotifier {
       }
       if (request != _playbackRequest) return;
       _hasLoadedTrack = true;
+      _buffered.value = _audioPlayer.bufferedPosition;
       _isLoadingTrack = false;
       _resumePosition = null;
       unawaited(_savePlayback(position: startPosition));
@@ -2021,8 +2052,11 @@ class PlayerManager extends ChangeNotifier {
     if (_isLoadingTrack || _currentSong == null) return;
     _cancelCrossfade();
     final request = _playbackRequest;
+    if (position.isNegative) position = Duration.zero;
+    if (_duration > Duration.zero && position > _duration) position = _duration;
     if (_hasLoadedTrack) {
       await _audioPlayer.seek(position);
+      if (request == _playbackRequest) _position.value = _audioPlayer.position;
     } else {
       _resumePosition = _validResumePosition(_currentSong!, position);
       _position.value = _resumePosition!;
@@ -2048,12 +2082,14 @@ class PlayerManager extends ChangeNotifier {
     _isLoadingTrack = false;
     _requestedYouTubeSong = null;
     _resumePosition = keepSelection ? position : null;
+    _buffered.value = Duration.zero;
     _position.value = keepSelection ? position : Duration.zero;
     if (!keepSelection) {
       _lyricsRequest++;
       _lyricsService.cancel();
       _currentSong = null;
       _queue = [];
+      _origin = null;
       _currentIndex = -1;
       _duration = Duration.zero;
     }

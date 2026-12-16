@@ -26,6 +26,8 @@ import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
 import 'package:soulstream/widgets/humming_search_dialog.dart';
 
+import 'preview_checks.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -778,6 +780,8 @@ void main() {
       expect(resolved.bitrate, 160000);
     });
   });
+
+  previewChecks();
 }
 
 class _PlayerMorphTestHost extends StatefulWidget {

@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import '../models/playback_origin.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/song_tile.dart';
 
 class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({super.key, required this.entry, this.seed});
+  const CatalogScreen({super.key, required this.entry, this.seed, this.initialPage});
+  final CatalogPage? initialPage;
   final CatalogEntry entry;
   final Song? seed;
 
@@ -51,7 +53,7 @@ class CatalogScreen extends StatefulWidget {
 class _CatalogScreenState extends State<CatalogScreen> {
   final player = PlayerManager();
   final api = YouTubeApiService();
-  late Future<CatalogPage> page = _load();
+  late Future<CatalogPage> page = widget.initialPage == null ? _load() : Future.value(widget.initialPage!);
 
   String normal(String s) => s.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
 
@@ -108,7 +110,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
           final entry = data.entry;
           final tracks = data.tracks;
           void play(Song song) {
-            player.playSong(song, queue: tracks, queueTitle: entry.name);
+            player.playSong(song, queue: tracks, queueTitle: entry.name,
+              origin: PlaybackOrigin(artist ? OriginType.artist : OriginType.album,
+                  entry.id, name: entry.name));
             Navigator.of(context).popUntil((route) => route.settings.name != 'soulstream/catalog');
           }
           return ListenableBuilder(listenable: player, builder: (context, _) => ListView(
