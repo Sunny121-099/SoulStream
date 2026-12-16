@@ -1933,8 +1933,6 @@ class _StorageSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cache = PlaybackCache.instance;
-    final limitIndex =
-        PlaybackCache.limitsMb.indexOf(cache.limitMb).clamp(0, PlaybackCache.limitsMb.length - 1);
 
     return _SettingsSubPageScaffold(
       title: 'Storage',
