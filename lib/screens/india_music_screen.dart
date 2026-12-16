@@ -14,6 +14,7 @@ import '../services/home_recommendations.dart';
 import '../services/listening_context.dart';
 import '../services/local_audio_service.dart';
 import '../services/recommendation_copy.dart';
+import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/home_recommendations.dart';
@@ -190,7 +191,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<YouTubeVideoItem> _contextCandidates = const [];
   List<String> _contextArtists = const [];
   Set<String> _contextHeardTracks = const {};
-  static const _cacheKey = 'home_shelves_cache_v5';
+  static const _cacheKey = 'home_shelves_cache_v6';
   static const _cacheFreshness = Duration(minutes: 15);
   static const _cacheMaxAge = Duration(hours: 24);
   static _HomeShelves? _memoryShelves;
@@ -224,6 +225,17 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   void returnToPicks(String id) {
     final mood = HomeMood.values.asNameMap()[id];
     if (mood != null) _recommendations.currentState?.returnToMood(mood);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _recommendations.currentContext;
+      if (target != null && target.mounted) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+          alignment: 0.0,
+        );
+      }
+    });
   }
   final _previousPicks = <HomeMood, List<Song>>{};
   List<Song> _offlineLocalSongs = const [];
@@ -450,11 +462,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   List<YouTubeVideoItem> _decodeTracks(Object? raw) {
     if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((item) => YouTubeVideoItem.fromSong(
-            Song.fromJson(Map<String, dynamic>.from(item))))
-        .toList(growable: false);
+    return RecommendationFilter.filterVideos(
+      raw.whereType<Map>().map((item) => YouTubeVideoItem.fromSong(
+          Song.fromJson(Map<String, dynamic>.from(item)))),
+    );
   }
 
   Future<void> _loadOfflineFallback() async {
@@ -520,7 +531,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     Map<String, dynamic>.from(entry['track'] as Map))),
                 seedTitle: (entry['seedTitle'] ?? '').toString(),
               ))
-          .where((d) => d.track.videoId.isNotEmpty)
+          .where((d) =>
+              d.track.videoId.isNotEmpty &&
+              RecommendationFilter.isEligibleVideo(d.track))
           .toList(growable: false);
       final _HomeShelves shelves = (
         ytmHome: ytmHome,
@@ -572,11 +585,20 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           .firstOrNull;
       setState(() {
         _lastShelves = (
-          ytmHome: home.where((shelf) => shelf != quick).toList(),
+          ytmHome: home
+              .where((shelf) => shelf != quick)
+              .map((shelf) => YouTubeHomeShelf(
+                    title: shelf.title,
+                    items: RecommendationFilter.filterVideos(shelf.items),
+                  ))
+              .where((shelf) => shelf.items.isNotEmpty)
+              .toList(),
           trendingForYou: const [],
           forgottenFavorites: const [],
           songMixes: const [],
-          quickPicks: quick?.items ?? const [],
+          quickPicks: RecommendationFilter.filterVideos(
+            quick?.items ?? const <YouTubeVideoItem>[],
+          ),
           personal: const [],
           discover: const [],
           accountTaste: const [],
@@ -694,10 +716,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           .where((track) => track.videoId.isNotEmpty && seen.add(track.videoId))
           .take(count);
       _contextCandidates = [
-        ...pick(search.items.where(isNew), 7),
-        ...pick(discovered.where(isNew), 8),
-        ...pick(favorites.followedBy(accountHistory), 4),
-        ...pick(shelves.trendingForYou, 20 - seen.length),
+        ...pick(RecommendationFilter.filterVideos(search.items).where(isNew), 7),
+        ...pick(RecommendationFilter.filterVideos(discovered).where(isNew), 8),
+        ...pick(RecommendationFilter.filterVideos(favorites.followedBy(accountHistory)), 4),
+        ...pick(RecommendationFilter.filterVideos(shelves.trendingForYou), 20 - seen.length),
       ];
       _contextArtists = artists;
       _contextHeardTracks = heard;
@@ -788,10 +810,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           _catalog.searchCatalog(forgottenQuery),
         ]);
         final songMixes = await mixesFuture;
-        final hindiItems = searchResults[0].items;
-        final englishItems = searchResults[1].items;
-        final punjabiItems = searchResults[2].items;
-        final forgottenItems = searchResults[3].items;
+        final hindiItems = RecommendationFilter.filterVideos(searchResults[0].items);
+        final englishItems = RecommendationFilter.filterVideos(searchResults[1].items);
+        final punjabiItems = RecommendationFilter.filterVideos(searchResults[2].items);
+        final forgottenItems = RecommendationFilter.filterVideos(searchResults[3].items);
         final maxLen = [
           hindiItems.length,
           englishItems.length,
@@ -854,7 +876,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         ])
           if (song.isYouTubeMusic && localSeedSeen.add(song.youtubeVideoId))
             YouTubeVideoItem.fromSong(song),
-      ];
+      ].where(RecommendationFilter.isEligibleVideo).toList();
       final mixesFuture = _catalog
           .explorePlaylists(
             'Song mixes',
@@ -884,20 +906,24 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       final forgottenSearch = await forgottenFuture;
       final songMixes = await mixesFuture;
 
-      final relatedTracks = <YouTubeVideoItem>[
+      final relatedTracks = RecommendationFilter.filterVideos([
         for (final list in upNextLists) ...list,
-      ];
+      ]);
+      final artistSearchItems = RecommendationFilter.filterVideos(artistSearch.items);
+      final forgottenSearchItems = RecommendationFilter.filterVideos(forgottenSearch.items);
       final quickPicks = <YouTubeVideoItem>[];
       final quickSeen = <String>{};
       for (final song in _player.mostPlayedLovedSongs
           .where((s) => s.isYouTubeMusic)
           .take(4)) {
         if (quickPicks.length >= 12) break;
-        if (quickSeen.add(song.youtubeVideoId)) {
-          quickPicks.add(YouTubeVideoItem.fromSong(song));
+        final item = YouTubeVideoItem.fromSong(song);
+        if (RecommendationFilter.isEligibleVideo(item) &&
+            quickSeen.add(song.youtubeVideoId)) {
+          quickPicks.add(item);
         }
       }
-      for (final track in [...relatedTracks, ...artistSearch.items]) {
+      for (final track in [...relatedTracks, ...artistSearchItems]) {
         if (quickPicks.length >= 12) break;
         if (quickSeen.add(track.videoId)) {
           quickPicks.add(track);
@@ -905,22 +931,24 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       }
       final trendingSeen = <String>{...quickSeen};
       final trendingForYou = <YouTubeVideoItem>[];
-      for (final track in [...relatedTracks, ...artistSearch.items]) {
+      for (final track in [...relatedTracks, ...artistSearchItems]) {
         if (trendingForYou.length >= 10) break;
         if (trendingSeen.add(track.videoId)) {
           trendingForYou.add(track);
         }
       }
-      final olderHistory = _player.history
-          .where((song) => song.isYouTubeMusic)
-          .skip(4)
-          .map(YouTubeVideoItem.fromSong);
+      final olderHistory = RecommendationFilter.filterVideos(
+        _player.history
+            .where((song) => song.isYouTubeMusic)
+            .skip(4)
+            .map(YouTubeVideoItem.fromSong),
+      );
       final forgottenSeen = <String>{
         ...quickSeen,
         for (final t in trendingForYou) t.videoId,
       };
       final forgottenFavorites = <YouTubeVideoItem>[
-        for (final track in olderHistory.followedBy(forgottenSearch.items))
+        for (final track in olderHistory.followedBy(forgottenSearchItems))
           if (forgottenSeen.add(track.videoId)) track,
       ].take(10).toList();
       final heard = _player.history.map((song) => song.youtubeVideoId);
@@ -977,10 +1005,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final trendingShelf = ytmHome.where((shelf) =>
         RegExp(r'trending|chart|top songs|top hits', caseSensitive: false)
             .hasMatch(shelf.title)).firstOrNull;
-    final recs = [
+    final recs = RecommendationFilter.filterVideos([
       ...(trendingShelf?.items ?? charts.items).take(20),
       ...results[0].items.take(12),
-    ];
+    ]);
     final trendingSeen = <String>{};
     final ranked = recs.where((track) => trendingSeen.add(track.videoId)).toList();
     if (rotation > 0 && ranked.length > 1) {
@@ -993,7 +1021,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final quickShelf = ytmHome.where((shelf) =>
         shelf.title.trim().toLowerCase() == 'quick picks').firstOrNull;
     final quickSeen = <String>{};
-    final quickPicks = <YouTubeVideoItem>[
+    final quickPicks = RecommendationFilter.filterVideos([
       if (personalized)
         for (final song in _player.mostPlayedLovedSongs)
           if (quickSeen.add(song.youtubeVideoId)) YouTubeVideoItem.fromSong(song),
@@ -1002,7 +1030,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       for (final track in quickShelf?.items ?? const <YouTubeVideoItem>[])
         if (!used.contains(track.videoId) && quickSeen.add(track.videoId))
           track,
-    ].take(12).toList(growable: false);
+    ]).take(12).toList(growable: false);
 
     // Forgotten favorites: older history tracks + classic YouTube Music fallback.
     final olderHistory = personalized
@@ -1010,10 +1038,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
             .skip(4).map(YouTubeVideoItem.fromSong)
         : const <YouTubeVideoItem>[];
     final forgottenSeen = <String>{...used};
-    final forgottenFavorites = <YouTubeVideoItem>[
+    final forgottenFavorites = RecommendationFilter.filterVideos([
       for (final track in olderHistory.followedBy(results[1].items))
         if (forgottenSeen.add(track.videoId)) track,
-    ].take(10).toList();
+    ]).take(10).toList();
 
     final heard = personalized
         ? _player.history.map((song) => song.youtubeVideoId)
@@ -1022,20 +1050,20 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         ? ytmHome.where((shelf) => _personalTitle.hasMatch(shelf.title)).toSet()
         : <YouTubeHomeShelf>{};
     final personalIds = <String>{};
-    final personal = [
+    final personal = RecommendationFilter.filterVideos([
       for (final shelf in personalShelves)
         for (final track in shelf.items)
           if (personalIds.add(track.videoId)) track,
-    ].take(10).toList();
+    ]).take(10).toList();
 
-    final loveSeeds = <YouTubeVideoItem>[
+    final loveSeeds = RecommendationFilter.filterVideos([
       if (personalized)
         for (final song in [..._player.favorites, ..._player.mostPlayedLovedSongs])
           if (song.isYouTubeMusic) YouTubeVideoItem.fromSong(song),
       ...accountLikes.take(4),
       ...accountHistory.take(4),
       ...trendingForYou.take(2),
-    ];
+    ]);
     final discover = await _weeklyDiscover(
       'weekly_discover_${signedIn}_$personalized',
       loveSeeds,
@@ -1047,6 +1075,11 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           .where((shelf) => shelf != trendingShelf &&
               shelf != quickShelf &&
               !personalShelves.contains(shelf))
+          .map((shelf) => YouTubeHomeShelf(
+                title: shelf.title,
+                items: RecommendationFilter.filterVideos(shelf.items),
+              ))
+          .where((shelf) => shelf.items.isNotEmpty)
           .take(8).toList(),
       trendingForYou: trendingForYou,
       forgottenFavorites: forgottenFavorites,
@@ -1080,7 +1113,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   Map<String, dynamic>.from(entry['track'] as Map))),
               seedTitle: entry['seed'] as String? ?? '',
             ),
-        ];
+        ].where((pick) => RecommendationFilter.isEligibleVideo(pick.track)).toList();
       }
       final timestamp = saved['savedAt'];
       if (timestamp is int && previous.isNotEmpty) {
@@ -1094,7 +1127,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     }
 
     final discoverSeedSeen = <String>{};
-    final chosenSeeds = seeds
+    final chosenSeeds = RecommendationFilter.filterVideos(seeds)
         .where((seed) => discoverSeedSeen.add(seed.videoId))
         .take(3)
         .toList();
@@ -1112,7 +1145,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       );
       for (var s = 0; s < chosenSeeds.length; s++) {
         final seed = chosenSeeds[s];
-        final list = similarLists[s];
+        final list = RecommendationFilter.filterVideos(similarLists[s]);
         var picked = 0;
         for (final cand in list) {
           if (cand.videoId == seed.videoId || !discoverSeen.add(cand.videoId)) {
@@ -1268,7 +1301,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       ],
     };
     return homeRecommendations(
-      sources,
+      sources.map(RecommendationFilter.filterVideos).toList(),
       preferredArtists: artists,
       recentSongs: _personalized
           ? _player.history.where((song) => song.isYouTubeMusic).take(12)
@@ -1346,11 +1379,12 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Widget _shelf(
       BuildContext context, String title, List<YouTubeVideoItem> tracks,
       {bool featured = false}) {
+    final eligibleTracks = RecommendationFilter.filterVideos(tracks);
     final filteredTracks = AppPreferences.instance.hideVideosFromHome
-        ? tracks
+        ? eligibleTracks
             .where((track) => !PlayerManager.isLikelyMusicVideo(track.toSong()))
             .toList(growable: false)
-        : tracks;
+        : eligibleTracks;
     if (filteredTracks.isEmpty) return const SizedBox.shrink();
     final visibleTracks = filteredTracks.take(10).toList(growable: false);
     final width = featured ? 200.0 : 146.0;
@@ -1617,11 +1651,14 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   Widget _discoverShelf(BuildContext context, List<_DiscoverPick> picks) {
+    final eligiblePicks = picks
+        .where((pick) => RecommendationFilter.isEligibleVideo(pick.track))
+        .toList(growable: false);
     final filteredPicks = AppPreferences.instance.hideVideosFromHome
-        ? picks
+        ? eligiblePicks
             .where((pick) => !PlayerManager.isLikelyMusicVideo(pick.track.toSong()))
             .toList(growable: false)
-        : picks;
+        : eligiblePicks;
     if (filteredPicks.isEmpty) return const SizedBox.shrink();
     final queue = filteredPicks.map((pick) => pick.track.toSong()).toList(growable: false);
     return Padding(
