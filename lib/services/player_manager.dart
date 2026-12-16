@@ -21,6 +21,7 @@ import 'lyrics_service.dart';
 import 'music_request_order.dart';
 import 'playback_cache.dart';
 import 'playback_engine_config.dart';
+import 'recommendation_filter.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
@@ -109,16 +110,28 @@ class PlayerManager extends ChangeNotifier {
   Timer? _bufferTimer;
   int _retryAttempt = 0;
   bool _recordedCurrentTrack = false;
-  bool _extendMix = false;
+  bool _extendMix = true;
   bool get autoPlayMix => _extendMix;
 
-  void toggleAutoPlayMix() {
+  void toggleAutoPlayMix() => setAutoPlayMix(!_extendMix);
+
+  void setAutoPlayMix(bool enabled) {
+    if (_extendMix == enabled) return;
+    _extendMix = enabled;
     final seed = _currentSong;
-    if (seed == null || !seed.isYouTubeMusic) return;
-    _extendMix = !_extendMix;
-    if (_extendMix) unawaited(_appendUpNextMix(_playbackRequest, seed));
+    if (_extendMix && seed != null && seed.isYouTubeMusic) {
+      unawaited(_appendUpNextMix(_playbackRequest, seed));
+    }
+    unawaited(_saveAutoPlayPref(enabled));
     unawaited(_savePlayback());
     notifyListeners();
+  }
+
+  Future<void> _saveAutoPlayPref(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoPlayPrefKey, enabled);
+    } catch (_) {}
   }
 
   List<Song> _queue = [];
@@ -251,6 +264,7 @@ class PlayerManager extends ChangeNotifier {
   static const _skipKey = 'playback_skip_silence_v1';
   static const _speedKey = 'playback_speed_v1';
   static const String _fadeOutKey = 'fade_out_on_pause';
+    static const String _autoPlayPrefKey = 'autoplay_mix_enabled_v1';
   bool _fadeOutOnPause = false;
   bool get fadeOutOnPause => _fadeOutOnPause;
 
@@ -871,6 +885,7 @@ class PlayerManager extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _fadeOutOnPause = prefs.getBool(_fadeOutKey) ?? false;
+        _extendMix = prefs.getBool(_autoPlayPrefKey) ?? true;
       _skipSilence = prefs.getBool(_skipKey) ?? false;
       _playbackSpeed = (prefs.getDouble(_speedKey) ?? 1.0).clamp(0.5, 2.0);
 
@@ -908,7 +923,7 @@ class PlayerManager extends ChangeNotifier {
               if (index >= 0 && index < _queue.length) _playedOrder.add(_queue[index]);
             }
           }
-          _extendMix = data['extendMix'] == true;
+   
           notifyListeners();
         } catch (_) {}
       }
@@ -1722,7 +1737,7 @@ class PlayerManager extends ChangeNotifier {
     _playWhenReady = startPlaying;
     if (!sameQueue) {
       _playedOrder.clear();
-      _extendMix = (queue == null || queue.isEmpty) && song.isYouTubeMusic;
+   
       _origin = origin ?? (_extendMix ? PlaybackOrigin(OriginType.mix, song.id) : null);
       _queueTitle = queueTitle?.trim().isNotEmpty == true
           ? queueTitle!.trim()
@@ -2051,10 +2066,17 @@ class PlayerManager extends ChangeNotifier {
       fallbackQuery: '${seed.artist} ${seed.title}',
     );
     if (!_extendMix || request != _playbackRequest || mixItems.isEmpty) return;
+    final filteredItems = RecommendationFilter.filterVideos(mixItems);
+    if (filteredItems.isEmpty) return;
     var added = false;
-    for (final item in mixItems) {
+    for (final item in filteredItems) {
       final song = item.toSong();
-      if (!_queue.any((existing) => _matchesSong(existing, song))) {
+      final isDuplicate = _queue.any((existing) =>
+          _matchesSong(existing, song) ||
+          (item.videoId.isNotEmpty &&
+              (existing.youtubeVideoId == item.videoId ||
+                  existing.id == item.videoId)));
+      if (!isDuplicate) {
         _queue.add(song);
         added = true;
       }
