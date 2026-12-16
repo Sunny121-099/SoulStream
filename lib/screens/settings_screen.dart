@@ -316,7 +316,7 @@ class _SourcesSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Sources',
       listenable: audioSources,
-      children: [
+      childrenBuilder: (context) => [
         _settingsCard([
           for (final type in AudioEndpoint.values)
             ListTile(
@@ -394,8 +394,8 @@ class _DownloadsSettingsPage extends StatelessWidget {
     final downloads = DownloadService();
     return _SettingsSubPageScaffold(
       title: 'Downloads',
-      listenable: downloads,
-      children: [
+      listenable: Listenable.merge([downloads, PlayerManager(), AppPreferences.instance]),
+      childrenBuilder: (context) => [
         _settingsCard([
           const AudioQualityTile(forDownloads: true),
           SwitchListTile(
@@ -407,7 +407,7 @@ class _DownloadsSettingsPage extends StatelessWidget {
               style: TextStyle(color: Colors.white54),
             ),
             value: downloads.wifiOnly,
-            onChanged: downloads.setWifiOnly,
+            onChanged: (v) => _runToggleAction(context, () => downloads.setWifiOnly(v)),
           ),
           SwitchListTile(
             secondary: const Icon(Icons.favorite_outline_rounded,
@@ -522,7 +522,7 @@ class _ContentPreferencesPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Content Preferences',
       listenable: prefs,
-      children: [
+      childrenBuilder: (context) => [
         _settingsCard([
           _HighlightableSetting(
             settingId: 'content_prefer_music_only',
@@ -536,7 +536,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.preferMusicOnlyVersion,
-              onChanged: prefs.setPreferMusicOnlyVersion,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setPreferMusicOnlyVersion(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -551,7 +551,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.hideRecents,
-              onChanged: prefs.setHideRecents,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setHideRecents(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -566,7 +566,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.hideVideosFromHome,
-              onChanged: prefs.setHideVideosFromHome,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setHideVideosFromHome(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -581,7 +581,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.hideTopPicks,
-              onChanged: prefs.setHideTopPicks,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setHideTopPicks(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -596,7 +596,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.hideFindYourMood,
-              onChanged: prefs.setHideFindYourMood,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setHideFindYourMood(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -611,7 +611,7 @@ class _ContentPreferencesPage extends StatelessWidget {
                 style: TextStyle(color: Colors.white54),
               ),
               value: prefs.squareVideoThumbnails,
-              onChanged: prefs.setSquareVideoThumbnails,
+              onChanged: (v) => _runToggleAction(context, () => prefs.setSquareVideoThumbnails(v), readError: () => prefs.saveError),
             ),
           ),
         ]),
@@ -654,7 +654,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
     final player = PlayerManager();
     final prefs = AppPreferences.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([player, prefs]),
+      listenable: Listenable.merge([player, prefs, DownloadService()]),
       builder: (context, _) => _playback(context, player, prefs),
     );
   }
@@ -692,7 +692,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
 
     return _SettingsSubPageScaffold(
       title: 'Playback',
-      children: [
+      childrenBuilder: (context) => [
         if (player.applyingSettings) const LinearProgressIndicator(minHeight: 2),
         if (prefs.saveError ?? player.settingsError case final String message)
           Padding(padding: const EdgeInsets.all(10),
@@ -1497,7 +1497,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Appearance',
       listenable: Listenable.merge([atmosphere, player, AppHaptics(), LyricsSourcesConfig.instance]),
-      children: [
+      childrenBuilder: (context) => [
         _settingsCard([
           ValueListenableBuilder<LyricsStyle>(
             valueListenable: LyricsAppearance.instance,
@@ -1630,7 +1630,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
               value: player.beatWaves,
               onChanged: (value) async {
                 final enabled = await player.setBeatWaves(value);
-                if (!enabled && context.mounted) {
+                if (value && !enabled && context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                     content: Text(
                         'Android permission is needed for beat-reactive waves.'),
@@ -1813,7 +1813,7 @@ class _HapticsSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Feel & Haptics',
       listenable: haptics,
-      children: [
+      childrenBuilder: (context) => [
         _settingsCard([
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -1939,7 +1939,7 @@ class _StorageSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Storage',
       listenable: cache,
-      children: [
+      childrenBuilder: (context) => [
         _settingsCard([
           if (PlaybackCache.supported) ...[
             Padding(
@@ -1975,7 +1975,7 @@ class _StorageSettingsPage extends StatelessWidget {
                     ],
                   ),
                   Slider(
-                    value: limitIndex.toDouble(),
+                    value: PlaybackCache.limitsMb.indexOf(cache.limitMb).clamp(0, PlaybackCache.limitsMb.length - 1).toDouble(),
                     min: 0,
                     max: (PlaybackCache.limitsMb.length - 1).toDouble(),
                     divisions: PlaybackCache.limitsMb.length - 1,
@@ -2044,8 +2044,8 @@ class _RecommendationsSettingsPage extends StatelessWidget {
     final player = PlayerManager();
     return _SettingsSubPageScaffold(
       title: 'Recommendations',
-      listenable: player,
-      children: [
+      listenable: Listenable.merge([player, AppPreferences.instance]),
+      childrenBuilder: (context) => [
         _settingsCard([
           SwitchListTile(
             secondary:
@@ -2057,7 +2057,7 @@ class _RecommendationsSettingsPage extends StatelessWidget {
               style: TextStyle(color: Colors.white54),
             ),
             value: player.personalizedRecommendations,
-            onChanged: player.setPersonalizedRecommendations,
+            onChanged: (v) => _runToggleAction(context, () => player.setPersonalizedRecommendations(v), readError: () => player.settingsError),
           ),
           const ListeningContextSettings(),
           const LocalAdminTile(),
@@ -2075,7 +2075,7 @@ class _MiscSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Miscellaneous',
       listenable: Listenable.merge([AppLogoService.currentLogo, AppPreferences.instance]),
-      children: [
+      childrenBuilder: (context) => [
         _sectionHeader('PLAYER'),
         _settingsCard([
           SwitchListTile(
@@ -2089,7 +2089,7 @@ class _MiscSettingsPage extends StatelessWidget {
               style: TextStyle(color: Colors.white54),
             ),
             value: AppPreferences.instance.hideStatusBarInPlayer,
-            onChanged: AppPreferences.instance.setHideStatusBarInPlayer,
+            onChanged: (v) => _runToggleAction(context, () => AppPreferences.instance.setHideStatusBarInPlayer(v), readError: () => AppPreferences.instance.saveError),
           ),
         ]),
         const SizedBox(height: 22),
@@ -2110,12 +2110,12 @@ class _MiscSettingsPage extends StatelessWidget {
 class _SettingsSubPageScaffold extends StatelessWidget {
   final String title;
   final Listenable? listenable;
-  final List<Widget> children;
+  final List<Widget> Function(BuildContext) childrenBuilder;
 
   const _SettingsSubPageScaffold({
     required this.title,
     this.listenable,
-    required this.children,
+    required this.childrenBuilder,
   });
 
   @override
@@ -2136,17 +2136,18 @@ class _SettingsSubPageScaffold extends StatelessWidget {
       // Build all Playback targets so search can reveal even the final row.
       body: listenable == null ? SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: childrenBuilder(context)),
       ) : ListenableBuilder(
         listenable: listenable!,
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-          children: children,
+          children: childrenBuilder(context),
         ),
       ),
     );
   }
 }
+Future<void> _runToggleAction(BuildContext context, FutureOr<void> Function() action, {String? Function()? readError}) async { try { await action(); final errorMessage = readError?.call(); if (errorMessage != null && context.mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorMessage))); } } catch (error) { if (!context.mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error'))); } }
 
 Widget _sectionHeader(String title) {
   return Padding(
