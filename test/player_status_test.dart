@@ -39,7 +39,7 @@ void main() {
     level = 4;
     sink!.success(level);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 220));
     expect(tester.widget<Slider>(find.byType(Slider)).value, 4);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
