@@ -794,6 +794,32 @@ void main() {
     });
   });
 
+  testWidgets('Playback reflects a saved sleep fade toggle without navigating back', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 3800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+    await tester.tap(find.text('Playback'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.pump();
+    final tile = find.widgetWithText(SwitchListTile, 'Fade out before pausing');
+    final before = tester.widget<SwitchListTile>(tile).value;
+    await tester.ensureVisible(tile);
+    await tester.pump();
+    await tester.tap(tile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('fade_out_on_pause'), !before);
+    expect(PlayerManager().fadeOutOnPause, !before);
+    expect(tester.widget<SwitchListTile>(tile).value, !before,
+        reason: 'The open Playback page must reflect the stored fade value');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   previewChecks();
 }
 
