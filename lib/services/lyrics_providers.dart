@@ -95,10 +95,14 @@ class _LyricsSources {
     }
     if (artist != null) {
       if (artist is! String || _clean(primary).isEmpty ||
-          !artist.split(_artists).map(_clean).contains(_clean(primary))) return null;
+          !artist.split(_artists).map(_clean).contains(_clean(primary))) {
+        return null;
+      }
     }
     if (album is String && album.isNotEmpty && track.album.isNotEmpty &&
-        _title(album) != _title(track.album)) return null;
+        _title(album) != _title(track.album)) {
+      return null;
+    }
     if (row['version'] case final String version) {
       if (_edit.hasMatch(version) && !_clean(track.title).contains(_clean(version))) return null;
     }

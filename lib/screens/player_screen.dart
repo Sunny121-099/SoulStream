@@ -166,7 +166,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final immediate = changed || reduceMotion;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_lyricsScrollController.hasClients ||
-          activeIndex != _lastScrolledLine || _lastScrolledStyle != style) return;
+          activeIndex != _lastScrolledLine || _lastScrolledStyle != style) {
+        return;
+      }
       if (activeIndex < 0) {
         _lyricsScrollController.jumpTo(0);
         return;
