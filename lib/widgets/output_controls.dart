@@ -39,7 +39,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   @override
   void dispose() {
     _poll?.cancel();
-    unawaited(_volumeSubscription?.cancel());
+    _cancelVolumeSubscription();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -74,10 +74,16 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
     request++;
     dragging = false;
     _sent = null;
-    unawaited(_volumeSubscription?.cancel());
-    _volumeSubscription = null;
+    _cancelVolumeSubscription();
   }
-
+  void _cancelVolumeSubscription() {
+    final sub = _volumeSubscription;
+    _volumeSubscription = null;
+    if (sub != null) {
+      unawaited(sub.cancel().catchError((Object _) {}));
+    }
+  }
+  
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _visible) {
