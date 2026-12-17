@@ -1004,9 +1004,15 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await tester.pump();
     expect(scans, isEmpty);
+    final libraryScroll = find.descendant(
+      of: find.byType(LibraryScreen),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
     Future<void> openLocal() async {
       final local = find.text('Local Music');
-      await tester.ensureVisible(local);
+      await tester.scrollUntilVisible(local, 120, scrollable: libraryScroll);
       await tester.tap(local);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1024,10 +1030,8 @@ void main() {
     expect(find.byType(LocalMusicScreen), findsNothing);
     expect(find.byType(LibraryScreen), findsOneWidget);
     final downloads = find.text('Downloads');
-    expect(downloads, findsOneWidget);
-    // Opening Local Music scrolls the library. Bring Downloads back into
-    // view before checking that permission denial leaves it usable.
-    await tester.ensureVisible(downloads);
+    // Downloads may be outside the lazily mounted viewport after navigation.
+    await tester.scrollUntilVisible(downloads, -120, scrollable: libraryScroll);
     await tester.pump();
     expect(downloads.hitTestable(), findsOneWidget);
     expect(scans, hasLength(1));
