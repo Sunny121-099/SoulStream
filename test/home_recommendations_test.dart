@@ -5,9 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/services/home_recommendations.dart';
+import 'package:soulstream/services/recommendation_copy.dart';
+import 'package:soulstream/services/recommendation_filter.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
+import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
 YouTubeVideoItem _item(String id, String artist, {String? title}) =>
     YouTubeVideoItem(
@@ -38,6 +41,69 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await WeatherAtmosphere.instance.ready;
+  });
+
+  testWidgets('Compact Home shows weather beside Search without the greeting',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SamsungWeatherBanner(
+          onSearch: () {},
+          compactHomeHeader: true,
+        ),
+      ),
+    ));
+    final weather = find.byKey(const ValueKey('weatherSummary'));
+    final search = find.byTooltip('Search songs or artists');
+    expect(weather, findsOneWidget);
+    expect(search, findsOneWidget);
+    expect(tester.getCenter(weather).dy, tester.getCenter(search).dy);
+    expect(
+      find.text(RecommendationCopy.instance.headline(
+        WeatherAtmosphere.instance.effectiveClock(),
+      )),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('AutoPlay falls back when radio contains only queued or rejected songs',
+      () async {
+    final picked = await RecommendationFilter.autoPlayCandidates(
+      mix: () async => [
+        _item('queued', 'KAROL G'),
+        _item('long', 'Random channel', title: 'Three hours of relaxation'),
+        const YouTubeVideoItem(
+          videoId: 'unknown',
+          title: 'Unverified upload',
+          channelTitle: 'Unknown',
+          thumbnailUrl: '',
+        ),
+      ],
+      fallback: () async => [
+        _item('queued', 'KAROL G'),
+        _item('next', 'KAROL G'),
+        _item('next', 'KAROL G'),
+        _item('loop', 'Random channel', title: 'Extended loop'),
+      ],
+      isQueued: (item) => item.videoId == 'queued',
+    );
+    expect(picked.map((item) => item.videoId), ['next']);
+  });
+
+  test('AutoPlay keeps an eligible related mix without a catalog request',
+      () async {
+    var fallbacks = 0;
+    final picked = await RecommendationFilter.autoPlayCandidates(
+      mix: () async => [_item('related', 'KAROL G')],
+      fallback: () async {
+        fallbacks++;
+        return [_item('fallback', 'KAROL G')];
+      },
+      isQueued: (_) => false,
+    );
+    expect(fallbacks, 0);
+    expect(picked.single.videoId, 'related');
   });
 
   test('Interleaves sources, prioritizes new songs and removes duplicates', () {

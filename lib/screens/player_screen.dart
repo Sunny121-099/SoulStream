@@ -363,6 +363,20 @@ class _PlayerScreenState extends State<PlayerScreen>
           SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('AutoPlay'),
             subtitle: const Text('Add similar music as the queue runs out'),
             value: player.autoPlayMix, onChanged: (_) => player.toggleAutoPlayMix()),
+        if (player.currentSong?.isYouTubeMusic == true &&
+            player.autoPlayMix && !player.hasUpcomingSongs)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(player.isFindingAutoPlay
+                ? 'Finding similar songs…'
+                : 'No upcoming songs yet'),
+            trailing: player.isFindingAutoPlay
+                ? null
+                : TextButton(
+                    onPressed: player.retryAutoPlay,
+                    child: const Text('Try again'),
+                  ),
+          ),
       ]),
       itemCount: queue.length,
       // ignore: deprecated_member_use

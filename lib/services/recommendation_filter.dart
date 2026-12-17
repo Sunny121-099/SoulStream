@@ -69,6 +69,30 @@ class RecommendationFilter {
     return items.where(isEligibleVideo).toList();
   }
 
+  /// Fall back to the music catalog if a radio mix has no eligible new songs.
+  static Future<List<YouTubeVideoItem>> autoPlayCandidates({
+    required Future<List<YouTubeVideoItem>> Function() mix,
+    required Future<List<YouTubeVideoItem>> Function() fallback,
+    required bool Function(YouTubeVideoItem) isQueued,
+  }) async {
+    Future<List<YouTubeVideoItem>> load(
+      Future<List<YouTubeVideoItem>> Function() fetch,
+    ) async {
+      try {
+        final seen = <String>{};
+        return filterVideos(await fetch())
+            .where((item) => !isQueued(item) && seen.add(item.videoId))
+            .toList(growable: false);
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    final related = await load(mix);
+    if (related.isNotEmpty) return related;
+    return load(fallback);
+  }
+
   static bool isEligibleSong(Song song) {
     if (song.isLiveRadio) return false;
     if (song.id.trim().isEmpty || song.title.trim().isEmpty) {

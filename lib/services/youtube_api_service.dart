@@ -503,6 +503,8 @@ class YouTubeApiService {
       final artist = _firstRun(row['longBylineText']).trim().isNotEmpty
           ? _firstRun(row['longBylineText']).trim()
           : _firstRun(row['shortBylineText']).trim();
+      final longCredits = _browseCredits(row['longBylineText']?['runs']);
+      final shortCredits = _browseCredits(row['shortBylineText']?['runs']);
       final thumbs = row['thumbnail']?['thumbnails'];
       final url = thumbs is List && thumbs.isNotEmpty ? thumbs.last['url'] : null;
       tracks.putIfAbsent(
@@ -513,11 +515,22 @@ class YouTubeApiService {
           channelTitle: artist.isNotEmpty ? artist : 'YouTube Music',
           thumbnailUrl: url is String ? url : '',
           duration: _parseTrackDuration(_firstRun(row['lengthText'])),
+          artistId: longCredits.artistId.isNotEmpty ? longCredits.artistId : shortCredits.artistId,
+          album: longCredits.album.isNotEmpty ? longCredits.album : shortCredits.album,
+          albumId: longCredits.albumId.isNotEmpty ? longCredits.albumId : shortCredits.albumId,
         ),
       );
     }
     for (final item in parseCatalogTracks(data, fromPlaylist: true)) {
-      if (item.videoId != excludeId) tracks.putIfAbsent(item.videoId, () => item);
+      if (item.videoId == excludeId) continue;
+      final existing = tracks[item.videoId];
+      if (existing == null ||
+          (existing.artistId.isEmpty && existing.albumId.isEmpty &&
+              existing.album.isEmpty &&
+              (item.artistId.isNotEmpty || item.albumId.isNotEmpty ||
+                  item.album.isNotEmpty))) {
+        tracks[item.videoId] = item;
+      }
     }
     return tracks.values.take(20).toList(growable: false);
   }

@@ -117,6 +117,20 @@ class PlayerManager extends ChangeNotifier {
   bool _recordedCurrentTrack = false;
   bool _extendMix = true;
   bool get autoPlayMix => _extendMix;
+  int? _autoPlayLoadingRequest;
+  Future<void>? _autoPlayPending;
+  int? _autoPlayRetriedRequest;
+  int? _autoPlayWaitingAtEnd;
+  bool get isFindingAutoPlay => _autoPlayLoadingRequest == _playbackRequest;
+  bool get hasUpcomingSongs => _currentIndex + 1 < _queue.length;
+
+  void retryAutoPlay() {
+    final seed = _currentSong;
+    if (_extendMix && seed != null && seed.isYouTubeMusic &&
+        !hasUpcomingSongs && !isFindingAutoPlay) {
+      unawaited(_appendUpNextMix(_playbackRequest, seed));
+    }
+  }
 
   void toggleAutoPlayMix() => setAutoPlayMix(!_extendMix);
 
@@ -599,6 +613,14 @@ class PlayerManager extends ChangeNotifier {
             _checkpointClock.elapsed >= const Duration(seconds: 4)) {
           unawaited(_savePlayback(position: position));
         }
+        final remaining = _duration - position;
+        if (_isPlaying && _extendMix && !hasUpcomingSongs &&
+            !_stopAfterTrack && _loopMode == LoopModeOption.off &&
+            remaining > Duration.zero && remaining <= const Duration(seconds: 90) &&
+            !isFindingAutoPlay && _autoPlayRetriedRequest != _playbackRequest) {
+          _autoPlayRetriedRequest = _playbackRequest;
+          retryAutoPlay();
+        }
         final crossfadeSec =
             _effectivePlaybackState.effectiveCrossfadeSeconds;
         if (crossfadeSec > 0 &&
@@ -865,6 +887,22 @@ class PlayerManager extends ChangeNotifier {
       await _audioPlayer.seek(Duration.zero);
       await _audioPlayer.play();
       return;
+    }
+    if (_extendMix && song.isYouTubeMusic && !hasUpcomingSongs &&
+        _loopMode == LoopModeOption.off && _playWhenReady) {
+      final request = _playbackRequest;
+      if (_autoPlayWaitingAtEnd == request) return;
+      _autoPlayWaitingAtEnd = request;
+      try {
+        await _appendUpNextMix(request, song).timeout(
+          const Duration(seconds: 6),
+          onTimeout: () {},
+        );
+      } finally {
+        if (_autoPlayWaitingAtEnd == request) _autoPlayWaitingAtEnd = null;
+      }
+      if (request != _playbackRequest || !_playWhenReady ||
+          _audioPlayer.processingState != ProcessingState.completed) return;
     }
     if (_queue.length > 1 && _isShuffling) {
       _currentIndex = _random.nextInt(_queue.length);
@@ -2070,24 +2108,46 @@ class PlayerManager extends ChangeNotifier {
     _reportPlaybackError(song);
   }
 
-  Future<void> _appendUpNextMix(int request, Song seed) async {
-    final mixItems = await _youtube.fetchUpNextMix(
-      seed.youtubeVideoId,
-      fallbackQuery: '${seed.artist} ${seed.title}',
+  Future<void> _appendUpNextMix(int request, Song seed) {
+    if (!_extendMix || request != _playbackRequest) return Future.value();
+    if (_autoPlayLoadingRequest == request) {
+      return _autoPlayPending ?? Future.value();
+    }
+    _autoPlayLoadingRequest = request;
+    final pending = _fetchAndAppendUpNext(request, seed).whenComplete(() {
+      if (_autoPlayLoadingRequest != request) return;
+      _autoPlayLoadingRequest = null;
+      _autoPlayPending = null;
+      if (request == _playbackRequest) notifyListeners();
+    });
+    _autoPlayPending = pending;
+    notifyListeners();
+    return pending;
+  }
+
+  bool _isQueuedAutoPlayItem(YouTubeVideoItem item) {
+    final song = item.toSong();
+    return _queue.any((existing) =>
+        _matchesSong(existing, song) ||
+        (item.videoId.isNotEmpty &&
+            (existing.youtubeVideoId == item.videoId || existing.id == item.videoId)));
+  }
+
+  Future<void> _fetchAndAppendUpNext(int request, Song seed) async {
+    final artist = seed.artist.split(',').first.trim();
+    final picks = await RecommendationFilter.autoPlayCandidates(
+      mix: () => _youtube.fetchUpNextMix(seed.youtubeVideoId),
+      fallback: () async {
+        if (!_extendMix || request != _playbackRequest) return const [];
+        return (await _youtube.searchCatalog(artist.isEmpty ? seed.title : artist)).items;
+      },
+      isQueued: _isQueuedAutoPlayItem,
     );
-    if (!_extendMix || request != _playbackRequest || mixItems.isEmpty) return;
-    final filteredItems = RecommendationFilter.filterVideos(mixItems);
-    if (filteredItems.isEmpty) return;
+    if (!_extendMix || request != _playbackRequest) return;
     var added = false;
-    for (final item in filteredItems) {
-      final song = item.toSong();
-      final isDuplicate = _queue.any((existing) =>
-          _matchesSong(existing, song) ||
-          (item.videoId.isNotEmpty &&
-              (existing.youtubeVideoId == item.videoId ||
-                  existing.id == item.videoId)));
-      if (!isDuplicate) {
-        _queue.add(song);
+    for (final item in picks.take(12)) {
+      if (!_isQueuedAutoPlayItem(item)) {
+        _queue.add(item.toSong());
         added = true;
       }
     }

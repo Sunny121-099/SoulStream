@@ -98,10 +98,12 @@ class SamsungWeatherBanner extends StatefulWidget {
     super.key,
     required this.onSearch,
     this.onTapForecast,
+    this.compactHomeHeader = false,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
+  final bool compactHomeHeader;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -148,6 +150,85 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
         final sky = weatherSkyColors(effect, clock);
         final topInset = MediaQuery.paddingOf(context).top;
         final isHot = effect == WeatherEffectType.hotSun;
+        final searchButton = Container(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.34),
+            shape: BoxShape.circle,
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: IconButton(
+            tooltip: 'Search songs or artists',
+            onPressed: widget.onSearch,
+            icon: const Icon(Icons.search_rounded,
+                color: Colors.white),
+          ),
+        );
+        final weatherSummary = Row(
+          key: const ValueKey('weatherSummary'),
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (weather != null) ...[
+              Text(
+                '${weather.temperature.round()}°',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 54,
+                  fontWeight: FontWeight.w200,
+                  height: 0.95,
+                  letterSpacing: -2.0,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !isDay && weather.weatherCode <= 1
+                            ? 'Clear Night'
+                            : weather.conditionName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
+                        style: TextStyle(
+                          color:
+                              Colors.white.withValues(alpha: 0.78),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else ...[
+              Icon(
+                isDay
+                    ? Icons.wb_sunny_outlined
+                    : Icons.nights_stay_outlined,
+                color: Colors.white.withValues(alpha: 0.92),
+                size: 38,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  fontSize: 34,
+                  fontWeight: FontWeight.w200,
+                  letterSpacing: -1.0,
+                ),
+              ),
+            ],
+          ],
+        );
 
         return GestureDetector(
           onLongPress: () => showWeatherPreviewSheet(context),
@@ -200,123 +281,62 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(16, topInset + 10, 16, 18),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    topInset + (widget.compactHomeHeader ? 4 : 10),
+                    16,
+                    widget.compactHomeHeader ? 14 : 18,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.34),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.16)),
-                            ),
-                            child: IconButton(
-                              tooltip: 'Search songs or artists',
-                              onPressed: widget.onSearch,
-                              icon: const Icon(Icons.search_rounded,
-                                  color: Colors.white),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          if (weather != null) ...[
-                            Text(
-                              '${weather.temperature.round()}°',
-                              style: const TextStyle(
+                      if (widget.compactHomeHeader)
+                        Row(
+                          children: [
+                            Expanded(child: weatherSummary),
+                            const SizedBox(width: 8),
+                            searchButton,
+                          ],
+                        )
+                      else ...[
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: searchButton,
+                        ),
+                        const SizedBox(height: 18),
+                        weatherSummary,
+                        const SizedBox(height: 14),
+                        Text(
+                          RecommendationCopy.instance.headline(clock),
+                          style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.9,
+                                fontSize: 32,
                                 color: Colors.white,
-                                fontSize: 54,
-                                fontWeight: FontWeight.w200,
-                                height: 0.95,
-                                letterSpacing: -2.0,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    !isDay && weather.weatherCode <= 1
-                                        ? 'Clear Night'
-                                        : weather.conditionName,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.78),
-                                      fontSize: 12,
-                                    ),
+                                shadows: const [
+                                  Shadow(
+                                    color: Colors.black54,
+                                    blurRadius: 14,
                                   ),
                                 ],
                               ),
-                            ),
-                          ] else ...[
-                            Icon(
-                              isDay
-                                  ? Icons.wb_sunny_outlined
-                                  : Icons.nights_stay_outlined,
-                              color: Colors.white.withValues(alpha: 0.92),
-                              size: 38,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 34,
-                                fontWeight: FontWeight.w200,
-                                letterSpacing: -1.0,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        RecommendationCopy.instance.headline(clock),
-                        style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.9,
-                              fontSize: 32,
-                              color: Colors.white,
-                              shadows: const [
-                                Shadow(
-                                  color: Colors.black54,
-                                  blurRadius: 14,
-                                ),
-                              ],
-                            ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        RecommendationCopy.instance.greeting(
-                          clock,
-                          sky: weather == null ? null : effect,
                         ),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.84),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          shadows: const [
-                            Shadow(color: Colors.black54, blurRadius: 10),
-                          ],
+                        const SizedBox(height: 4),
+                        Text(
+                          RecommendationCopy.instance.greeting(
+                            clock,
+                            sky: weather == null ? null : effect,
+                          ),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            shadows: const [
+                              Shadow(color: Colors.black54, blurRadius: 10),
+                            ],
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
