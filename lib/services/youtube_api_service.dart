@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/song.dart';
+import 'ai_catalog_policy.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_public_client.dart';
 
@@ -27,6 +28,10 @@ class YouTubeVideoItem {
     this.albumId = '',
     this.artistId = '',
   });
+
+  bool get isBlockedByCatalogPolicy => AiCatalogPolicy.blocksPublishedTrack(
+        id: videoId, title: title, artist: channelTitle, album: album,
+      );
 
   String get defaultThumbnail {
     var url = thumbnailUrl.isNotEmpty
@@ -80,13 +85,15 @@ typedef YouTubePlaylist = ({
 });
 
 class YouTubeSearchResult {
-  final List<YouTubeVideoItem> items;
+  final List<YouTubeVideoItem> _items;
+  List<YouTubeVideoItem> get items =>
+      _items.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
   final String? error;
 
   const YouTubeSearchResult({
-    this.items = const [],
+    List<YouTubeVideoItem> items = const [],
     this.error,
-  });
+  }) : _items = items;
 }
 
 class YouTubeHomeShelf {
@@ -101,12 +108,14 @@ class YouTubeHomeShelf {
 
 class YouTubeSuggestionsResult {
   final List<String> queries;
-  final List<YouTubeVideoItem> tracks;
+  final List<YouTubeVideoItem> _tracks;
+  List<YouTubeVideoItem> get tracks =>
+      _tracks.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
 
   const YouTubeSuggestionsResult({
     this.queries = const [],
-    this.tracks = const [],
-  });
+    List<YouTubeVideoItem> tracks = const [],
+  }) : _tracks = tracks;
 }
 
 enum CatalogKind { artist, album }
@@ -247,7 +256,8 @@ class YouTubeApiService {
         final twoRow = node['musicTwoRowItemRenderer'];
         if (twoRow is Map) {
           final id = read(twoRow, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
-          if (id is String && validId.hasMatch(id)) {
+          if (id is String && validId.hasMatch(id) &&
+              !AiCatalogPolicy.recordDisclosure(id, twoRow)) {
             final title = readRuns(twoRow['title']);
             if (title.isNotEmpty) {
               final subtitle = readRuns(twoRow['subtitle']);
@@ -285,7 +295,8 @@ class YouTubeApiService {
       }
 
       visitTwoRow(contents);
-      return items.values.toList(growable: false);
+      return items.values.where((item) => !item.isBlockedByCatalogPolicy)
+          .toList(growable: false);
     }
 
     void visitShelves(Object? node) {
@@ -455,7 +466,8 @@ class YouTubeApiService {
           .map((r) => (r['text'] ?? '').toString())
           .join()
           .trim();
-      if (text.isNotEmpty && seenQueries.add(text.toLowerCase())) {
+      if (text.isNotEmpty && !AiCatalogPolicy.blocksCredit(text) &&
+          seenQueries.add(text.toLowerCase())) {
         queries.add(text);
       }
     }
@@ -497,7 +509,8 @@ class YouTubeApiService {
     final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
     for (final row in _renderers(data, 'playlistPanelVideoRenderer')) {
       final id = row['videoId'];
-      if (id is! String || !validId.hasMatch(id) || id == excludeId) continue;
+      if (id is! String || !validId.hasMatch(id) || id == excludeId ||
+          AiCatalogPolicy.recordDisclosure(id, row)) continue;
       final title = _firstRun(row['title']).trim();
       if (title.isEmpty) continue;
       final artist = _firstRun(row['longBylineText']).trim().isNotEmpty
@@ -532,7 +545,8 @@ class YouTubeApiService {
         tracks[item.videoId] = item;
       }
     }
-    return tracks.values.take(20).toList(growable: false);
+    return tracks.values.where((item) => !item.isBlockedByCatalogPolicy)
+        .take(20).toList(growable: false);
   }
 
   static List<CatalogEntry> parseEntries(Object? data, CatalogKind kind) {
@@ -555,8 +569,12 @@ class YouTubeApiService {
       final images = (row['thumbnail'] ?? row['thumbnailRenderer'])
           ?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'];
       final art = images is List && images.isNotEmpty ? images.last['url'] : null;
+      final artist = _browseCredits(runs).artist;
+      if (AiCatalogPolicy.blocksCredit(artist) ||
+          AiCatalogPolicy.blocksCredit(title) ||
+          AiCatalogPolicy.recordDisclosure('', row)) continue;
       entries[id] = CatalogEntry(kind: kind, id: id, name: title, subtitle: subtitle,
-        artwork: art is String ? art : '', artist: _browseCredits(runs).artist);
+        artwork: art is String ? art : '', artist: artist);
     }
     return entries.values.toList();
   }
@@ -595,7 +613,7 @@ class YouTubeApiService {
         artistId: artist && item.artistId.isEmpty ? entry.id : item.artistId,
       ).toSong());
     }
-    return (entry: entry, tracks: tracks, albums: albums);
+    return (entry: entry, tracks: tracks.where(AiCatalogPolicy.allowsSong).toList(), albums: albums);
   }
 
 
@@ -835,6 +853,7 @@ class YouTubeApiService {
               0,
               'text',
             ]);
+        if (AiCatalogPolicy.recordDisclosure(id, row)) return;
         final title = column(0);
         final artist = column(1);
         final flex = row['flexColumns'];
@@ -878,7 +897,8 @@ class YouTubeApiService {
     }
 
     visit(contents);
-    return tracks.values.toList(growable: false);
+    return tracks.values.where((item) => !item.isBlockedByCatalogPolicy)
+        .toList(growable: false);
   }
 
   Future<String> loadApiKey() async {

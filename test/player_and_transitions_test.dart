@@ -1047,6 +1047,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test('Blocked catalog songs cannot play or enter the queue', () async {
+    final player = PlayerManager();
+    const blocked = Song(
+      id: 'yt_PkMkRsfTH2k',
+      title: 'VALHALLA CALLING',
+      artist: 'Ragal Ironbull',
+      album: '',
+      imageUrl: '',
+      audioUrl: 'https://music.youtube.com/watch?v=PkMkRsfTH2k',
+      youtubeVideoId: 'PkMkRsfTH2k',
+      duration: Duration(minutes: 3),
+    );
+    final before = player.currentSong;
+    final queue = player.queue;
+    final loads = mediaLoads;
+    await player.playSong(blocked);
+    player.addToQueue(blocked);
+    player.playNextInQueue(blocked);
+    expect(player.currentSong, before);
+    expect(player.queue, queue);
+    expect(mediaLoads, loads);
+  });
+
   test('Signed-out Quick Picks seeks retain the player, stream and queue without a scan', () async {
     final player = PlayerManager();
     await YouTubeMusicAuth().signOut();

@@ -1,4 +1,5 @@
 import '../models/song.dart';
+import 'ai_catalog_policy.dart';
 import 'youtube_api_service.dart';
 
 /// Filters candidate recommendations at entry for Quick Picks,
@@ -11,14 +12,6 @@ class RecommendationFilter {
   static const Duration _minDuration = Duration(seconds: 30);
   static const Duration _extendedTrackThreshold = Duration(minutes: 12);
   static const Duration _maxDuration = Duration(minutes: 45);
-
-  // Reported recordings should not enter automatic recommendations.
-  // The same title by a different performer remains eligible.
-  static const _excludedRecordingIds = {'PkMkRsfTH2k', 'BH9IOx6xPgE'};
-  static final _excludedArtistCredit = RegExp(
-    r'\bragal\s+ironbull\b',
-    caseSensitive: false,
-  );
 
   static final RegExp _vevoChannelRegex = RegExp(
     r'vevo$',
@@ -62,7 +55,7 @@ class RecommendationFilter {
 
   static bool isEligibleVideo(YouTubeVideoItem item) {
     if (item.videoId.trim().isEmpty || item.title.trim().isEmpty ||
-        _excludedRecordingIds.contains(item.videoId)) {
+        item.isBlockedByCatalogPolicy) {
       return false;
     }
     return _isEligibleCandidate(
@@ -104,7 +97,7 @@ class RecommendationFilter {
   }
 
   static bool isEligibleSong(Song song) {
-    if (song.isLiveRadio || _excludedRecordingIds.contains(song.youtubeVideoId)) {
+    if (song.isLiveRadio || !AiCatalogPolicy.allowsSong(song)) {
       return false;
     }
     if (song.id.trim().isEmpty || song.title.trim().isEmpty) {
@@ -138,8 +131,7 @@ class RecommendationFilter {
     if (duration >= _maxDuration) {
       return false;
     }
-    if (_excludedArtistCredit.hasMatch(channelTitle) ||
-        _excludedCueRegex.hasMatch(title) || _excludedCueRegex.hasMatch(channelTitle)) {
+    if (_excludedCueRegex.hasMatch(title) || _excludedCueRegex.hasMatch(channelTitle)) {
       return false;
     }
 

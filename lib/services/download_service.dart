@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
+import 'ai_catalog_policy.dart';
 import 'audio_sources.dart';
 import 'catalog_audio_download.dart';
 import 'diagnostics.dart';
@@ -60,13 +61,15 @@ class DownloadService extends ChangeNotifier {
 
   bool canDownload(Song song) {
     return supported &&
+        AiCatalogPolicy.allowsSong(song) &&
         !song.isLiveRadio &&
         !song.isYouTube &&
         _canDownloadUri(Uri.tryParse(song.audioUrl));
   }
 
   bool canSaveTrack(Song song) =>
-      supported && (song.isYouTubeMusic || canDownload(song));
+      supported && AiCatalogPolicy.allowsSong(song) &&
+      (song.isYouTubeMusic || canDownload(song));
 
   bool _canDownloadUri(Uri? uri) {
     final host = uri?.host.toLowerCase() ?? '';
@@ -79,7 +82,7 @@ class DownloadService extends ChangeNotifier {
         );
   }
 
-  List<Song> get downloads => List.unmodifiable(_downloads.values);
+  List<Song> get downloads => List.unmodifiable(_downloads.values.where(AiCatalogPolicy.allowsSong));
 
   bool isDownloaded(Song song) => _downloads.containsKey(song.id);
   bool isDownloading(Song song) => _inProgress.containsKey(song.id);
@@ -301,7 +304,9 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<bool> downloadMusicTrack(Song song) async {
-    if (!supported || !song.isYouTubeMusic) return false;
+    if (!supported || !song.isYouTubeMusic || !AiCatalogPolicy.allowsSong(song)) {
+      return false;
+    }
     final sources = AudioSources.instance;
     await sources.ready;
     return _download(song, (dir) async {

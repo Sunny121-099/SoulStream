@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
+import 'package:soulstream/services/ai_catalog_policy.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/player_title.dart';
 
@@ -33,6 +34,42 @@ void main() {
     expect(saved.artistId,'UC123');
     expect(saved.albumId,'MPRE123');
     expect(Song.fromJson({}).artistId,isEmpty);
+  });
+
+  test('AI catalog policy covers results, suggestions and playlist rows', () {
+    const blocked = YouTubeVideoItem(videoId: 'PkMkRsfTH2k',
+        title: 'Valhalla Calling', channelTitle: 'Ragal Ironbull', thumbnailUrl: '');
+    const original = YouTubeVideoItem(videoId: 'valid_song1',
+        title: 'Valhalla Calling', channelTitle: 'Miracle of Sound', thumbnailUrl: '');
+    expect(const YouTubeSearchResult(items: [blocked, original]).items, [original]);
+    expect(const YouTubeSuggestionsResult(tracks: [blocked, original]).tracks,
+        [original]);
+    Map<String, Object> row(YouTubeVideoItem item, {String? badge}) => {
+      'musicResponsiveListItemRenderer': {
+        'playlistItemData': {'videoId': item.videoId},
+        if (badge != null) 'badges': [{'label': badge}],
+        'flexColumns': [
+          for (final name in [item.title, item.channelTitle])
+            {'musicResponsiveListItemFlexColumnRenderer':
+                {'text': {'runs': [{'text': name}]}}},
+        ],
+      },
+    };
+    const disclosed = YouTubeVideoItem(videoId: 'flagged0001',
+        title: 'Other song', channelTitle: 'Artist', thumbnailUrl: '');
+    final playlist = YouTubeApiService.parseCatalogTracks(
+      [row(blocked), row(disclosed, badge: 'AI-generated content'), row(original)],
+      fromPlaylist: true,
+    );
+    expect(playlist.map((item) => item.videoId), [original.videoId]);
+    expect(const YouTubeSearchResult(items: [disclosed]).items, isEmpty);
+    expect(AiCatalogPolicy.allowsSong(blocked.toSong()), isFalse);
+    expect(AiCatalogPolicy.allowsSong(original.toSong()), isTrue);
+    expect(AiCatalogPolicy.allowsSong(const Song(
+      id: 'personal', title: 'AI-generated demo', artist: 'Local artist',
+      album: '', imageUrl: '', audioUrl: 'content://media/external/audio/1',
+      duration: Duration.zero,
+    )), isTrue);
   });
 
   testWidgets('Only long titles move and reduced motion is respected', (tester) async {

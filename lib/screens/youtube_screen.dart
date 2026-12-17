@@ -217,6 +217,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     if (requested != null && requested.isYouTube && mounted) {
       _playerManager.clearYouTubeRequest();
       final item = YouTubeVideoItem.fromSong(requested);
+      if (item.isBlockedByCatalogPolicy) return;
       if (!_results.any((e) => e.videoId == item.videoId)) {
         setState(() => _results = [item, ..._results]);
       }
@@ -236,6 +237,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     YouTubeVideoItem item, {
     bool recordInHistory = true,
   }) async {
+    if (item.isBlockedByCatalogPolicy) return;
     if (_playerManager.isPlaying) {
       await _playerManager.togglePlayPause();
     }

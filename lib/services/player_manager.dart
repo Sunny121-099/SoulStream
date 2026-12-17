@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
 import '../models/playback_origin.dart';
+import 'ai_catalog_policy.dart';
 import 'app_preferences.dart';
 import 'artwork_palette.dart';
 import 'audio_sources.dart';
@@ -227,7 +228,7 @@ class PlayerManager extends ChangeNotifier {
   Song? get requestedYouTubeSong => _requestedYouTubeSong;
 
   List<Song> _favorites = [];
-  List<Song> get favorites => List.unmodifiable(_favorites);
+  List<Song> get favorites => List.unmodifiable(_favorites.where(AiCatalogPolicy.allowsSong));
 
   bool _personalizedRecommendations = true;
   bool get personalizedRecommendations => _personalizedRecommendations;
@@ -240,16 +241,21 @@ class PlayerManager extends ChangeNotifier {
   }
 
   List<Song> _history = [];
-  List<Song> get history => List.unmodifiable(_history);
+  List<Song> get history => List.unmodifiable(_history.where(AiCatalogPolicy.allowsSong));
 
   List<UserPlaylist> _playlists = [];
-  List<UserPlaylist> get playlists => List.unmodifiable(_playlists);
+  List<UserPlaylist> get playlists => List.unmodifiable(_playlists.map((playlist) {
+        final songs = playlist.songs.where(AiCatalogPolicy.allowsSong).toList();
+        return songs.length == playlist.songs.length
+            ? playlist : playlist.copyWith(songs: songs);
+      }));
 
   List<YouTubePlaylist> _ytmPlaylists = [];
   List<YouTubePlaylist> get ytmPlaylists => List.unmodifiable(_ytmPlaylists);
 
   List<Song> _recentSearchPlays = [];
-  List<Song> get recentSearchPlays => List.unmodifiable(_recentSearchPlays);
+  List<Song> get recentSearchPlays =>
+      List.unmodifiable(_recentSearchPlays.where(AiCatalogPolicy.allowsSong));
 
   final Map<String, int> _playCounts = {};
 
@@ -259,7 +265,7 @@ class PlayerManager extends ChangeNotifier {
   List<Song> get mostPlayedLovedSongs {
     final seen = <String>{};
     final pool = <Song>[
-      for (final song in [..._history, ..._favorites])
+      for (final song in [...history, ...favorites])
         if (song.isYouTubeMusic && seen.add(song.id)) song,
     ];
     pool.sort((a, b) {
@@ -941,38 +947,45 @@ class PlayerManager extends ChangeNotifier {
         try {
           final data = jsonDecode(lastPlayedStr) as Map<String, dynamic>;
           final song = Song.fromJson(data['song']);
-          final duration =
-              Duration(milliseconds: (data['duration'] as num?)?.toInt() ?? 0);
-          final position =
-              Duration(milliseconds: (data['position'] as num?)?.toInt() ?? 0);
-          _currentSong = song;
-          artwork.select(song);
-          _duration = duration > Duration.zero ? duration : song.duration;
-          _resumePosition = _validResumePosition(song, position);
-          _position.value = _resumePosition!;
-          final savedQueue = data['queue'];
-          if (savedQueue is List) {
-            for (final item in savedQueue.whereType<Map<String, dynamic>>()) {
-              try {
-                _queue.add(Song.fromJson(item));
-              } catch (_) {}
+          if (AiCatalogPolicy.allowsSong(song)) {
+            final duration =
+                Duration(milliseconds: (data['duration'] as num?)?.toInt() ?? 0);
+            final position =
+                Duration(milliseconds: (data['position'] as num?)?.toInt() ?? 0);
+            _currentSong = song;
+            artwork.select(song);
+            _duration = duration > Duration.zero ? duration : song.duration;
+            _resumePosition = _validResumePosition(song, position);
+            _position.value = _resumePosition!;
+            final savedQueue = data['queue'];
+            if (savedQueue is List) {
+              for (final item in savedQueue.whereType<Map<String, dynamic>>()) {
+                try {
+                  final restored = Song.fromJson(item);
+                  if (AiCatalogPolicy.allowsSong(restored)) _queue.add(restored);
+                } catch (_) {}
+              }
             }
-          }
-          _currentIndex = _queue.indexWhere((item) => _matchesSong(item, song));
-          if (_currentIndex < 0) {
-            _queue.insert(0, song);
-            _currentIndex = 0;
-          }
-          _queueTitle =
-              data['queueTitle'] is String ? data['queueTitle'] : 'Up next';
-          _origin = PlaybackOrigin.read(data['origin']);
-          if (data['playedOrder'] case final List history) {
-            for (final index in history.whereType<int>()) {
-              if (index >= 0 && index < _queue.length) _playedOrder.add(_queue[index]);
+            _currentIndex = _queue.indexWhere((item) => _matchesSong(item, song));
+            if (_currentIndex < 0) {
+              _queue.insert(0, song);
+              _currentIndex = 0;
             }
+            _queueTitle =
+                data['queueTitle'] is String ? data['queueTitle'] : 'Up next';
+            _origin = PlaybackOrigin.read(data['origin']);
+            if (data['playedOrder'] case final List history) {
+              for (final index in history.whereType<int>()) {
+                if (savedQueue is List && index >= 0 && index < savedQueue.length &&
+                    savedQueue[index] is Map<String, dynamic>) {
+                  final prior = Song.fromJson(savedQueue[index] as Map<String, dynamic>);
+                  if (AiCatalogPolicy.allowsSong(prior)) _playedOrder.add(prior);
+                }
+              }
+            }
+
+            notifyListeners();
           }
-   
-          notifyListeners();
         } catch (_) {}
       }
 
@@ -1136,6 +1149,7 @@ class PlayerManager extends ChangeNotifier {
   final _likeWrites = <String, Future<void>>{};
 
   void toggleFavorite(Song song) {
+    if (!AiCatalogPolicy.allowsSong(song)) return;
     final bool nowLiked;
     if (isFavorite(song)) {
       _favorites.removeWhere((item) => _matchesSong(item, song));
@@ -1267,6 +1281,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void addSongToPlaylist(String playlistId, Song song) {
+    if (!AiCatalogPolicy.allowsSong(song)) return;
     final idx = _playlists.indexWhere((p) => p.id == playlistId);
     if (idx == -1) return;
     final pl = _playlists[idx];
@@ -1286,7 +1301,10 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<bool> addSongToYouTubePlaylist(String ytPlaylistId, Song song) async {
-    if (!song.isYouTubeMusic || !YouTubeMusicAuth().isSignedIn) return false;
+    if (!AiCatalogPolicy.allowsSong(song) ||
+        !song.isYouTubeMusic || !YouTubeMusicAuth().isSignedIn) {
+      return false;
+    }
     return _youtube.editYouTubePlaylist(
       playlistId: ytPlaylistId,
       videoId: song.youtubeVideoId,
@@ -1315,6 +1333,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void playNextInQueue(Song song) {
+    if (!AiCatalogPolicy.allowsSong(song)) return;
     if (_queue.isEmpty) {
       playSong(song);
       return;
@@ -1326,6 +1345,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void addToQueue(Song song) {
+    if (!AiCatalogPolicy.allowsSong(song)) return;
     if (_queue.isEmpty) {
       playSong(song);
       return;
@@ -1753,6 +1773,10 @@ class PlayerManager extends ChangeNotifier {
     bool steppingBack = false,
     bool startPlaying = true,
   }) async {
+    if (!AiCatalogPolicy.allowsSong(song)) return;
+    if (queue != null && queue.any((item) => !AiCatalogPolicy.allowsSong(item))) {
+      queue = queue.where(AiCatalogPolicy.allowsSong).toList();
+    }
     final startPosition = startAt ??
         (!_hasLoadedTrack && isCurrentSong(song) ? _resumePosition : null);
     if (!crossfadeIncoming) {
