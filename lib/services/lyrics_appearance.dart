@@ -23,9 +23,11 @@ class LyricsAppearance extends ValueNotifier<LyricsStyle> {
   static final instance = LyricsAppearance._();
   static const _key = 'lyrics_appearance_v1';
   late final Future<void> _ready;
+  bool _userChanged = false;
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    if (_userChanged) return;
     value = LyricsStyle.values
             .where((style) => style.name == prefs.getString(_key))
             .firstOrNull ??
@@ -33,8 +35,9 @@ class LyricsAppearance extends ValueNotifier<LyricsStyle> {
   }
 
   Future<void> setStyle(LyricsStyle style) async {
-    await _ready;
+    _userChanged = true;
     value = style;
+    await _ready;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, style.name);
   }
