@@ -15,4 +15,8 @@ adb push "$work/probe.jar" /data/local/tmp/retained.jar
 adb shell chmod 444 /data/local/tmp/retained.jar
 apk="$(adb shell pm path "$1" | tr -d '\r' | sed -n '1s/^package://p')"
 test -n "$apk"
-adb shell dalvikvm -cp "/data/local/tmp/retained.jar:$apk" com.soulstream.audio.BackBufferProbe
+# Media3 reads android.os.Build. app_process registers Android framework JNI
+# before invoking the probe, unlike a bare dalvikvm invocation.
+result="$(adb shell "CLASSPATH='/data/local/tmp/retained.jar:$apk' app_process /system/bin com.soulstream.audio.BackBufferProbe")"
+printf '%s\n' "$result"
+grep -q 'Media3 sample queue passed:' <<< "$result"
