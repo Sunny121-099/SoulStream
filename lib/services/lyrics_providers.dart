@@ -58,19 +58,89 @@ class _LyricsSources {
     return text.isEmpty ? null : jsonDecode(text);
   }
 
+  static final _artists = RegExp(r',| & | feat\.? |、|;| featuring | / ', caseSensitive: false);
+  static final _edit = RegExp(
+    r'\b(live|remix|mix|cover|acoustic|instrumental|karaoke|reprise|demo|remaster(?:ed)?|sped up|slowed|radio edit|version|unplugged)\b',
+    caseSensitive: false,
+  );
+  static final _soundtrack = RegExp(r'[\(\[]\s*(?:from\b|movie\b)\s*:?\s*([^\)\]]+)[\)\]]', caseSensitive: false);
+
   String _clean(String value) => value.toLowerCase()
-      .replaceAll(RegExp(r'\s*[\(\[]\s*(?:from\b|movie\b|official\b|feat\b|original motion picture)[^\)\]]*[\)\]]'), '')
       .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]', unicode: true), '');
 
-  String get primary => track.artist.split(RegExp(r',| & | feat\.? |、|;', caseSensitive: false)).first.trim();
+  String _title(String value) => _clean(value.replaceAllMapped(
+      RegExp(r'\s*[\(\[]\s*(?:from\b|movie\b|official\b|feat\b|original motion picture)[^\)\]]*[\)\]]', caseSensitive: false),
+      (m) => _edit.hasMatch(m[0]!) ? m[0]! : ''));
 
-  // Do not accept a search engine's first result without checking the recording.
-  bool _matches(dynamic title, dynamic artist, dynamic length) {
-    if (title is! String || artist is! String || _clean(title) != _clean(track.title)) return false;
-    final singer = _clean(primary);
-    if (singer.isEmpty || !_clean(artist).contains(singer)) return false;
-    final seconds = double.tryParse('$length') ?? 0;
-    return track.seconds == 0 || seconds == 0 || (track.seconds - seconds).abs() <= 4;
+  String get primary => track.artist.split(_artists).first.trim();
+
+  // Search endpoints must identify their result. Exact lookup endpoints can
+  // return only a document. Never manufacture evidence from the query.
+  LyricsMatch? _match(Map row, {bool search = false, bool byVideo = false}) {
+    final video = row['videoId'] ?? row['video_id'] ?? row['youtubeVideoId'];
+    if (video != null && video != '' && track.videoId.isNotEmpty && video != track.videoId) {
+      return null;
+    }
+    final exactVideo = track.videoId.isNotEmpty && (byVideo || video == track.videoId);
+    final title = row['track_name'] ?? row['trackName'] ?? row['title'] ?? row['song'] ?? row['track'];
+    final artist = row['artist_name'] ?? row['artistName'] ?? row['artist'] ?? row['singer'];
+    final album = row['album_name'] ?? row['albumName'] ?? row['album'];
+    final named = title is String && artist is String;
+    if (search && !named && !exactVideo) return null;
+    if (title != null) {
+      if (title is! String || _title(title).isEmpty || _title(title) != _title(track.title)) return null;
+      final expected = _soundtrack.firstMatch(track.title)?[1];
+      final actual = _soundtrack.firstMatch(title)?[1];
+      if (expected != null && actual != null && _clean(expected) != _clean(actual)) return null;
+    }
+    if (artist != null) {
+      if (artist is! String || _clean(primary).isEmpty ||
+          !artist.split(_artists).map(_clean).contains(_clean(primary))) return null;
+    }
+    if (album is String && album.isNotEmpty && track.album.isNotEmpty &&
+        _title(album) != _title(track.album)) return null;
+    if (row['version'] case final String version) {
+      if (_edit.hasMatch(version) && !_clean(track.title).contains(_clean(version))) return null;
+    }
+    final raw = row['durationMs'] ?? row['duration_ms'] ?? row['duration'];
+    final length = double.tryParse('$raw') ?? 0;
+    if (!length.isFinite || length < 0) return null;
+    final seconds = row['durationMs'] != null || row['duration_ms'] != null || length > 10000
+        ? length / 1000 : length;
+    final known = seconds > 0 && track.seconds > 0;
+    final difference = (track.seconds - seconds).abs();
+    if (known && difference > 4) return null;
+    if (exactVideo || (named && known && difference <= 1.5)) return LyricsMatch.recording;
+    if (named) return LyricsMatch.metadata;
+    if (_edit.hasMatch(track.title) && title == null) return null;
+    return LyricsMatch.query;
+  }
+
+  LyricsMatch? _documentMatch(Map data) {
+    final outer = _match(data);
+    if (outer == null) return null;
+    final metadata = data['metadata'] ?? data['trackInfo'];
+    if (metadata is! Map) return outer;
+    final inner = _match(metadata);
+    if (inner == null) return null;
+    return inner.index > outer.index ? inner : outer;
+  }
+
+  List<({Map row, LyricsMatch match})> _ranked(List entries, {bool search = true}) {
+    final candidates = [
+      for (final row in entries.whereType<Map>())
+        if (_match(row, search: search) case final match?) (row: row, match: match),
+    ];
+    candidates.sort((a, b) {
+      final identity = b.match.index.compareTo(a.match.index);
+      if (identity != 0) return identity;
+      final wordsA = a.row['timing_type'] == 'word';
+      final wordsB = b.row['timing_type'] == 'word';
+      if (wordsA != wordsB) return wordsA ? -1 : 1;
+      num delta(Map row) => (track.seconds - (double.tryParse('${row['duration']}') ?? 0)).abs();
+      return delta(a.row).compareTo(delta(b.row));
+    });
+    return candidates;
   }
 
   Future<LyricsResult> _recording(bool binimum) async {
@@ -79,18 +149,8 @@ class _LyricsSources {
         : await _json(red, '/search.json', {'q': '${track.title} $primary'});
     final entries = response?[binimum ? 'results' : 'hits'];
     if (entries is! List) return empty;
-    final matches = entries.whereType<Map>().where((row) {
-      return _matches(row['track_name'] ?? row['title'] ?? (binimum ? track.title : null),
-          row['artist_name'] ?? row['artist'] ?? (binimum ? track.artist : null),
-          row['duration']);
-    }).toList();
-    double score(Map row) {
-      final duration = double.tryParse('${row['duration']}') ?? 0;
-      return (row['timing_type'] == 'word' ? 0.0 : 10.0) +
-          (duration > 0 && track.seconds > 0 ? (track.seconds - duration).abs() : 5.0);
-    }
-    matches.sort((a,b) => score(a).compareTo(score(b)));
-    for (final row in matches.take(2)) {
+    for (final candidate in _ranked(entries, search: !binimum).take(2)) {
+      final row = candidate.row;
       final id = '${row['isrc'] ?? ''}';
       final url = RegExp(r'^[a-zA-Z0-9]{12}$').hasMatch(id)
           ? Uri.https(red, '/s/$id.ttml')
@@ -102,7 +162,7 @@ class _LyricsSources {
       final parsed = LyricsFormats.ttml(await _read(url));
       if (!parsed.isEmpty) {
         return parsed.attributed(binimum ? LyricsProvider.biniLyrics : LyricsProvider.lrcRed,
-          url: Uri.https(red, '/'));
+          confidence: candidate.match, url: url.host == red ? Uri.https(red, '/') : null);
       }
     }
     return empty;
@@ -116,9 +176,13 @@ class _LyricsSources {
           if (track.seconds > 0) 'd': track.seconds.toString(),
         });
     if (data is! Map) return empty;
+    final match = _documentMatch(data);
+    if (match == null) return empty;
     final input = data['ttml'] ?? data['lyrics'] ?? data['qrc'];
     if (input is! String) return empty;
-    return karaoke ? LyricsFormats.qrc(input) : LyricsFormats.ttml(input);
+    final result = karaoke ? LyricsFormats.qrc(input) : LyricsFormats.ttml(input);
+    return result.attributed(karaoke ? LyricsProvider.portato : LyricsProvider.betterLyrics,
+        confidence: match);
   }
 
   Future<LyricsResult> _plus() async {
@@ -128,8 +192,11 @@ class _LyricsSources {
         final data = await _json(host, '/v2/lyrics/get', {
           'title': track.title, 'artist': track.artist, ...details,
         }, timeout: 1250);
+        if (data is! Map) continue;
+        final match = _documentMatch(data);
+        if (match == null) continue;
         final result = LyricsService.parseLyricsPlus(data);
-        if (!result.isEmpty) return result;
+        if (!result.isEmpty) return result.attributed(LyricsProvider.lyricsPlus, confidence: match);
       } catch (_) {
         // Continue with the next community mirror.
       }
@@ -145,12 +212,14 @@ class _LyricsSources {
       final response = await _json(unison, '/lyrics', query);
       final data = response?['data'];
       if (data is! Map || data['hidden'] == true || data['lyrics'] is! String) continue;
+      final match = _match(data, byVideo: query.containsKey('v'));
+      if (match == null) continue;
       final result = LyricsFormats.document(data['lyrics'], allowPlain: data['format'] == 'plain');
       if (result.isEmpty) continue;
       final id = data['videoId'] ?? track.videoId;
       final curator = data['submitter'];
       final key = curator?['keyId'];
-      return result.attributed(LyricsProvider.unison,
+      return result.attributed(LyricsProvider.unison, confidence: match,
           by: curator?['displayName']?.toString(),
           author: key == null ? null : Uri.https(unison, '/curator/$key'),
           url: Uri.https(unison, id == '' ? '/' : '/song/$id'));
@@ -199,20 +268,17 @@ class _LyricsSources {
         {...common, 'man': 'yes', 'keyword': '${track.title} $primary'});
     final entries = response?['candidates'];
     if (entries is! List) return empty;
-    for (final row in entries.whereType<Map>()) {
-      final ms = double.tryParse('${row['duration']}') ?? 0;
-      if (!_matches(row['song'], row['singer'], ms > 10000 ? ms / 1000 : ms) ||
-          row['id'] == null || row['accesskey'] == null) {
-        continue;
-      }
+    for (final candidate in _ranked(entries).take(2)) {
+      final row = candidate.row;
+      if (row['id'] == null || row['accesskey'] == null) continue;
       final data = await _json(host, '/download', {
         ...common, 'fmt': 'lrc', 'charset': 'utf8',
         'id': '${row['id']}', 'accesskey': '${row['accesskey']}',
       });
       if (data?['content'] is String) {
-        return LyricsFormats.document(utf8.decode(base64Decode(data['content'])));
+        final parsed = LyricsFormats.document(utf8.decode(base64Decode(data['content'])));
+        if (!parsed.isEmpty) return parsed.attributed(LyricsProvider.kugou, confidence: candidate.match);
       }
-      break;
     }
     return empty;
   }
@@ -224,21 +290,20 @@ class _LyricsSources {
       ...query, if (track.album.isNotEmpty) 'album_name': track.album,
       if (track.seconds > 0) 'duration': track.seconds.toString(),
     });
-    LyricsResult read(Map data) {
-      if (!_matches(data['trackName'] ?? track.title, data['artistName'] ?? track.artist,
-          data['duration'])) {
-        return empty;
-      }
-      return LyricsFormats._result(LyricsService.parseLrc(data['syncedLyrics'] ?? ''));
-    }
+    LyricsResult read(Map data, LyricsMatch match) =>
+        LyricsFormats._result(LyricsService.parseLrc(data['syncedLyrics'] ?? ''))
+            .attributed(LyricsProvider.lrclib, confidence: match);
     if (exact is Map) {
-      final parsed = read(exact);
-      if (!parsed.isEmpty) return parsed;
+      final match = _match(exact);
+      if (match != null) {
+        final parsed = read(exact, match);
+        if (!parsed.isEmpty) return parsed;
+      }
     }
     final matches = await _json(host, '/api/search', {'track_name': track.title, 'artist_name': primary});
     if (matches is List) {
-      for (final m in matches.whereType<Map>()) {
-        final parsed = read(m);
+      for (final entry in _ranked(matches)) {
+        final parsed = read(entry.row, entry.match);
         if (!parsed.isEmpty) return parsed;
       }
     }
@@ -254,13 +319,15 @@ class _LyricsSources {
       if (section['hits'] is! List) continue;
       for (final hit in (section['hits'] as List).whereType<Map>()) {
         final row = hit['result'];
-        if (row is! Map || !_matches(row['title'], row['primary_artist']?['name'], null)) continue;
+        if (row is! Map) continue;
+        final match = _match({'title': row['title'], 'artist': row['primary_artist']?['name']}, search: true);
+        if (match == null) continue;
         final uri = Uri.tryParse('${row['url']}');
         if (uri == null || uri.scheme != 'https' || uri.host != host || uri.port != 443 ||
             uri.userInfo.isNotEmpty || !uri.path.endsWith('-lyrics')) {
           continue;
         }
-        return LyricsFormats.genius(await _read(uri)).attributed(LyricsProvider.genius, url: uri);
+        return LyricsFormats.genius(await _read(uri)).attributed(LyricsProvider.genius, confidence: match, url: uri);
       }
     }
     return empty;

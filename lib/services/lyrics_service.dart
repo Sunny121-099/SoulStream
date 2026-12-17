@@ -153,6 +153,14 @@ class LyricLine {
   final String text;
   final List<LyricWord> words;
 
+  bool get hasWordTiming {
+    if (words.length < 2 || words.first.timestamp < timestamp) return false;
+    for (var i = 1; i < words.length; i++) {
+      if (words[i].timestamp < words[i - 1].timestamp) return false;
+    }
+    return words.last.timestamp > words.first.timestamp;
+  }
+
   const LyricLine({
     required this.timestamp,
     required this.text,
@@ -160,7 +168,11 @@ class LyricLine {
   });
 }
 
+/// Evidence returned by the provider, independent of the timing format.
+enum LyricsMatch { query, metadata, recording }
+
 class LyricsResult {
+  final LyricsMatch match;
   final List<LyricLine> syncedLines;
   final String plainLyrics;
   final bool isSynced;
@@ -169,19 +181,34 @@ class LyricsResult {
   final Uri? link;
   final Uri? authorLink;
 
-  bool get hasWords => syncedLines.any((line) => line.words.length > 1);
-  LyricsResult attributed(LyricsProvider source, {String? by, Uri? url, Uri? author}) =>
+  // These two catalogues require links where their lyrics are displayed.
+  // BiniLyrics can resolve its documents directly through lrc.red.
+  String get creditLabel => switch (link?.host) {
+    'lrc.red' => 'lrc.red',
+    'unison.betterlyrics.org' => 'Lyrics from Unison',
+    _ => '',
+  };
+  bool get needsCredit => creditLabel.isNotEmpty;
+
+  bool get hasWords => syncedLines.any((line) => line.hasWordTiming);
+  int get _rank => match.index * 3 + (hasWords ? 2 : isSynced ? 1 : 0);
+
+  LyricsResult attributed(LyricsProvider source, {
+    String? by, Uri? url, Uri? author, LyricsMatch? confidence,
+  }) =>
       LyricsResult(
         syncedLines: syncedLines,
         plainLyrics: plainLyrics,
         isSynced: isSynced,
         provider: source,
+        match: confidence ?? match,
         credit: by ?? credit,
         link: url ?? link,
         authorLink: author ?? authorLink,
       );
 
   const LyricsResult({
+    this.match = LyricsMatch.query,
     this.syncedLines = const [],
     this.plainLyrics = '',
     this.isSynced = false,
@@ -204,7 +231,7 @@ class LyricsService {
   final http.Client? client;
   final CaptionLookup? captions;
   final MusicLookup? music;
-  static final _cache = <(_Track, LyricsProvider?), LyricsResult>{};
+  static final _cache = <(_Track, LyricsProvider?, bool), LyricsResult>{};
   static int _revision = 0;
   int _request = 0;
   http.Client? _active;
@@ -228,6 +255,7 @@ class LyricsService {
     String videoId = '',
     LyricsProvider? only,
     bool refresh = false,
+    bool rankByRecording = false,
   }) async {
     cancel();
     final track = (
@@ -237,7 +265,7 @@ class LyricsService {
       seconds: (duration.inMilliseconds / 1000).round(),
       videoId: RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId) ? videoId : '',
     );
-    final key = (track, only);
+    final key = (track, only, rankByRecording);
     final config = LyricsSourcesConfig.instance;
     final eligible = config.order.where((p) {
       if (!config.isEnabled(p) || (only != null && p != only)) return false;
@@ -254,11 +282,22 @@ class LyricsService {
     final revision = _revision;
     final local = client ?? (_active = http.Client());
     final sources = _LyricsSources(local, track, captions, music);
-    final preferWords = config.prioritizeSyllable;
+    final preferWords = rankByRecording || config.prioritizeSyllable;
     Future<LyricsResult> lookup(LyricsProvider source) async {
       try {
         final result = await sources.get(source).timeout(const Duration(seconds: 4));
-        return result.attributed(source);
+        if (result.isEmpty) return const LyricsResult();
+        if (track.seconds > 0 && result.syncedLines.isNotEmpty) {
+          final limit = Duration(seconds: track.seconds + 1);
+          if (result.syncedLines.last.timestamp > limit ||
+              result.syncedLines.any((l) => l.words.any((w) => w.timestamp > limit))) {
+            return const LyricsResult();
+          }
+        }
+        final exactVideo = source == LyricsProvider.youtubeCaptions ||
+            source == LyricsProvider.youtubeMusic;
+        return result.attributed(source,
+            confidence: exactVideo ? LyricsMatch.recording : result.match);
       } catch (_) {
         // A missing track, malformed document or unavailable mirror is a miss.
         return const LyricsResult();
@@ -274,28 +313,38 @@ class LyricsService {
     }
 
     try {
-      // Look ahead by at most two sources. Consume them in the user's order,
-      // independent of network speed. A plain fallback cannot outrank sync.
-      final pending = <LyricsProvider, Future<LyricsResult>>{};
+      // Limit parallel reads and break ties in configured order, never by
+      // response speed. A weaker karaoke match cannot mask an exact video.
       var best = const LyricsResult();
-      for (final p in eligible) {
-        if (id != _request) return const LyricsResult();
-        if (best.isSynced && !_wordSource(p)) continue;
-        if (!best.isEmpty && p == LyricsProvider.genius) continue;
+      final pending = <LyricsProvider, Future<LyricsResult>>{};
+      bool useful(LyricsProvider p) {
+        if (p == LyricsProvider.genius) return best.isEmpty;
+        return best.match != LyricsMatch.recording || !best.isSynced || _wordSource(p);
+      }
+
+      for (var i = 0; i < eligible.length; i++) {
+        if (id != _request || revision != _revision) return const LyricsResult();
+        final p = eligible[i];
+        if (!useful(p)) {
+          pending.remove(p);
+          continue;
+        }
         pending.putIfAbsent(p, () => lookup(p));
-        if (preferWords && p != LyricsProvider.genius) {
-          for (final next in eligible.skip(eligible.indexOf(p) + 1)) {
-            if (pending.length >= 3 || next == LyricsProvider.genius) break;
-            if (!best.isSynced || _wordSource(next)) {
+        if (preferWords) {
+          for (final next in eligible.skip(i + 1)) {
+            if (pending.length >= 3) break;
+            if (next != LyricsProvider.genius && useful(next)) {
               pending.putIfAbsent(next, () => lookup(next));
             }
           }
         }
         final result = await pending.remove(p)!;
-        if (id != _request) return const LyricsResult();
+        if (id != _request || revision != _revision) return const LyricsResult();
         if (result.isEmpty) continue;
-        if (!preferWords || result.hasWords) return remember(result);
-        if (best.isEmpty || (!best.isSynced && result.isSynced)) best = result;
+        if (!preferWords || (result.match == LyricsMatch.recording && result.hasWords)) {
+          return remember(result);
+        }
+        if (best.isEmpty || result._rank > best._rank) best = result;
       }
       return remember(best);
     } finally {

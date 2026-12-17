@@ -2115,39 +2115,24 @@ class PlayerManager extends ChangeNotifier {
     }
   }
 
-  Future<bool> reloadLyrics(LyricsProvider? source) async {
-    final song = _currentSong;
-    if (song == null || song.isLiveRadio || song.isAsset) return false;
-    _isLoadingLyrics = true;
-    notifyListeners();
-    return _loadLyrics(song, only: source, refresh: true);
-  }
-
-  Future<bool> _loadLyrics(Song song,
-      {LyricsProvider? only, bool refresh = false}) async {
+  Future<void> _loadLyrics(Song song) async {
     final request = ++_lyricsRequest;
     if (song.isLiveRadio || song.isAsset) {
       _lyricsService.cancel();
-      return false;
+      return;
     }
     final fetched = await _lyricsService.fetchLyrics(
       title: song.title,
       artist: song.artist,
       album: song.album,
-      duration: song.duration > Duration.zero ? song.duration : _duration,
+      duration: _duration > Duration.zero ? _duration : song.duration,
       videoId: song.youtubeVideoId,
-      only: only,
-      refresh: refresh,
+      rankByRecording: true,
     );
-    if (request != _lyricsRequest ||
-        _currentSong == null ||
-        !_matchesSong(_currentSong!, song)) {
-      return false;
-    }
-    if (!refresh || !fetched.isEmpty) _lyrics = fetched;
+    if (request != _lyricsRequest || !identical(_currentSong, song)) return;
+    _lyrics = fetched;
     _isLoadingLyrics = false;
     notifyListeners();
-    return !fetched.isEmpty;
   }
 
   Future<void> togglePlayPause() async {
@@ -2281,6 +2266,8 @@ class PlayerManager extends ChangeNotifier {
     if (!keepSelection) {
       _lyricsRequest++;
       _lyricsService.cancel();
+      _lyrics = const LyricsResult();
+      _isLoadingLyrics = false;
       _currentSong = null;
       _queue = [];
       _playedOrder.clear();

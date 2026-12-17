@@ -58,8 +58,29 @@ class _PlayerScreenState extends State<PlayerScreen>
   Animation<double>? _snapAnimation;
   bool _showLyrics = false;
   int _lastScrolledLine = -1;
+  LyricsStyle? _lastScrolledStyle;
+  LyricsResult? _lastLyrics;
   double _dragOffset = 0.0;
-  final _scrub = ValueNotifier<({String id, Duration at})?>(null);
+  final _scrub = ValueNotifier<({Song song, Duration at})?>(null);
+  int _seekRevision = 0;
+
+  void _preview(Song song, double? ms) {
+    _seekRevision++;
+    _scrub.value = ms == null ? null : (song: song, at: Duration(milliseconds: ms.round()));
+  }
+
+  Future<void> _seek(PlayerManager player, Song song, double ms) async {
+    if (!identical(player.currentSong, song)) return;
+    // Retain the preview until the audio engine acknowledges the seek.
+    // A later gesture or a new recording owns its own playhead.
+    _preview(song, ms);
+    final revision = _seekRevision;
+    try {
+      await player.seek(_scrub.value!.at);
+    } finally {
+      if (mounted && revision == _seekRevision) _scrub.value = null;
+    }
+  }
 
   @override
   void initState() {
@@ -135,33 +156,40 @@ class _PlayerScreenState extends State<PlayerScreen>
     return duration.inHours > 0 ? '${duration.inHours}:$minutes:$seconds' : '$minutes:$seconds';
   }
 
-  void _syncLyricsScroll(int activeIndex, LyricsStyle style) {
-    if (activeIndex < 0 || activeIndex == _lastScrolledLine) return;
+  void _syncLyricsScroll(int activeIndex, LyricsStyle style, LyricsResult lyrics, bool reduceMotion) {
+    final changed = _lastScrolledStyle != style || _lastLyrics != lyrics;
+    if (!changed && activeIndex == _lastScrolledLine) return;
     _lastScrolledLine = activeIndex;
+    _lastScrolledStyle = style;
+    _lastLyrics = lyrics;
+    if (style == LyricsStyle.stacked) return;
+    final immediate = changed || reduceMotion;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_lyricsScrollController.hasClients) return;
-      final activeLine = _activeLyricKey.currentContext;
-      if (activeLine != null) {
-        Scrollable.ensureVisible(activeLine,
-            duration: const Duration(milliseconds: 350), alignment: 0.32);
+      if (!mounted || !_lyricsScrollController.hasClients ||
+          activeIndex != _lastScrolledLine || _lastScrolledStyle != style) return;
+      if (activeIndex < 0) {
+        _lyricsScrollController.jumpTo(0);
         return;
       }
-      final lineHeight = switch (style) {
-        LyricsStyle.flow => 56.0,
-        LyricsStyle.focus => 42.0,
-        LyricsStyle.classic => 46.0,
-        LyricsStyle.karaoke => 54.0,
-        LyricsStyle.minimal => 33.0,
-      };
-      final target = (activeIndex * lineHeight - 90.0).clamp(
-        0.0,
-        _lyricsScrollController.position.maxScrollExtent,
-      );
-      _lyricsScrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-      );
+      final activeLine = _activeLyricKey.currentContext;
+      if (activeLine != null) {
+        Scrollable.ensureVisible(activeLine, alignment: .32,
+            duration: immediate ? Duration.zero : const Duration(milliseconds: 350));
+        return;
+      }
+      // A seek or a style change may put the line outside the lazy list.
+      // Estimate from the actual scroll extent, then align the mounted row.
+      final scroll = _lyricsScrollController.position;
+      final target = ((scroll.maxScrollExtent + scroll.viewportDimension) *
+          activeIndex / lyrics.syncedLines.length - scroll.viewportDimension * .32)
+          .clamp(0.0, scroll.maxScrollExtent);
+      _lyricsScrollController.jumpTo(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final row = _activeLyricKey.currentContext;
+        if (mounted && row != null && _lastScrolledLine == activeIndex) {
+          Scrollable.ensureVisible(row, alignment: .32);
+        }
+      });
     });
   }
 
@@ -774,13 +802,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           const SizedBox(height: 12),
                           Expanded(child: _queueMode ? _queue(playerManager) : _buildLyricsView(playerManager)),
                           if (!_queueMode && !song.isLiveRadio && !song.isAsset)
-                            LyricsCredit(playerManager.lyrics, onSelect: (source) async {
-                              final loaded = await playerManager.reloadLyrics(source);
-                              if (!loaded && mounted && playerManager.currentSong?.id == song.id) {
-                                ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
-                                  content: Text('No matching lyrics. Try another source.')));
-                              }
-                            }),
+                            LyricsCredit(playerManager.lyrics, showStyle: true),
                         ] else ...[
                           Expanded(
                             child: widget.embedded
@@ -880,7 +902,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                             waveActive: isPlaying && !playerManager.isBuffering,
                             maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
-                          if (playerManager.lyrics.link != null)
+                          if (playerManager.lyrics.needsCredit)
                             Flexible(child: LyricsCredit(playerManager.lyrics, compact: true)),
                           const Icon(Icons.chevron_right, size: 18),
                         ]));
@@ -920,23 +942,20 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ]),
                     builder: (context, _) {
                       final preview = _scrub.value;
-                      final position = preview != null && preview.id == song.id
+                      final position = preview != null && identical(preview.song, song)
                           ? preview.at : playerManager.positionListenable.value;
                       return Column(children: [
                         TrackSlider(
                           readPulse: () => playerManager.beatWaveLevel,
-                          key: ValueKey(song.id),
+                          key: ObjectKey(song),
                           position: position.inMilliseconds.toDouble().clamp(0.0, maxSliderValue),
                           maximum: maxSliderValue,
                           buffered: playerManager.bufferedListenable.value.inMilliseconds.toDouble(),
-                          onScrub: (ms) => _scrub.value = ms == null ? null :
-                              (id: song.id, at: Duration(milliseconds: ms.round())),
+                          onScrub: (ms) => _preview(song, ms),
                           playing: isPlaying,
                           enabled: duration > Duration.zero && !playerManager.isLoadingTrack,
                           accentColor: accent,
-                          onSeek: (value) => playerManager.seek(
-                            Duration(milliseconds: value.round()),
-                          ),
+                          onSeek: (value) => _seek(playerManager, song, value),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1120,7 +1139,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       return Center(
         key: const ValueKey('lyrics_empty'),
         child: Text(
-          'No lyrics available for this track.',
+          'Lyrics unavailable',
           style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 15),
         ),
       );
@@ -1143,64 +1162,90 @@ class _PlayerScreenState extends State<PlayerScreen>
               valueListenable: playerManager.positionListenable,
               builder: (context, position, _) {
                 final activeIndex = LyricsService.activeLineIndex(lyrics.syncedLines, position);
-                _syncLyricsScroll(activeIndex, appearance);
-                return ListView.builder(
-              controller: _lyricsScrollController,
-              itemCount: lyrics.syncedLines.length,
-              itemBuilder: (context, index) {
-                final line = lyrics.syncedLines[index];
-                final isActive = index == activeIndex;
+                final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+                _syncLyricsScroll(activeIndex, appearance, lyrics, reduced);
+                final stacked = appearance == LyricsStyle.stacked;
+                final spotlight = appearance == LyricsStyle.spotlight;
+                final underline = appearance == LyricsStyle.underline;
                 final flow = appearance == LyricsStyle.flow;
-                final focus = appearance == LyricsStyle.focus;
                 final karaoke = appearance == LyricsStyle.karaoke;
                 final minimal = appearance == LyricsStyle.minimal;
-                final highlight = focus || karaoke
-                    ? Color.lerp(playerManager.artworkColors.primary,
-                        Colors.white, karaoke ? 0.48 : 0.65)!
-                    : Colors.white;
-                final fontSize = switch (appearance) {
-                  LyricsStyle.flow => isActive ? 34.0 : 29.0,
-                  LyricsStyle.karaoke => isActive ? 31.0 : 23.0,
-                  LyricsStyle.minimal => isActive ? 20.0 : 17.0,
-                  _ => isActive ? 28.0 : 22.0,
-                };
-                return GestureDetector(
-                  key: isActive ? _activeLyricKey : null,
-                  onTap: () => playerManager.seek(line.timestamp),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    padding: EdgeInsets.symmetric(
-                        vertical: minimal ? 5 : (flow || karaoke ? 11 : 8), horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: isActive && !minimal && !karaoke
-                          ? Color.lerp(playerManager.artworkColors.primary,
-                              Colors.white, 0.38)!.withValues(alpha: 0.24)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 220),
-                      style: TextStyle(
-                        color: isActive
-                            ? highlight
-                            : Colors.white.withValues(alpha: flow ? 0.38 : 0.52),
-                        fontSize: fontSize,
-                        fontWeight: minimal
-                            ? (isActive ? FontWeight.w600 : FontWeight.w400)
-                            : (isActive || flow ? FontWeight.bold : FontWeight.w500),
-                        height: 1.35,
+                final accent = playerManager.artworkColors.primary;
+                final duration = reduced ? Duration.zero : const Duration(milliseconds: 220);
+
+                Widget row(int index) {
+                  final line = lyrics.syncedLines[index];
+                  final active = index == activeIndex;
+                  final distance = (index - activeIndex).abs();
+                  final highlight = appearance == LyricsStyle.focus || karaoke
+                      ? Color.lerp(accent, Colors.white, karaoke ? .48 : .65)!
+                      : Colors.white;
+                  final fade = spotlight ? (distance == 1 ? .46 : distance == 2 ? .29 : .20)
+                      : flow ? .38 : .52;
+                  final size = switch (appearance) {
+                    LyricsStyle.flow => active ? 34.0 : 29.0,
+                    LyricsStyle.karaoke => active ? 31.0 : 23.0,
+                    LyricsStyle.minimal => active ? 20.0 : 17.0,
+                    LyricsStyle.stacked => active ? 24.0 : 18.0,
+                    LyricsStyle.spotlight => active ? 30.0 : 22.0,
+                    _ => active ? 28.0 : 22.0,
+                  };
+                  return GestureDetector(
+                    key: active && !stacked ? _activeLyricKey : ValueKey(index),
+                    onTap: () => playerManager.seek(line.timestamp),
+                    child: AnimatedContainer(
+                      duration: duration,
+                      width: double.infinity,
+                      padding: EdgeInsets.symmetric(
+                        vertical: minimal || stacked ? 5 : (flow || karaoke ? 11 : 8),
+                        horizontal: 10,
                       ),
-                      child: isActive
-                          ? TimedLyricText(
-                              line: line,
-                              position: position,
-                              align: karaoke ? TextAlign.center : null,
-                            )
-                          : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
+                      decoration: BoxDecoration(
+                        color: active && !minimal && !karaoke && !spotlight && !underline && !stacked
+                            ? Color.lerp(accent, Colors.white, .38)!.withValues(alpha: .24)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: AnimatedDefaultTextStyle(
+                        duration: duration,
+                        style: TextStyle(
+                          color: active ? highlight : Colors.white.withValues(alpha: fade),
+                          fontSize: size,
+                          fontWeight: minimal
+                              ? (active ? FontWeight.w600 : FontWeight.w400)
+                              : (active || flow ? FontWeight.bold : FontWeight.w500),
+                          height: stacked ? 1.2 : 1.35,
+                        ),
+                        child: active && !spotlight
+                            ? TimedLyricText(
+                                line: line,
+                                position: position,
+                                align: karaoke ? TextAlign.center : null,
+                                underline: underline ? Color.lerp(accent, Colors.white, .36) : null,
+                                reduceMotion: reduced,
+                              )
+                            : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                }
+
+                if (stacked) {
+                  final first = activeIndex < 0 ? 0 : activeIndex;
+                  return Center(
+                    child: SingleChildScrollView(
+                      key: ValueKey(('stacked', first)),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        row(first),
+                        if (first + 1 < lyrics.syncedLines.length) row(first + 1),
+                      ]),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  controller: _lyricsScrollController,
+                  itemCount: lyrics.syncedLines.length,
+                  itemBuilder: (_, index) => row(index),
                 );
               },
             ),

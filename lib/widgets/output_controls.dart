@@ -111,21 +111,6 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
     }
   }
 
-  void open() async {
-    await showModalBottomSheet<void>(
-      context: context, useRootNavigator: true, showDragHandle: true,
-      backgroundColor: const Color(0xf5282529), isScrollControlled: true,
-      builder: (sheet) => SafeArea(child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-        child: OutputControls(sheet: true, onPipeline: () {
-          Navigator.pop(sheet);
-          widget.onPipeline();
-        }),
-      )),
-    );
-    if (mounted) update();
-  }
-
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
@@ -186,35 +171,16 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
       const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),
     ]);
     if (!widget.sheet) {
-      if (widget.leading != null && widget.trailing != null) {
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          if (limit > 1) slider,
-          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-            widget.leading!,
-            IconButton(
-              tooltip: 'Audio output',
-              onPressed: open,
-              icon: const Icon(Icons.headphones_rounded, size: 26),
-            ),
-            widget.trailing!,
-          ]),
-          TextButton(
-            onPressed: open,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(48, 32),
-              foregroundColor: Colors.white.withValues(alpha: .88),
-            ),
-            child: Text(route, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          ),
-        ]);
+      // Compact players have their own utility row and no volume slider.
+      if (widget.leading == null || widget.trailing == null) {
+        return const SizedBox.shrink();
       }
       return Column(mainAxisSize: MainAxisSize.min, children: [
-        TextButton.icon(
-          onPressed: open, icon: const Icon(Icons.headphones, size: 18),
-          label: Text(route, overflow: TextOverflow.ellipsis, maxLines: 1),
-          style: TextButton.styleFrom(foregroundColor: Colors.white70),
-        ),
+        if (limit > 1) slider,
+        Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+          widget.leading!,
+          widget.trailing!,
+        ]),
       ]);
     }
     final info = [if (player.lossless.active) player.lossless.codec! else if (player.streamCodec != null) player.streamCodec!,

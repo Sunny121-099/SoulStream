@@ -12,6 +12,9 @@ import 'package:soulstream/app.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
+import 'package:soulstream/screens/player_screen.dart';
+import 'package:soulstream/services/lyrics_appearance.dart';
+import 'package:soulstream/widgets/output_controls.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/download_service.dart';
@@ -401,6 +404,8 @@ void main() {
       expect(ctrl.value, closeTo(1.0, 0.001));
       expect(find.byTooltip('Minimize player'), findsNothing);
       expect(find.text('This phone'), findsNothing);
+      expect(find.byIcon(Icons.headphones), findsNothing);
+      expect(tester.getSize(find.byType(OutputControls)).height, 0);
       expect(find.text('Lyrics'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Song options'));
@@ -441,7 +446,7 @@ void main() {
       await tester.tap(find.text('Lyrics'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.text('No lyrics available for this track.'), findsOneWidget);
+      expect(find.text('Lyrics unavailable'), findsOneWidget);
 
       // Perform a small downward drag (~4%) that snaps back to 1.0:
       // Lyrics state MUST remain intact (no mid-morph parent/Stack teardown).
@@ -449,13 +454,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(ctrl.value, closeTo(1.0, 0.001));
-      expect(find.text('No lyrics available for this track.'), findsOneWidget);
+      expect(find.text('Lyrics unavailable'), findsOneWidget);
 
       // Toggle Lyrics back off
       await tester.tap(find.text('Lyrics'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.text('No lyrics available for this track.'), findsNothing);
+      expect(find.text('Lyrics unavailable'), findsNothing);
 
       await tester.drag(find.byKey(const ValueKey('player_drag_handle')), const Offset(0, 320));
       await tester.pump();
@@ -485,6 +490,90 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
     });
+  });
+
+  testWidgets('Full player changes lyrics mid-song without reloading audio, lyrics or routing', (tester) async {
+    tester.view.physicalSize = const Size(390, 830);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'lyrics_sources_order_v1': LyricsProvider.values.map((p) => p.name).toList(),
+      'lyrics_sources_enabled_v1': ['lrclib'],
+    });
+    await LyricsSourcesConfig.instance.init();
+    final player = PlayerManager();
+    var lookups = 0;
+    var switches = 0;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(localAudioChannel, (call) async {
+      if (call.method == 'switchOutput') switches++;
+      if (call.method == 'mediaOutput') {
+        return {'level': 7, 'max': 15, 'fixed': false, 'route': 'Phone'};
+      }
+      return null;
+    });
+    await tester.runAsync(() => http.runWithClient(() async {
+      await player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
+      await player.pausePlayback();
+      await player.seek(const Duration(seconds: 3));
+    }, () => MockClient((req) async {
+      if (req.url.host != 'lrclib.net') return http.Response('', 404);
+      lookups++;
+      return http.Response(jsonEncode({
+        'trackName':queuedSong.title, 'artistName':queuedSong.artist,
+        'duration':12, 'syncedLyrics':'[00:00]Opening\n[00:02]Current\n[00:06]Next line\n[00:09]End',
+      }), 200);
+    })));
+    final panel = ValueNotifier(true);
+    addTearDown(() async {
+      panel.dispose();
+      SharedPreferences.setMockInitialValues({});
+      await LyricsSourcesConfig.instance.init();
+    });
+    await tester.pumpWidget(MaterialApp(home: PlayerScreen(lyricsNotifier: panel)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final loads = mediaLoads;
+    expect(find.byTooltip('Lyrics'), findsOneWidget);
+    expect(find.byTooltip('Queue'), findsOneWidget);
+    expect(find.byTooltip('Audio output'), findsNothing);
+    expect(find.byIcon(Icons.headphones_rounded), findsNothing);
+    expect(find.text('Phone'), findsNothing);
+    expect(find.text('LRCLIB'), findsNothing);
+    expect(find.text('00:03'), findsOneWidget);
+    expect(find.text('-00:09'), findsOneWidget);
+    final controls = find.byType(OutputControls);
+    final volume = find.descendant(of: controls, matching: find.byType(Slider));
+    expect(volume, findsOneWidget);
+    expect(tester.getBottomLeft(controls).dy, tester.getBottomLeft(find.byTooltip('Lyrics')).dy);
+    expect(tester.getSize(controls).height, tester.getSize(volume).height + tester.getSize(find.byTooltip('Lyrics')).height);
+    for (final style in [LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic]) {
+      await tester.tap(find.text('Lyrics Style'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text(style.label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 380));
+      expect(LyricsAppearance.instance.value, style);
+      expect(find.text('Current', findRichText: true), findsOneWidget);
+      expect(find.text('Next line'), findsOneWidget);
+      if (style == LyricsStyle.stacked) {
+        expect(find.text('Opening'), findsNothing);
+        expect(find.text('End'), findsNothing);
+      }
+      expect(player.positionListenable.value, const Duration(seconds: 3));
+      expect(player.audioPlayer.playing, isFalse);
+      expect(player.currentSong, same(queuedSong));
+      expect(mediaLoads, loads);
+      expect(lookups, 1);
+      expect(switches, 0);
+    }
+    await tester.tap(find.byTooltip('Queue'));
+    await tester.pump();
+    expect(find.text('Lyrics Style'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => player.stopPlayback());
   });
 
   group('MainNavigationScreen dimensional tabs & dock synchronization', () {

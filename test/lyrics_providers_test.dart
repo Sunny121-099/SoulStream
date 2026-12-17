@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -179,5 +180,96 @@ void main() {
       await config.toggle(p);
     }
     expect((await load(service,id:'')).isEmpty,isTrue);
+  });
+
+  Future<void> enable(List<LyricsProvider> selected) async {
+    SharedPreferences.setMockInitialValues({
+      'lyrics_sources_order_v1': LyricsProvider.values.map((p) => p.name).toList(),
+      'lyrics_sources_enabled_v1': selected.map((p) => p.name).toList(),
+    });
+    await config.init();
+  }
+
+  test('A recording match outranks unrelated and unconfirmed word timing', () async {
+    await enable([LyricsProvider.betterLyrics, LyricsProvider.unison, LyricsProvider.youtubeCaptions]);
+    final service = LyricsService(
+      client: MockClient((r) async {
+        if (r.url.host == 'api.betterlyrics.org') return json({'ttml': xml});
+        return json({'data': {'videoId': 'b0123456789', 'lyrics': xml}});
+      }),
+      captions: (id) async => LyricsResult(isSynced: true, syncedLines: LyricsService.parseLrc(lrc)),
+    );
+    final result = await load(service);
+    expect(result.provider, LyricsProvider.youtubeCaptions);
+    expect(result.match, LyricsMatch.recording);
+    expect(result.hasWords, isFalse);
+  });
+
+  test('Equal matches prefer word, then line, then plain even after an upstream error', () async {
+    await enable([LyricsProvider.lrcRed, LyricsProvider.betterLyrics,
+      LyricsProvider.unison, LyricsProvider.youtubeCaptions]);
+    for (final response in ['word','line','plain']) {
+      LyricsService.clearCache();
+      final service = LyricsService(
+        client: MockClient((r) async {
+          if (r.url.host == 'lrc.red') throw http.ClientException('offline');
+          if (r.url.host == 'api.betterlyrics.org') {
+            if (response != 'word') return http.Response('missing', 404);
+            return json({'title':'Clouds', 'artist':'Cloud artist', 'duration':172, 'ttml':xml});
+          }
+          return json({'data': {'videoId':video, 'lyrics':'Plain', 'format':'plain'}});
+        }),
+        captions: (id) async {
+          if (response == 'plain') throw StateError('No captions');
+          return LyricsResult(isSynced: true, syncedLines: LyricsService.parseLrc(lrc));
+        },
+      );
+      final result = await load(service);
+      expect(result.provider, switch (response) {
+        'word' => LyricsProvider.betterLyrics,
+        'line' => LyricsProvider.youtubeCaptions,
+        _ => LyricsProvider.unison,
+      });
+    }
+  });
+
+  test('Fail closed on different edits, artist substrings, album, timing or empty search identity', () async {
+    await enable([LyricsProvider.betterLyrics, LyricsProvider.lrclib]);
+    for (final mismatch in [
+      {'title': 'Clouds (Live)'},
+      {'artist': 'Cloud artist tribute'},
+      {'duration': 300},
+      {'album': 'Acoustic sessions'},
+      {'version': 'Radio edit'},
+      {'videoId': 'b0123456789'},
+    ]) {
+      final service = LyricsService(client: MockClient((r) async {
+        if (r.url.host == 'api.betterlyrics.org') return json({'ttml': xml, 'metadata': mismatch});
+        if (r.url.path == '/api/get') return json({'syncedLyrics':'[03:20.00]Too late'});
+        return json([
+          {'syncedLyrics':lrc},
+          {'trackName':'Clouds (remix)', 'artistName':'Cloud artist', 'syncedLyrics':lrc},
+        ]);
+      }));
+      expect((await load(service)).isEmpty, isTrue, reason: mismatch.toString());
+    }
+  });
+
+  test('Late lyrics from an earlier recording cannot replace or cache over a new request', () async {
+    await enable([LyricsProvider.youtubeCaptions]);
+    final slow = Completer<LyricsResult>();
+    var calls = 0;
+    final service = LyricsService(captions: (id) async {
+      calls++;
+      return calls == 1 ? slow.future : LyricsResult(plainLyrics:'Current $id');
+    });
+    final first = load(service);
+    final next = await load(service, id:'b0123456789');
+    expect(next.plainLyrics, 'Current b0123456789');
+    slow.complete(const LyricsResult(plainLyrics:'Stale'));
+    expect((await first).isEmpty, isTrue);
+    expect((await load(service, id:'b0123456789')).plainLyrics, next.plainLyrics);
+    expect((await load(service)).plainLyrics, 'Current $video');
+    expect(calls, 3);
   });
 }
