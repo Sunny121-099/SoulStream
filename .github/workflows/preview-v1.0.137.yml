@@ -1,0 +1,139 @@
+name: Build SoulStream v1.0.137 Preview
+on:
+  push:
+    branches: [release/preview-216-v1.0.137]
+    paths: [.github/workflows/preview-v1.0.137.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+
+      - run: flutter pub get
+
+      - name: Analyze
+        run: dart analyze lib test tool
+
+      - name: Analyze Flutter preview
+        run: flutter analyze --no-pub lib test tool
+
+      - name: Run Tests
+        run: flutter test
+
+      - name: Build APK
+        env:
+          SOULSTREAM_PREVIEW: 'true'
+          SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
+          SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
+          SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
+          SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
+        run: >
+          flutter build apk --release --build-name=1.0.137
+          --build-number=2160137
+          --dart-define="SOULSTREAM_PREVIEW=$SOULSTREAM_PREVIEW"
+          --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
+          --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
+          --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
+          --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
+
+      - name: Verify APK signature and application ID
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          expected="com.soulstream.app.preview.b2160137a${GITHUB_RUN_ATTEMPT}"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$analyzer" manifest application-id "$apk")" = "$expected"
+          test "$("$analyzer" manifest version-name "$apk")" = '1.0.137'
+          test "$("$analyzer" manifest version-code "$apk")" = '2160137'
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Android
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Check preview installation on Android 16
+        timeout-minutes: 8
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-36;google_apis;x86_64'
+          sdkmanager --install "emulator" "$image" >/dev/null
+          avdmanager create avd -n preview -k "$image" -d pixel -p "$ANDROID_AVD_HOME/preview.avd" --force
+          test -f "$ANDROID_AVD_HOME/preview.avd/config.ini"
+          # Some command line tools place the index in a different user directory.
+          if [[ ! -s "$ANDROID_AVD_HOME/preview.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
+          fi
+          if [[ ! -w /dev/kvm ]]; then
+            # Give the temporary runner access to its virtual machine device.
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || [[ $i == 60 ]]; then
+              tail -50 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 3
+          done
+          adb install build/app/outputs/flutter-apk/app-release.apk
+          pkg="com.soulstream.app.preview.b2160137a${GITHUB_RUN_ATTEMPT}"
+          adb shell pm path "$pkg" | grep '^package:'
+          bash android/checks/run-continuity.sh
+          bash android/checks/run-buffer-check.sh "$pkg"
+
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SoulStream-Android
+      - name: Publish versioned side-by-side pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v1.0.137-preview
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Tag already has a release; not overwriting.'
+            exit 1
+          fi
+          gh release create "$tag" app-release.apk --target 8a1661c96b1963762eacfe7a99303ef0beae5cab --draft --prerelease --latest=false --title 'SoulStream v1.0.137 Preview (#216)' --notes 'The changes from Android Preview #216, packaged as version 1.0.137. This installs alongside regular SoulStream. It is not an in-place update for existing stable or preview installs. No changes to stable Latest.'
+          mkdir verify
+          gh release download "$tag" --pattern app-release.apk --dir verify
+          cmp app-release.apk verify/app-release.apk
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|join(",")')" = 'false,true'
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$latest"
+          sha256sum app-release.apk
