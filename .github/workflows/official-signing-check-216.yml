@@ -1,0 +1,42 @@
+name: Official Android signing readiness
+on:
+  push:
+    branches: [release/official-signing-check-216]
+    paths: [.github/workflows/official-signing-check-216.yml]
+permissions: {}
+jobs:
+  signing-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check configured signing against the current public APK
+        shell: bash
+        env:
+          KS: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
+          SP: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+          KP: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KS" || -z "$SP" || -z "$ALIAS" || -z "$KP" ]]; then
+            echo 'Official signing is not configured for this workflow.'
+            exit 0
+          fi
+          umask 077
+          keyfile=$(mktemp "$RUNNER_TEMP/official-signing.XXXXXX")
+          certfile=$(mktemp "$RUNNER_TEMP/official-cert.XXXXXX")
+          trap 'rm -f "$keyfile" "$certfile"' EXIT
+          if ! printf '%s' "$KS" | base64 --decode >"$keyfile" 2>/dev/null; then
+            echo 'The configured signing file cannot be decoded.'
+            exit 1
+          fi
+          unset KS
+          if ! keytool -exportcert -keystore "$keyfile" -storepass:env SP -alias "$ALIAS" -file "$certfile" >/dev/null 2>&1; then
+            echo 'The configured signing certificate cannot be read.'
+            exit 1
+          fi
+          if [[ $(sha256sum "$certfile" | cut -d ' ' -f 1) == 061736c7df357455b866dcae35d6c4529729febd1f1895385bc69f1c14e4e749 ]]; then
+            echo 'Configured certificate matches the v1.0.136 public APK; this is the legacy debug certificate.'
+          else
+            echo 'Configured certificate differs from v1.0.136; an in-place update is not supported.'
+          fi
