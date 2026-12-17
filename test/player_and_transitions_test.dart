@@ -584,7 +584,10 @@ void main() {
     testWidgets(
         'Switches across adjacent & distant tabs preserving tab state without errors',
         (tester) async {
-      await tester.pumpWidget(const SoulStreamApp());
+      const mediaVolumeChannel = MethodChannel('com.soulstream.app/media_volume');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(mediaVolumeChannel, (_) async => null);
+      addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(mediaVolumeChannel, null));
+        await tester.pumpWidget(const SoulStreamApp());
       await tester.pump(const Duration(milliseconds: 200));
 
       final homeElementBefore =
