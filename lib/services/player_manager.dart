@@ -20,6 +20,7 @@ import 'download_service.dart';
 import 'lyrics_service.dart';
 import 'music_request_order.dart';
 import 'playback_cache.dart';
+import 'playback_artwork.dart';
 import 'playback_engine_config.dart';
 import 'recommendation_filter.dart';
 import 'scrobble_service.dart';
@@ -41,6 +42,10 @@ class PlayerManager extends ChangeNotifier {
         audioLoadConfiguration: const AudioLoadConfiguration(
           androidLoadControl: AndroidLoadControl(
             bufferForPlaybackDuration: Duration(milliseconds: 1000),
+            // Keep compressed samples on this Media3 source only. The sample
+            // queue checks the actual retained range on each seek and falls
+            // back to loading gaps. This never writes to the downloads cache.
+            backBufferDuration: Duration(seconds: 45),
           ),
         ),
       );
@@ -183,6 +188,7 @@ class PlayerManager extends ChangeNotifier {
   Duration _duration = Duration.zero;
   Duration get duration => _duration;
 
+  final artwork = PlaybackArtwork();
   ArtworkColors _artworkColors = ArtworkColors.defaultTheme;
   ArtworkColors get artworkColors => _artworkColors;
 
@@ -308,6 +314,7 @@ class PlayerManager extends ChangeNotifier {
       notifyListeners();
       unawaited(syncPlaybackEngine());
     });
+    artwork.addListener(_artworkChanged);
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _bindActivePlayerListeners();
@@ -899,6 +906,7 @@ class PlayerManager extends ChangeNotifier {
           final position =
               Duration(milliseconds: (data['position'] as num?)?.toInt() ?? 0);
           _currentSong = song;
+          artwork.select(song);
           _duration = duration > Duration.zero ? duration : song.duration;
           _resumePosition = _validResumePosition(song, position);
           _position.value = _resumePosition!;
@@ -1780,7 +1788,8 @@ class PlayerManager extends ChangeNotifier {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
       _isLoadingLyrics = !song.isAsset && !song.isLiveRadio;
-      unawaited(_refreshArtworkAndLyrics(song));
+      artwork.select(song);
+      unawaited(_loadLyrics(song));
     }
     notifyListeners();
 
@@ -1969,6 +1978,7 @@ class PlayerManager extends ChangeNotifier {
       }
       if (request != _playbackRequest) return;
       _hasLoadedTrack = true;
+      artwork.recoverIfMissing(song);
       _buffered.value = _audioPlayer.bufferedPosition;
       _isLoadingTrack = false;
       _resumePosition = null;
@@ -2106,13 +2116,19 @@ class PlayerManager extends ChangeNotifier {
 
   int _lyricsRequest = 0;
 
-  Future<void> _refreshArtworkAndLyrics(Song song) async {
-    unawaited(_loadLyrics(song));
-    final colors = await ArtworkPaletteService.extractFromUrl(song.imageUrl);
-    if (_currentSong != null && _matchesSong(_currentSong!, song)) {
-      _artworkColors = colors;
-      notifyListeners();
+  void _artworkChanged() {
+    final song = _currentSong;
+    final url = artwork.resolvedUrl;
+    if (song == null || url == null) {
+      _artworkColors = ArtworkColors.defaultTheme;
+      return;
     }
+    unawaited(ArtworkPaletteService.extractFromUrl(url, provider: artwork.forSong(song)).then((colors) {
+      if (identical(_currentSong, song) && artwork.resolvedUrl == url) {
+        _artworkColors = colors;
+        notifyListeners();
+      }
+    }));
   }
 
   Future<void> _loadLyrics(Song song) async {
@@ -2269,6 +2285,7 @@ class PlayerManager extends ChangeNotifier {
       _lyrics = const LyricsResult();
       _isLoadingLyrics = false;
       _currentSong = null;
+      artwork.select(null);
       _queue = [];
       _playedOrder.clear();
       _origin = null;
@@ -2340,6 +2357,7 @@ class PlayerManager extends ChangeNotifier {
     _lyricsRequest++;
     _lyricsService.cancel();
     _outputRefresh?.cancel();
+    artwork.dispose();
     lossless.dispose();
     _playbackLifecycle.dispose();
     AppPreferences.instance.removeListener(_onPreferencesChanged);

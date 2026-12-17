@@ -334,7 +334,13 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "isLocalAdminAvailable" -> result.success(isLocalAdminAvailable())
                     "unlockLocalAdmin" -> unlockLocalAdmin(result)
-                    "scanLocalAudio" -> handleScanLocalAudio(result)
+                    "scanLocalAudio" -> {
+                        if (call.argument<Boolean>("localMusic") == true) {
+                            handleScanLocalAudio(result, call.argument<Boolean>("requestAgain") == true)
+                        } else {
+                            result.error("PERMISSION_DENIED", "Open Local Music to scan songs.", null)
+                        }
+                    }
                     "getPlaybackCacheDir" -> result.success(File(cacheDir, "playback").absolutePath)
                     "getDownloadsDir" -> {
                         val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
@@ -923,15 +929,27 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun handleScanLocalAudio(result: MethodChannel.Result) {
+    private fun handleScanLocalAudio(result: MethodChannel.Result, requestAgain: Boolean) {
         val permission = requiredAudioPermission()
         val granted = ContextCompat.checkSelfPermission(this, permission) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            result.success(queryLocalAudio())
-        } else {
-            pendingScanResult = result
-            ActivityCompat.requestPermissions(this, arrayOf(permission), permissionRequestCode)
+        val access = getSharedPreferences("local_music_access", MODE_PRIVATE)
+        when {
+            granted -> result.success(queryLocalAudio())
+            pendingScanResult != null || (!requestAgain && access.getBoolean(permission, false)) ->
+                result.error("PERMISSION_DENIED", "Music access has not been granted.", null)
+            else -> {
+                // Remember the prompt across process restarts. A later explicit
+                // Grant & rescan can ask again. An OS grant always wins above.
+                access.edit().putBoolean(permission, true).apply()
+                pendingScanResult = result
+                try {
+                    ActivityCompat.requestPermissions(this, arrayOf(permission), permissionRequestCode)
+                } catch (_: RuntimeException) {
+                    pendingScanResult = null
+                    result.error("PERMISSION_DENIED", "Unable to request music access.", null)
+                }
+            }
         }
     }
 

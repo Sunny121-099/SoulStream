@@ -10,6 +10,7 @@ import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'samsung_weather_canvas.dart';
 import 'soulstream_logo.dart';
+import 'player_cover.dart';
 import 'sweet_buttons.dart';
 
 /// Unified, continuously morphing Mini <-> Full-Screen music player overlay.
@@ -147,7 +148,6 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
             final mediaPadding = MediaQuery.paddingOf(context);
 
             final bottomPad = mediaPadding.bottom;
-            final dpr = MediaQuery.devicePixelRatioOf(context);
 
             const miniHeight = 70.0;
             final miniBottom = bottomPad + widget.bottomOffset;
@@ -179,10 +179,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 Color.lerp(colors.primary, Colors.black, 0.86)!;
 
             final heroArtWidget = RepaintBoundary(
-              child: _MorphingArtwork(
-                song: song,
-                cacheMaxPx: (screenW * dpr).round().clamp(256, 1080),
-              ),
+              child: _MorphingArtwork(song: song),
             );
 
             final miniBarContent = RepaintBoundary(
@@ -346,7 +343,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                     opacity: .42 * artMaskAlpha,
                                     child: ImageFiltered(
                                       imageFilter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
-                                      child: _MorphingArtwork(song: song, cacheMaxPx: 160),
+                                      child: _MorphingArtwork(song: song),
                                     ),
                                   ))),
                                 Positioned(
@@ -493,11 +490,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 class _MorphingArtwork extends StatelessWidget {
   const _MorphingArtwork({
     required this.song,
-    required this.cacheMaxPx,
   });
 
   final Song song;
-  final int cacheMaxPx;
 
   @override
   Widget build(BuildContext context) {
@@ -522,34 +517,7 @@ class _MorphingArtwork extends StatelessWidget {
             ),
           );
 
-    final networkArtwork = song.imageUrl.startsWith('http')
-        ? Image.network(
-            song.imageUrl,
-            cacheWidth: cacheMaxPx,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => fallback,
-          )
-        : fallback;
-
-    if (song.localCoverUri.isEmpty) {
-      return networkArtwork;
-    }
-
-    return FutureBuilder(
-      future: DownloadService().artworkFor(song.localCoverUri),
-      builder: (context, snapshot) {
-        final cover = snapshot.data;
-        if (cover == null) return networkArtwork;
-        return Image.memory(
-          cover,
-          cacheWidth: cacheMaxPx,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => networkArtwork,
-        );
-      },
-    );
+    return PlayerCover(artwork: PlayerManager().artwork, song: song, placeholder: fallback);
   }
 }
 

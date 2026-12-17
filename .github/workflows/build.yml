@@ -131,6 +131,8 @@ jobs:
           pkg="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
           adb shell pm path "$pkg" | grep '^package:'
           bash android/checks/run-continuity.sh
+          bash android/checks/run-buffer-check.sh "$pkg"
+          python3 android/checks/local_music.py "$pkg"
 
       - name: Release APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

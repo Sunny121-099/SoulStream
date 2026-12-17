@@ -261,7 +261,8 @@ class DownloadService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<Uint8List?> artworkFor(String uri) {
+  Future<Uint8List?> artworkFor(String uri, {bool refresh = false}) {
+    if (refresh) _coverReads.remove(uri);
     if (_coverReads.length >= 24 && !_coverReads.containsKey(uri)) {
       _coverReads.remove(_coverReads.keys.first);
     }

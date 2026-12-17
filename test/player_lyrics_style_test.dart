@@ -25,6 +25,7 @@ void main() {
     expect(find.textContaining('Sources'), findsNothing);
     for (final style in [
       LyricsStyle.karaoke,
+      LyricsStyle.bitChord,
       LyricsStyle.spotlight,
       LyricsStyle.underline,
       LyricsStyle.stacked
@@ -78,20 +79,54 @@ void main() {
         tester.pumpWidget(MaterialApp(
             home: TimedLyricText(
                 line: current, position: at, underline: Colors.pink)));
-    TextSpan span(int i) =>
-        (tester.widget<Text>(find.byType(Text)).textSpan! as TextSpan)
-            .children![i] as TextSpan;
+    LyricUnderline sweep() => tester
+        .widget<CustomPaint>(find.byKey(const ValueKey('word_underline')))
+        .foregroundPainter! as LyricUnderline;
     await show(line, second);
-    expect(span(1).style?.decoration, TextDecoration.underline);
-    expect(span(0).style?.decoration, isNull);
-    await show(line, second - const Duration(milliseconds: 1));
-    expect(span(1).style?.decoration, isNull);
-    expect(span(0).style?.decoration, TextDecoration.underline);
+    expect(sweep().start, 5);
+    expect(sweep().progress, 1);
+    await show(line, first + const Duration(milliseconds: 370));
+    expect(sweep().start, 0);
+    expect(sweep().end, 4);
+    expect(sweep().progress, .5);
+    await show(line, first);
+    await tester.pumpAndSettle();
+    expect(sweep().progress, 0);
     await show(
         const LyricLine(timestamp: first, text: 'No word offsets'), second);
     final fallback = tester.widget<Text>(find.byType(Text));
     expect(fallback.data, 'No word offsets');
     expect(fallback.style?.decoration, TextDecoration.underline);
     expect(fallback.textSpan, isNull);
+  });
+
+  testWidgets('BitChord brightens only the sung words, including after a seek',
+      (tester) async {
+    const line =
+        LyricLine(timestamp: Duration.zero, text: 'First second third', words: [
+      LyricWord(timestamp: Duration.zero, text: 'First '),
+      LyricWord(timestamp: Duration(seconds: 1), text: 'second '),
+      LyricWord(timestamp: Duration(seconds: 2), text: 'third'),
+    ]);
+    Future<void> show(int ms) => tester.pumpWidget(MaterialApp(
+        home: TimedLyricText(
+            line: line,
+            position: Duration(milliseconds: ms),
+            progressive: true)));
+    Color? word(int i) =>
+        ((tester.widget<Text>(find.byType(Text)).textSpan! as TextSpan)
+                .children![i] as TextSpan)
+            .style
+            ?.color;
+    await show(1000);
+    expect(word(0), isNull);
+    expect(word(1), Colors.white60);
+    expect(word(2), Colors.white38);
+    await show(1800);
+    await tester.pumpAndSettle();
+    expect(word(1)!.a, greaterThan(Colors.white60.a));
+    expect(word(2), Colors.white38);
+    await show(0);
+    expect(word(1), Colors.white38);
   });
 }

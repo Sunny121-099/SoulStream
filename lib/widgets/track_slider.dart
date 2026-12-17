@@ -315,6 +315,11 @@ class _WaveTrack extends CustomPainter {
       });
       canvas.drawPath(
           shadow..close(), paint..color = Colors.white.withValues(alpha: .16));
+      canvas.save();
+      canvas.translate(0, center * 2);
+      canvas.scale(1, -1);
+      canvas.drawPath(shadow, paint);
+      canvas.restore();
     }
     if (end <= 0) return;
     if (end <= radius * 2) {
@@ -338,7 +343,7 @@ class _WaveTrack extends CustomPainter {
           (x) => -height(x) * (.55 + .45 * math.sin(theta(x))));
       path.lineTo(stop, bottom);
       _edge(path, stop, radius, bottom,
-          (x) => height(x) * .18 * (1 + math.cos(theta(x) + .9)));
+          (x) => height(x) * (.53 + .43 * math.sin(theta(x) + .72)));
       canvas.drawPath(path..close(), paint..color = color);
     }
 

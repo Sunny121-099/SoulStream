@@ -12,7 +12,6 @@ import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/home_recommendations.dart';
 import '../services/listening_context.dart';
-import '../services/local_audio_service.dart';
 import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
@@ -471,19 +470,11 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Future<void> _loadOfflineFallback() async {
     try {
       await DownloadService().ready;
+      // Only the Local Music screen may ask Android about MediaStore.
+      // Home can always use SoulStream's own downloads, including as a guest.
       final downloads = DownloadService().downloads;
-      var locals = const <Song>[];
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        final scan = await LocalAudioService().scanDeviceMusic();
-        locals = scan.songs;
-      }
-      final seen = <String>{};
-      final combined = <Song>[
-        for (final s in [...downloads, ...locals])
-          if (seen.add(s.id)) s,
-      ];
-      if (mounted && combined.isNotEmpty) {
-        setState(() => _offlineLocalSongs = combined);
+      if (mounted && downloads.isNotEmpty) {
+        setState(() => _offlineLocalSongs = List.unmodifiable(downloads));
       }
     } catch (_) {}
   }

@@ -12,6 +12,7 @@ import 'package:soulstream/app.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
+import 'package:soulstream/screens/library_screen.dart';
 import 'package:soulstream/screens/player_screen.dart';
 import 'package:soulstream/services/lyrics_appearance.dart';
 import 'package:soulstream/widgets/output_controls.dart';
@@ -62,6 +63,10 @@ void main() {
   Duration? lastLoadPosition;
   Uri? lastLoadUri;
   var failJustAudioLoad = false;
+  final scans = <Map>[];
+  bool denyScan = false;
+  final seeks = <int>[];
+  int? backBufferUs;
   int mediaLoads = 0;
   int durationUs = 12000000;
   bool rejectSpeed = false;
@@ -69,6 +74,10 @@ void main() {
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(localAudioChannel, (call) async {
+      if (call.method == 'scanLocalAudio') {
+        scans.add(call.arguments as Map);
+        if (denyScan) throw PlatformException(code: 'PERMISSION_DENIED');
+      }
       return switch (call.method) {
         'getDownloadsDir' => '',
         'getPlaybackCacheDir' => cacheDirectory?.path,
@@ -86,6 +95,9 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(justAudioChannel, (call) async {
       if (call.method == 'init') {
+        final config = (call.arguments as Map)['audioLoadConfiguration'];
+        final buffer = config?['androidLoadControl']?['backBufferDuration'];
+        if (buffer is int) backBufferUs = buffer;
         final id = (call.arguments as Map)['id'] as String;
         MockStreamHandler? eventHandler;
         MockStreamHandlerEventSink? events;
@@ -117,6 +129,7 @@ void main() {
             final loading = inner.method == 'load';
             final failed = loading && failJustAudioLoad;
             final position = (args[loading ? 'initialPosition' : 'position'] as int?) ?? 0;
+            if (!loading) seeks.add(position);
             if (loading) {
               mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
@@ -187,6 +200,8 @@ void main() {
   });
 
   setUp(() {
+    scans.clear();
+    denyScan = false;
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
   });
@@ -552,7 +567,7 @@ void main() {
     );
     expect(tester.getBottomLeft(controls).dy, tester.getBottomLeft(lyricsButton).dy);
     expect(tester.getSize(controls).height, tester.getSize(volume).height + tester.getSize(lyricsButton).height);
-    for (final style in [LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic]) {
+    for (final style in [LyricsStyle.bitChord, LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic]) {
       await tester.tap(find.text('Lyrics Style'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
@@ -604,6 +619,7 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      expect(scans, isEmpty, reason: 'Home and other tabs must never request media access');
       final homeElementAfter =
           tester.element(find.byType(IndiaMusicScreen, skipOffstage: false));
       expect(identical(homeElementBefore, homeElementAfter), isTrue);
@@ -980,6 +996,76 @@ void main() {
     expect(find.text('Download quality').hitTestable(), findsOneWidget);
     expect(find.text('Streaming quality'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Local Music is opt-in and denial leaves the library usable', (tester) async {
+    denyScan = true;
+    await tester.pumpWidget(const MaterialApp(home: LibraryScreen()));
+    await tester.pump();
+    expect(scans, isEmpty);
+    Future<void> openLocal() async {
+      final local = find.text('Local Music');
+      await tester.ensureVisible(local);
+      await tester.tap(local);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    }
+    await openLocal();
+    expect(scans.single, {'localMusic': true, 'requestAgain': false});
+    expect(find.text('Grant & rescan'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Downloads'), findsOneWidget);
+    await openLocal();
+    expect(scans.last['requestAgain'], isFalse);
+    denyScan = false;
+    await tester.tap(find.text('Grant & rescan'));
+    await tester.pump();
+    await tester.pump();
+    expect(scans.last, {'localMusic': true, 'requestAgain': true});
+    expect(scans, hasLength(3));
+    expect(find.text('No local audio files found on this device'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Signed-out Quick Picks seeks retain the player, stream and queue without a scan', () async {
+    final player = PlayerManager();
+    await YouTubeMusicAuth().signOut();
+    durationUs = 180000000;
+    addTearDown(() async {
+      durationUs = 12000000;
+      await player.stopPlayback();
+    });
+    const song = Song(id: 'seek', title: 'Retained', artist: 'Tests', album: '',
+      audioUrl: 'https://example.test/retained.mp3', imageUrl: '',
+      duration: Duration(seconds: 180));
+    const songs = [song, queuedSong];
+    await player.playSong(song, queue: songs, queueTitle: 'Quick Picks');
+    expect(player.audioPlayer.playing, isTrue);
+    expect(backBufferUs, const Duration(seconds: 45).inMicroseconds);
+    final original = player.audioPlayer;
+    final loads = mediaLoads;
+    final uri = lastLoadUri;
+    seeks.clear();
+    await player.seek(const Duration(seconds: 94));
+    await player.seek(const Duration(seconds: 70));
+    expect(player.audioPlayer.playing, isTrue);
+    await player.pausePlayback();
+    for (final second in [4, 163]) {
+      final target = Duration(seconds: second);
+      await player.seek(target);
+      expect(player.audioPlayer.position, target);
+      expect(player.audioPlayer.playing, isFalse);
+    }
+    expect(seeks, [94000000, 70000000, 4000000, 163000000]);
+    expect(identical(original, player.audioPlayer), isTrue);
+    expect(mediaLoads, loads);
+    expect(lastLoadUri, uri);
+    expect(player.currentIndex, 0);
+    expect(player.queue, songs);
+    expect(scans, isEmpty);
   });
 
   test('Previous restarts in place, steps through actual history and keeps pause', () async {

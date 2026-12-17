@@ -760,7 +760,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 widget.onHeaderDragEnd ?? _handleDragEnd,
                             child: Row(
                               children: [
-                                ArtworkThumb(song: song, size: 48, borderRadius: 10),
+                                ArtworkThumb(song: song, nowPlaying: true, size: 48, borderRadius: 10),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(
@@ -823,6 +823,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       ),
                                       child: ArtworkThumb(
                                         song: song,
+                                        nowPlaying: true,
                                         size: 280,
                                         borderRadius: 26,
                                         iconSize: 92,
@@ -1169,7 +1170,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 final stacked = appearance == LyricsStyle.stacked;
                 final spotlight = appearance == LyricsStyle.spotlight;
                 final underline = appearance == LyricsStyle.underline;
-                final flow = appearance == LyricsStyle.flow;
+                final immersive = appearance == LyricsStyle.bitChord;
+                final flow = appearance == LyricsStyle.flow || immersive;
                 final karaoke = appearance == LyricsStyle.karaoke;
                 final minimal = appearance == LyricsStyle.minimal;
                 final accent = playerManager.artworkColors.primary;
@@ -1182,10 +1184,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                   final highlight = appearance == LyricsStyle.focus || karaoke
                       ? Color.lerp(accent, Colors.white, karaoke ? .48 : .65)!
                       : Colors.white;
-                  final fade = spotlight ? (distance == 1 ? .46 : distance == 2 ? .29 : .20)
+                  final fade = immersive ? (distance == 1 ? .48 : .28)
+                      : spotlight ? (distance == 1 ? .46 : distance == 2 ? .29 : .20)
                       : flow ? .38 : .52;
                   final size = switch (appearance) {
-                    LyricsStyle.flow => active ? 34.0 : 29.0,
+                    LyricsStyle.bitChord || LyricsStyle.flow => active ? 34.0 : 29.0,
                     LyricsStyle.karaoke => active ? 31.0 : 23.0,
                     LyricsStyle.minimal => active ? 20.0 : 17.0,
                     LyricsStyle.stacked => active ? 24.0 : 18.0,
@@ -1203,7 +1206,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         horizontal: 10,
                       ),
                       decoration: BoxDecoration(
-                        color: active && !minimal && !karaoke && !spotlight && !underline && !stacked
+                        color: active && !minimal && !karaoke && !spotlight && !underline && !stacked && !immersive
                             ? Color.lerp(accent, Colors.white, .38)!.withValues(alpha: .24)
                             : Colors.transparent,
                         borderRadius: BorderRadius.circular(12),
@@ -1225,8 +1228,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 align: karaoke ? TextAlign.center : null,
                                 underline: underline ? Color.lerp(accent, Colors.white, .36) : null,
                                 reduceMotion: reduced,
+                                progressive: immersive,
                               )
-                            : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
+                            : immersive
+                                ? ImageFiltered(
+                                    imageFilter: ImageFilter.blur(
+                                      sigmaX: distance == 1 ? .9 : 1.7,
+                                      sigmaY: distance == 1 ? .9 : 1.7,
+                                    ),
+                                    child: Text(line.text),
+                                  )
+                                : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
                       ),
                     ),
                   );
@@ -1265,10 +1277,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         style: TextStyle(
           color: Colors.white.withValues(alpha: 0.85),
           fontSize: switch (appearance) {
-            LyricsStyle.flow || LyricsStyle.karaoke => 23,
+            LyricsStyle.bitChord || LyricsStyle.flow || LyricsStyle.karaoke => 23,
             LyricsStyle.minimal => 15,
             _ => 16,
           },
+          fontWeight: appearance == LyricsStyle.bitChord ? FontWeight.w700 : null,
           height: 1.6,
         ),
       ),

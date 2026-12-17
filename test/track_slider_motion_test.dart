@@ -63,6 +63,13 @@ void main() {
     await show(tester);
     await tester.pump();
     final first = await pixels(tester);
+    // Both sides of the core must have real wave pixels, not just a thicker track.
+    int crests(int y) => [
+          for (int x = 22; x < 135; x++)
+            if (first[(320 * y + x) * 4 + 3] > 48) x
+        ].length;
+    expect(crests(20), greaterThan(8));
+    expect(crests(33), greaterThan(8));
     for (var i = 0; i < 3; ++i) {
       await tester.pump(const Duration(milliseconds: 850));
       expect(await pixels(tester), isNot(orderedEquals(first)));

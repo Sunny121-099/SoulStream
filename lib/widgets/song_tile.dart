@@ -4,6 +4,7 @@ import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
+import 'player_cover.dart';
 import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
 import 'track_download_button.dart';
@@ -14,6 +15,7 @@ class ArtworkThumb extends StatelessWidget {
   final double size;
   final double borderRadius;
   final double iconSize;
+  final bool nowPlaying;
 
   const ArtworkThumb({
     super.key,
@@ -21,6 +23,7 @@ class ArtworkThumb extends StatelessWidget {
     this.size = 48,
     this.borderRadius = 8,
     this.iconSize = 24,
+    this.nowPlaying = false,
   });
 
   @override
@@ -45,6 +48,16 @@ class ArtworkThumb extends StatelessWidget {
               size: iconSize,
             ),
           );
+
+    if (nowPlaying) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: SizedBox.square(
+          dimension: size,
+          child: PlayerCover(artwork: PlayerManager().artwork, song: song, placeholder: fallback),
+        ),
+      );
+    }
 
     final cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);

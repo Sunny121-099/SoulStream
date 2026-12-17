@@ -27,6 +27,49 @@ import 'spotify_account_stub.dart'
     if (dart.library.js_interop) 'spotify_account_web.dart';
 import 'youtube_music_signin_screen.dart';
 
+class SettingsFooter extends StatelessWidget {
+  const SettingsFooter({super.key, required this.name});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+    final text = 'SoulStream · Crafted for $name by Sunny';
+    const style = TextStyle(color: Colors.white60, fontSize: 12);
+    const heart = Text('♡', style: TextStyle(color: Colors.white70, fontSize: 15));
+    return Semantics(
+      label: '$text ♡',
+      excludeSemantics: true,
+      child: Center(
+        child: Wrap(
+          spacing: 4,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(text, style: style, textAlign: TextAlign.center),
+            if (reduce)
+              heart
+            else
+              TweenAnimationBuilder<double>(
+                key: ValueKey(name),
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 650),
+                builder: (_, t, child) {
+                  final phase = t < .4 ? t / .4 : (1 - t) / .6;
+                  return Transform.scale(
+                    scale: 1 + .18 * Curves.easeInOut.transform(phase.clamp(0.0, 1.0)),
+                    child: child,
+                  );
+                },
+                child: heart,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -179,12 +222,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
               const SizedBox(height: 28),
-              const Center(
-                child: Text(
-                  'SoulStream · Crafted for seamless listening',
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
-              ),
+              SettingsFooter(name: ytmAuth.listenerName),
             ],
           );
         },

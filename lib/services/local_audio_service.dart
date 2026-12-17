@@ -15,9 +15,12 @@ class LocalAudioScanResult {
 class LocalAudioService {
   static const MethodChannel _channel = MethodChannel('com.soulstream.app/local_audio');
 
-  Future<LocalAudioScanResult> scanDeviceMusic() async {
+  Future<LocalAudioScanResult> scanDeviceMusic({bool requestAgain = false}) async {
     try {
-      final raw = await _channel.invokeMethod<List<dynamic>>('scanLocalAudio');
+      final raw = await _channel.invokeMethod<List<dynamic>>('scanLocalAudio', {
+        'localMusic': true,
+        'requestAgain': requestAgain,
+      });
       if (raw == null) return const LocalAudioScanResult();
 
       final List<Song> songs = [];
