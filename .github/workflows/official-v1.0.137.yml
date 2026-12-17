@@ -1,0 +1,107 @@
+name: Verify official SoulStream v1.0.137 candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/official-v1.0.137]
+    paths: [.github/workflows/official-v1.0.137.yml]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/release/official-v1.0.137'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EXPECTED_CERT: ${{ vars.SOULSTREAM_ANDROID_CERT_SHA256 }}
+    steps:
+      - name: Require production signing inputs
+        env:
+          KS: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
+          SP: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+          KP: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || -z "$KS" || -z "$SP" || -z "$ALIAS" || -z "$KP" ]]; then
+            echo '::error::Permanent signing inputs and the expected certificate SHA-256 must be configured.'
+            exit 1
+          fi
+          case "$expected" in
+            061736c7df357455b866dcae35d6c4529729febd1f1895385bc69f1c14e4e749|53d8c6917f5fda9ac1708135c9f2089d5a7090d0fe306617f783bf8fb82bf212)
+              echo '::error::The release must not use the legacy debug certificates.'
+              exit 1;;
+          esac
+          umask 077
+          keyfile="$RUNNER_TEMP/official-soulstream.keystore"
+          printf '%s' "$KS" | base64 --decode > "$keyfile"
+          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+
+      - run: flutter pub get
+
+      - name: Analyze
+        run: dart analyze lib test tool
+
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build APK
+        env:
+          SOULSTREAM_PREVIEW: 'false'
+          SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
+          SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
+          SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
+          SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+        run: >
+          flutter build apk --release --build-name=1.0.137
+          --build-number=137
+          --dart-define="SOULSTREAM_PREVIEW=$SOULSTREAM_PREVIEW"
+          --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
+          --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
+          --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
+          --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
+
+
+      - name: Verify Android package, version and permanent signature
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test "$("$analyzer" manifest application-id "$apk")" = com.soulstream.app
+          test "$("$analyzer" manifest version-name "$apk")" = 1.0.137
+          test "$("$analyzer" manifest version-code "$apk")" = 137
+          report=$("$signer" verify --print-certs "$apk")
+          ! grep -qi 'CN=Android Debug' <<< "$report"
+          actual=$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' <<< "$report" | tr '[:upper:]' '[:lower:]')
+          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test $(grep -c 'certificate SHA-256 digest:' <<< "$report") -eq 1
+          test "$actual" = "$expected"
+          sha256sum "$apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-v1.0.137-signed-candidate
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Remove temporary signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/official-soulstream.keystore"
