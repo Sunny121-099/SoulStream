@@ -1016,11 +1016,21 @@ void main() {
     expect(scans.single, {'localMusic': true, 'requestAgain': false});
     expect(find.text('Grant & rescan'), findsOneWidget);
     await tester.pageBack();
-    for (var i = 0; i < 15 && find.text('Downloads').hitTestable().evaluate().isEmpty; i++) {
+    for (var i = 0;
+        i < 15 && find.byType(LocalMusicScreen).evaluate().isNotEmpty;
+        i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.byType(LocalMusicScreen), findsNothing);
-    expect(find.text('Downloads').hitTestable(), findsOneWidget);
+    expect(find.byType(LibraryScreen), findsOneWidget);
+    final downloads = find.text('Downloads');
+    expect(downloads, findsOneWidget);
+    // Opening Local Music scrolls the library. Bring Downloads back into
+    // view before checking that permission denial leaves it usable.
+    await tester.ensureVisible(downloads);
+    await tester.pump();
+    expect(downloads.hitTestable(), findsOneWidget);
+    expect(scans, hasLength(1));
     await openLocal();
     expect(scans.last['requestAgain'], isFalse);
     denyScan = false;
