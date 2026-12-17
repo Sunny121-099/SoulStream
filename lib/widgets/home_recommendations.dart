@@ -341,6 +341,14 @@ class _CoverPagesState extends State<_CoverPages> {
   }
 
   Widget _cover(Song song, double side) {
+    final videoId = song.youtubeVideoId;
+    final standardCover = 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    final fallback = song.isYouTubeMusic &&
+            RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId)
+        ? (song.imageUrl == standardCover
+            ? 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg'
+            : standardCover)
+        : null;
     return Semantics(
       label: '${song.title}, ${song.artist}',
       button: true,
@@ -356,7 +364,8 @@ class _CoverPagesState extends State<_CoverPages> {
             fit: StackFit.expand,
             children: [
               ProgressiveArtworkImage(
-                url: song.imageUrl, width: side, height: side, seed: song.title,
+                url: song.imageUrl, fallbackUrl: fallback,
+                width: side, height: side, seed: song.title,
               ),
               const DecoratedBox(
                 decoration: BoxDecoration(

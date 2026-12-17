@@ -12,6 +12,14 @@ class RecommendationFilter {
   static const Duration _extendedTrackThreshold = Duration(minutes: 12);
   static const Duration _maxDuration = Duration(minutes: 45);
 
+  // Reported recordings should not enter automatic recommendations.
+  // The same title by a different performer remains eligible.
+  static const _excludedRecordingIds = {'PkMkRsfTH2k', 'BH9IOx6xPgE'};
+  static final _excludedArtistCredit = RegExp(
+    r'\bragal\s+ironbull\b',
+    caseSensitive: false,
+  );
+
   static final RegExp _vevoChannelRegex = RegExp(
     r'vevo$',
     caseSensitive: false,
@@ -45,6 +53,7 @@ class RecommendationFilter {
     r'|\b(?:generated|made|created)\s+(?:by|with)\s+ai\b'
     r'|\[\s*ai\s*\]'
     r'|\(\s*ai\s*\)'
+    r'|\bgenerative[\s-]*ai\b'
     r'|\bsuno\b'
     r'|\budio\b'
     r')',
@@ -52,7 +61,8 @@ class RecommendationFilter {
   );
 
   static bool isEligibleVideo(YouTubeVideoItem item) {
-    if (item.videoId.trim().isEmpty || item.title.trim().isEmpty) {
+    if (item.videoId.trim().isEmpty || item.title.trim().isEmpty ||
+        _excludedRecordingIds.contains(item.videoId)) {
       return false;
     }
     return _isEligibleCandidate(
@@ -94,7 +104,9 @@ class RecommendationFilter {
   }
 
   static bool isEligibleSong(Song song) {
-    if (song.isLiveRadio) return false;
+    if (song.isLiveRadio || _excludedRecordingIds.contains(song.youtubeVideoId)) {
+      return false;
+    }
     if (song.id.trim().isEmpty || song.title.trim().isEmpty) {
       return false;
     }
@@ -126,7 +138,8 @@ class RecommendationFilter {
     if (duration >= _maxDuration) {
       return false;
     }
-    if (_excludedCueRegex.hasMatch(title) || _excludedCueRegex.hasMatch(channelTitle)) {
+    if (_excludedArtistCredit.hasMatch(channelTitle) ||
+        _excludedCueRegex.hasMatch(title) || _excludedCueRegex.hasMatch(channelTitle)) {
       return false;
     }
 

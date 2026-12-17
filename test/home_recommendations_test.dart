@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/services/home_recommendations.dart';
-import 'package:soulstream/services/recommendation_copy.dart';
 import 'package:soulstream/services/recommendation_filter.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
+import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
@@ -43,7 +43,7 @@ void main() {
     await WeatherAtmosphere.instance.ready;
   });
 
-  testWidgets('Compact Home shows weather beside Search without the greeting',
+  testWidgets('Home keeps Search separate and shows one short mood line',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -57,14 +57,38 @@ void main() {
     final search = find.byTooltip('Search songs or artists');
     expect(weather, findsOneWidget);
     expect(search, findsOneWidget);
-    expect(tester.getCenter(weather).dy, tester.getCenter(search).dy);
-    expect(
-      find.text(RecommendationCopy.instance.headline(
-        WeatherAtmosphere.instance.effectiveClock(),
-      )),
-      findsNothing,
-    );
+    expect(tester.getTopLeft(weather).dy, greaterThan(tester.getBottomLeft(search).dy));
+    expect(find.byKey(const ValueKey('weatherMoodHeadline')), findsOneWidget);
+    expect(find.byKey(const ValueKey('weatherMoodSubtitle')), findsNothing);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Missing cover can use the alternate thumbnail', (tester) async {
+    const alternate = 'https://i.ytimg.com/vi/PkMkRsfTH2k/hqdefault.jpg';
+    await tester.pumpWidget(const MaterialApp(
+      home: ProgressiveArtworkImage(
+        url: '',
+        fallbackUrl: alternate,
+        width: 80,
+        height: 80,
+      ),
+    ));
+    expect(find.byWidgetPredicate((widget) =>
+        widget is ProgressiveArtworkImage && widget.url == alternate),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Reported Valhalla release is excluded without blocking other artists', () {
+    final reported = _item('PkMkRsfTH2k', 'Ragal Ironbull - Topic',
+        title: 'VALHALLA CALLING');
+    final alternate = _item('new-upload', 'Ragal Ironbull',
+        title: 'VALHALLA CALLING');
+    final other = _item('original', 'Miracle of Sound',
+        title: 'Valhalla Calling');
+    expect(RecommendationFilter.isEligibleVideo(reported), isFalse);
+    expect(RecommendationFilter.isEligibleSong(alternate.toSong()), isFalse);
+    expect(RecommendationFilter.isEligibleVideo(other), isTrue);
   });
 
   test('AutoPlay falls back when radio contains only queued or rejected songs',
