@@ -902,7 +902,9 @@ class PlayerManager extends ChangeNotifier {
         if (_autoPlayWaitingAtEnd == request) _autoPlayWaitingAtEnd = null;
       }
       if (request != _playbackRequest || !_playWhenReady ||
-          _audioPlayer.processingState != ProcessingState.completed) return;
+          _audioPlayer.processingState != ProcessingState.completed) {
+        return;
+      }
     }
     if (_queue.length > 1 && _isShuffling) {
       _currentIndex = _random.nextInt(_queue.length);
