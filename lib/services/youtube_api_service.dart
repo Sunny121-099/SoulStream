@@ -510,7 +510,9 @@ class YouTubeApiService {
     for (final row in _renderers(data, 'playlistPanelVideoRenderer')) {
       final id = row['videoId'];
       if (id is! String || !validId.hasMatch(id) || id == excludeId ||
-          AiCatalogPolicy.recordDisclosure(id, row)) continue;
+          AiCatalogPolicy.recordDisclosure(id, row)) {
+        continue;
+      }
       final title = _firstRun(row['title']).trim();
       if (title.isEmpty) continue;
       final artist = _firstRun(row['longBylineText']).trim().isNotEmpty
@@ -572,7 +574,9 @@ class YouTubeApiService {
       final artist = _browseCredits(runs).artist;
       if (AiCatalogPolicy.blocksCredit(artist) ||
           AiCatalogPolicy.blocksCredit(title) ||
-          AiCatalogPolicy.recordDisclosure('', row)) continue;
+          AiCatalogPolicy.recordDisclosure('', row)) {
+        continue;
+      }
       entries[id] = CatalogEntry(kind: kind, id: id, name: title, subtitle: subtitle,
         artwork: art is String ? art : '', artist: artist);
     }
