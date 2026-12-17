@@ -546,8 +546,12 @@ void main() {
     final controls = find.byType(OutputControls);
     final volume = find.descendant(of: controls, matching: find.byType(Slider));
     expect(volume, findsOneWidget);
-    expect(tester.getBottomLeft(controls).dy, tester.getBottomLeft(find.byTooltip('Lyrics')).dy);
-    expect(tester.getSize(controls).height, tester.getSize(volume).height + tester.getSize(find.byTooltip('Lyrics')).height);
+    final lyricsButton = find.ancestor(
+      of: find.byTooltip('Lyrics'),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.getBottomLeft(controls).dy, tester.getBottomLeft(lyricsButton).dy);
+    expect(tester.getSize(controls).height, tester.getSize(volume).height + tester.getSize(lyricsButton).height);
     for (final style in [LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic]) {
       await tester.tap(find.text('Lyrics Style'));
       await tester.pump();
