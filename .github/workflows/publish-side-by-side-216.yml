@@ -1,0 +1,71 @@
+name: Publish SoulStream Preview 216
+
+on:
+  push:
+    branches: [release/publish-side-by-side-216]
+    paths: [.github/workflows/publish-side-by-side-216.yml]
+
+concurrency:
+  group: publish-soulstream-preview-216
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Sunny121-099/SoulStream'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Sunny121-099/SoulStream
+      TAG: soulstream-preview-216
+      TESTED_SHA: 8a1661c96b1963762eacfe7a99303ef0beae5cab
+      ARTIFACT_ID: '17104982961'
+      ARTIFACT_SHA256: da75311afe5faf9357b4536816361ce956244a839c138fc0c1e942973ced021b
+
+    steps:
+      - name: Verify original build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" --jq .workflow_run.head_sha)" = "$TESTED_SHA"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > preview.zip
+          printf '%s  preview.zip\n' "$ARTIFACT_SHA256" | sha256sum -c
+          unzip -p preview.zip app-release.apk > app-release.apk
+          test -s app-release.apk
+          unzip -tq app-release.apk
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name > latest-before.txt
+
+      - name: Publish and verify the separate preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Android side-by-side preview.** Keep regular SoulStream installed. Download `app-release.apk` below and install it as a separate app. It does not replace an existing stable installation.
+
+          - Identified AI-generated online tracks are filtered from search, playlists, recommendations, and playback. Unlabeled tracks may still get through. Personal files are not scanned or deleted.
+          - Includes the compact Home weather header, improved cover-art fallback, and AutoPlay refills.
+
+          Build #216 passed 181 tests and installed on the Android 16 emulator. Its separate Local Music permission check lost the emulator connection. This pre-release does not change the stable update channel.
+          NOTES
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$TAG" app-release.apk --target "$TESTED_SHA" \
+              --title "SoulStream Android Preview #216" --notes-file notes.md \
+              --draft --prerelease --latest=false
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$TESTED_SHA" || {
+            # Drafts may not materialize the tag until publication. Verify target.
+            test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TESTED_SHA"
+          }
+          gh release download "$TAG" --pattern app-release.apk --dir downloaded
+          cmp app-release.apk downloaded/app-release.apk
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          fi
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isPrerelease and (.isDraft | not))')" = true
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$TESTED_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$(cat latest-before.txt)"
+          gh release view "$TAG" --json url,assets
