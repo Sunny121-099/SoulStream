@@ -10,8 +10,21 @@ if not package.startswith("com.soulstream.app.preview."):
     raise ValueError("This check requires a preview install")
 
 
-def shell(*args):
-    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=25)
+def shell(*args, timeout=25):
+    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=timeout)
+
+
+def permission_dump():
+    # A cold emulator running the Flutter app can stall a package-service query.
+    # Retry the read-only query, but still require the explicit ungranted state.
+    for attempt in range(3):
+        try:
+            return shell("dumpsys", "package", package, timeout=45)
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
+            print(f"Permission report timed out (attempt {attempt + 1}); retrying", flush=True)
+            time.sleep(3)
 
 
 def screen():
@@ -45,7 +58,7 @@ shell("input", "keyevent", "KEYCODE_WAKEUP")
 shell("wm", "dismiss-keyguard")
 shell("am", "start", "-W", "-n", package + "/com.soulstream.app.MainActivity")
 time.sleep(6)
-assert "android.permission.READ_MEDIA_AUDIO: granted=false" in shell("dumpsys", "package", package)
+assert "android.permission.READ_MEDIA_AUDIO: granted=false" in permission_dump()
 library = locate("Library", before_open=True)
 if library is None:
     sys.exit("::error::Could not locate the Library tab on the signed-out Home screen")
