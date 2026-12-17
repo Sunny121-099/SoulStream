@@ -316,6 +316,7 @@ class LyricsService {
       // Limit parallel reads and break ties in configured order, never by
       // response speed. A weaker karaoke match cannot mask an exact video.
       var best = const LyricsResult();
+      final unverified = <LyricsResult>[];
       final pending = <LyricsProvider, Future<LyricsResult>>{};
       bool useful(LyricsProvider p) {
         if (p == LyricsProvider.genius) return best.isEmpty;
@@ -341,16 +342,60 @@ class LyricsService {
         final result = await pending.remove(p)!;
         if (id != _request || revision != _revision) return const LyricsResult();
         if (result.isEmpty) continue;
+        // Some direct endpoints return only the document. A successful HTTP
+        // lookup alone doesn't establish that it is this recording.
+        if (rankByRecording && result.match == LyricsMatch.query) {
+          if (result.isSynced) unverified.add(result);
+          continue;
+        }
         if (!preferWords || (result.match == LyricsMatch.recording && result.hasWords)) {
           return remember(result);
         }
         if (best.isEmpty || result._rank > best._rank) best = result;
+      }
+      if (best.isSynced && !best.hasWords) {
+        for (final candidate in unverified) {
+          if (candidate.hasWords && _sameTimeline(candidate, best)) {
+            return remember(candidate);
+          }
+        }
       }
       return remember(best);
     } finally {
       if (client == null) local.close();
       if (_request == id) _active = null;
     }
+  }
+
+  // Metadata-free karaoke can still improve a verified line transcript.
+  // Require matching text and timing at distinct points across the track.
+  static bool _sameTimeline(LyricsResult candidate, LyricsResult reference) {
+    final punctuation = RegExp(r'[^\p{L}\p{M}\p{N}]', unicode: true);
+    String normalize(String text) => text.toLowerCase().replaceAll(punctuation, '');
+    final lines = reference.syncedLines;
+    final words = candidate.syncedLines;
+    if (lines.length < 3 || words.length < 3) return false;
+    final matched = <String>{};
+    var index = 0;
+    var count = 0;
+    for (final line in lines) {
+      final time = line.timestamp.inMilliseconds;
+      while (index < words.length && words[index].timestamp.inMilliseconds < time - 1200) {
+        index++;
+      }
+      if (index == words.length) break;
+      final text = normalize(line.text);
+      if (text.isEmpty) continue;
+      for (var i = index; i < words.length && words[i].timestamp.inMilliseconds <= time + 1200; i++) {
+        if (normalize(words[i].text) != text) continue;
+        matched.add(text);
+        count++;
+        index = i + 1;
+        break;
+      }
+    }
+    return matched.length >= 3 && count * 4 >= lines.length * 3 &&
+        count * 4 >= words.length * 3;
   }
 
   static bool _wordSource(LyricsProvider p) =>

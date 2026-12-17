@@ -54,7 +54,7 @@ class LyricsCredit extends StatelessWidget {
                       ? Icons.radio_button_checked
                       : Icons.radio_button_unchecked),
                   const SizedBox(width: 12),
-                  Text(option.label),
+                  Expanded(child: Text(option.label)),
                 ],
               ),
             ),

@@ -255,6 +255,31 @@ void main() {
     }
   });
 
+  test('Automatic player rejects anonymous lyrics unless the verified timeline agrees', () async {
+    await enable([LyricsProvider.betterLyrics, LyricsProvider.lrclib]);
+    const timed = '<tt><body><div><p begin="1s"><span begin="1s">Day </span>'
+        '<span begin="2s">one</span></p><p begin="30s">Noon</p>'
+        '<p begin="90s">Night</p></div></body></tt>';
+    for (final scenario in ['unknown', 'different', 'same']) {
+      LyricsService.clearCache();
+      final service = LyricsService(client: MockClient((r) async {
+        if (r.url.host == 'api.betterlyrics.org') return json({'ttml': timed});
+        if (scenario == 'unknown') return http.Response('', 404);
+        return json({
+          'trackName':'Clouds', 'artistName':'Cloud artist', 'duration':172,
+          'syncedLyrics':scenario == 'different'
+              ? '[00:01]Day one\n[00:30]Noon\n[01:40]Night'
+              : '[00:01]Day one\n[00:30]Noon\n[01:30]Night',
+        });
+      }));
+      final result = await service.fetchLyrics(title: 'Clouds', artist: 'Cloud artist',
+          duration: const Duration(seconds: 172), rankByRecording: true);
+      expect(result.isEmpty, scenario == 'unknown');
+      expect(result.hasWords, scenario == 'same');
+      if (scenario == 'different') expect(result.provider, LyricsProvider.lrclib);
+    }
+  });
+
   test('Late lyrics from an earlier recording cannot replace or cache over a new request', () async {
     await enable([LyricsProvider.youtubeCaptions]);
     final slow = Completer<LyricsResult>();

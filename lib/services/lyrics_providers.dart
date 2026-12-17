@@ -76,7 +76,7 @@ class _LyricsSources {
 
   // Search endpoints must identify their result. Exact lookup endpoints can
   // return only a document. Never manufacture evidence from the query.
-  LyricsMatch? _match(Map row, {bool search = false, bool byVideo = false}) {
+  LyricsMatch? _match(Map row, {bool search = false, bool byVideo = false, bool envelope = false}) {
     final video = row['videoId'] ?? row['video_id'] ?? row['youtubeVideoId'];
     if (video != null && video != '' && track.videoId.isNotEmpty && video != track.videoId) {
       return null;
@@ -116,16 +116,16 @@ class _LyricsSources {
     if (known && difference > 4) return null;
     if (exactVideo || (named && known && difference <= 1.5)) return LyricsMatch.recording;
     if (named) return LyricsMatch.metadata;
-    if (_edit.hasMatch(track.title) && title == null) return null;
+    if (!envelope && _edit.hasMatch(track.title) && title == null) return null;
     return LyricsMatch.query;
   }
 
   LyricsMatch? _documentMatch(Map data) {
-    final outer = _match(data);
-    if (outer == null) return null;
     final metadata = data['metadata'] ?? data['trackInfo'];
-    if (metadata is! Map) return outer;
-    final inner = _match(metadata);
+    if (metadata is! Map) return _match(data);
+    final outer = _match(data, envelope: true);
+    if (outer == null) return null;
+    final inner = _match(metadata, envelope: outer != LyricsMatch.query);
     if (inner == null) return null;
     return inner.index > outer.index ? inner : outer;
   }

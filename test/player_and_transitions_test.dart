@@ -571,6 +571,7 @@ void main() {
       await tester.tap(find.text('Lyrics Style'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
+      await tester.ensureVisible(find.text(style.label));
       await tester.tap(find.text(style.label));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 380));
@@ -1015,9 +1016,11 @@ void main() {
     expect(scans.single, {'localMusic': true, 'requestAgain': false});
     expect(find.text('Grant & rescan'), findsOneWidget);
     await tester.pageBack();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Downloads'), findsOneWidget);
+    for (var i = 0; i < 15 && find.text('Downloads').hitTestable().evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(LocalMusicScreen), findsNothing);
+    expect(find.text('Downloads').hitTestable(), findsOneWidget);
     await openLocal();
     expect(scans.last['requestAgain'], isFalse);
     denyScan = false;
