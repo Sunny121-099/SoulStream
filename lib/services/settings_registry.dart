@@ -431,6 +431,13 @@ class SettingsRegistry {
       ],
     ),
     SettingsControlEntry(
+      id: 'appearance_weather_clock_format',
+      title: '24-hour weather clock',
+      subtitle: 'Choose 12-hour AM/PM or 24-hour time for the Home weather banner.',
+      category: SettingsCategory.appearance,
+      synonyms: <String>['weather', 'clock', 'time format', 'AM PM'],
+    ),
+    SettingsControlEntry(
       id: 'appearance_shimmer_blur',
       title: 'Shimmer & blur previews',
       subtitle: 'Shimmering skeleton screens and progressive photo reveal',

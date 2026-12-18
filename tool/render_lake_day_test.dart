@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
 typedef _Moment = ({String label, int hour, int minute});
@@ -72,7 +73,8 @@ void main() {
     }
 
     Future<void> render(List<_Moment> points, int columns, String filename,
-        {List<GlobalKey>? keys, List<int>? cloudCovers}) async {
+        {List<GlobalKey>? keys, List<int>? cloudCovers,
+        List<WeatherData>? reports}) async {
       final key = GlobalKey();
       final theme = ThemeData.dark(useMaterial3: true);
       await tester.pumpWidget(MaterialApp(
@@ -108,6 +110,7 @@ void main() {
                                     localLakeScene: true,
                                     sceneCoordinates: reference,
                                     sceneCloudCover: cloudCovers?[row * columns + column],
+                                    sceneWeather: reports?[row * columns + column],
                                     sceneClock: () => clock(points[row * columns + column]),
                                   ),
                                 ),
@@ -159,5 +162,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     tester.view.physicalSize = const Size(780, 830);
     await render(moments, 2, 'SoulStream-Near-Shore-Phone-Width');
+
+    final weatherKeys = [for (var i = 0; i < 8; i++) GlobalKey()];
+    final cases = [
+      (label: 'Clear sun', code: 0, temperature: 26.0, clouds: 8, wind: 8.0),
+      (label: 'Overcast', code: 3, temperature: 20.0, clouds: 95, wind: 10.0),
+      (label: 'Rain', code: 63, temperature: 17.0, clouds: 98, wind: 17.0),
+      (label: 'Thunderstorm', code: 95, temperature: 19.0, clouds: 99, wind: 46.0),
+      (label: 'Cold and dry', code: 1, temperature: 5.0, clouds: 28, wind: 8.0),
+      (label: 'Snow report', code: 73, temperature: -2.0, clouds: 91, wind: 12.0),
+      (label: 'Wind', code: 2, temperature: 16.0, clouds: 44, wind: 42.0),
+      (label: 'Fog', code: 45, temperature: 10.0, clouds: 91, wind: 7.0),
+    ];
+    await render([
+      for (final row in cases) (label: row.label, hour: 11, minute: 30),
+    ], 2, 'SoulStream-Weather-Conditions-Review', keys: weatherKeys, reports: [
+      for (final row in cases) WeatherData.fromWmoCode(
+        temperature: row.temperature, apparentTemperature: row.temperature,
+        code: row.code, cityName: '',
+        now: clock((label: row.label, hour: 11, minute: 30)),
+        cloudCover: row.clouds, windSpeed: row.wind, isDay: true,
+        placeType: WeatherPlaceType.lake,
+      ),
+    ]);
+    final weatherColors = (await tester.runAsync(() async =>
+        Future.wait(weatherKeys.map(sample))))!;
+    expect(luma(weatherColors[1]) - luma(weatherColors[3]), greaterThan(20),
+      reason: 'Actual overcast art should read brighter than thunderstorm art.');
+    expect(luma(weatherColors[2]) - luma(weatherColors[3]), greaterThan(8),
+      reason: 'Storm cloud tone should not reuse the exact ordinary-rain brightness.');
+
   });
 }

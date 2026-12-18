@@ -1538,7 +1538,8 @@ class _AppearanceSettingsPage extends StatelessWidget {
     return _SettingsSubPageScaffold(
       title: 'Appearance',
       listenable: Listenable.merge([
-        atmosphere, player, AppHaptics(), LyricsSourcesConfig.instance, prefs,
+        atmosphere, atmosphere.clockFormat, player, AppHaptics(),
+        LyricsSourcesConfig.instance, prefs,
       ]),
       childrenBuilder: (context) => [
         _settingsCard([
@@ -1626,6 +1627,15 @@ class _AppearanceSettingsPage extends StatelessWidget {
             trailing:
                 const Icon(Icons.chevron_right_rounded, color: Colors.white54),
             onTap: () => showWeatherPreviewSheet(context),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.schedule_rounded, color: Colors.white),
+            title: const Text('24-hour weather clock'),
+            subtitle: Text(atmosphere.use24HourClock
+                ? '24-hour time (21:05)'
+                : '12-hour time (9:05 PM)'),
+            value: atmosphere.use24HourClock,
+            onChanged: atmosphere.setUse24HourClock,
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),

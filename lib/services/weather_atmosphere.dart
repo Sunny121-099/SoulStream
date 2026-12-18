@@ -32,6 +32,7 @@ class WeatherAtmosphere extends ChangeNotifier {
   static final instance = WeatherAtmosphere._();
   static const _cacheKey = 'weather_atmosphere_v1';
   static const _intensityKey = 'weather_effect_intensity_v1';
+  static const _use24HourClockKey = 'weather_clock_24_hour_v1';
   static const _shimmerKey = 'design_shimmer_enabled_v1';
   static const _multiWaveKey = 'design_multi_wave_slider_v1';
   static const _funnyErrorsKey = 'design_funny_errors_v1';
@@ -65,6 +66,8 @@ class WeatherAtmosphere extends ChangeNotifier {
   final ValueNotifier<bool> pauseOverlayNotifier = ValueNotifier<bool>(false);
   DateTime? _lastFetch;
   double _effectIntensity = 1.0;
+  final ValueNotifier<bool> _use24HourClock = ValueNotifier<bool>(false);
+  bool _clockFormatEdited = false;
   bool _shimmerEnabled = true;
   bool _multiWaveSlider = true;
   bool _funnyErrors = true;
@@ -78,6 +81,8 @@ class WeatherAtmosphere extends ChangeNotifier {
           ? _service.sceneCoordinates : null;
   bool get onHomeTab => surfaceFullNotifier.value;
   double get effectIntensity => _effectIntensity;
+  ValueListenable<bool> get clockFormat => _use24HourClock;
+  bool get use24HourClock => _use24HourClock.value;
   bool get shimmerEnabled => _shimmerEnabled;
   bool get multiWaveSlider => _multiWaveSlider;
   bool get funnyErrors => _funnyErrors;
@@ -106,6 +111,16 @@ class WeatherAtmosphere extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_intensityKey, clamped);
+    } catch (_) {}
+  }
+
+  Future<void> setUse24HourClock(bool value) async {
+    if (use24HourClock == value) return;
+    _clockFormatEdited = true;
+    _use24HourClock.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_use24HourClockKey, value);
     } catch (_) {}
   }
 
@@ -149,6 +164,9 @@ class WeatherAtmosphere extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _effectIntensity =
           (prefs.getDouble(_intensityKey) ?? 1.0).clamp(0.0, 1.0);
+      if (!_clockFormatEdited) {
+        _use24HourClock.value = prefs.getBool(_use24HourClockKey) ?? false;
+      }
       _shimmerEnabled = prefs.getBool(_shimmerKey) ?? true;
       _multiWaveSlider = prefs.getBool(_multiWaveKey) ?? true;
       _funnyErrors = prefs.getBool(_funnyErrorsKey) ?? true;

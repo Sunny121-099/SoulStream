@@ -301,9 +301,7 @@ class WeatherData {
   WeatherEffectType effectType([DateTime? now]) {
     final clock = now ?? DateTime.now();
     final day = isDaytimeAt(clock);
-    if (const [71, 73, 75, 77, 85, 86].contains(weatherCode) ||
-        (temperature <= 1.5 &&
-            const [51, 53, 55, 61, 63, 65, 80, 81, 82].contains(weatherCode))) {
+    if (const [71, 73, 75, 77, 85, 86].contains(weatherCode)) {
       return WeatherEffectType.snow;
     }
     if (const [95, 96, 99].contains(weatherCode)) {

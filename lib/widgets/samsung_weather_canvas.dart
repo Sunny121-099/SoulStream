@@ -9,11 +9,13 @@ import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
 import 'cloudy_night.dart';
 import '../models/lake_sky.dart';
+import '../models/lake_weather.dart';
 
 /// Formats the weather banner's clock only; scene time still uses DateTime.
-String formatWeatherBannerClock(DateTime clock) {
-  final hour = clock.hour % 12;
+String formatWeatherBannerClock(DateTime clock, {bool use24Hour = false}) {
   final minute = clock.minute.toString().padLeft(2, '0');
+  if (use24Hour) return '${clock.hour.toString().padLeft(2, '0')}:$minute';
+  final hour = clock.hour % 12;
   final suffix = clock.hour < 12 ? 'AM' : 'PM';
   return '${hour == 0 ? 12 : hour}:$minute $suffix';
 }
@@ -114,6 +116,7 @@ class SamsungWeatherBanner extends StatefulWidget {
     this.sceneClock,
     this.sceneCoordinates,
     this.sceneCloudCover,
+    this.sceneWeather,
   });
 
   final VoidCallback onSearch;
@@ -125,6 +128,7 @@ class SamsungWeatherBanner extends StatefulWidget {
   final DateTime Function()? sceneClock;
   final SkyCoordinates? sceneCoordinates;
   final int? sceneCloudCover;
+  final WeatherData? sceneWeather;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -229,6 +233,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     return ListenableBuilder(
       listenable: Listenable.merge([
         if (!preview) atmosphere,
+        atmosphere.clockFormat,
         if (!preview) RecommendationCopy.instance,
         if (_lakeScene) atmosphere.surfaceFullNotifier,
         if (_lakeScene) atmosphere.pauseOverlayNotifier,
@@ -242,8 +247,10 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
         _scheduleVisibility();
         final realNow = widget.sceneClock?.call();
         final clock = preview ? DateTime(2026, 1, 1, 22) : atmosphere.effectiveClock(realNow);
-        final weather = preview ? _cloudy : atmosphere.effectiveWeather(realNow);
-        final effect = preview ? WeatherEffectType.partlyCloudy : atmosphere.activeEffect(realNow);
+        final weather = preview ? _cloudy : widget.sceneWeather ?? atmosphere.effectiveWeather(realNow);
+        final effect = preview ? WeatherEffectType.partlyCloudy
+            : weather?.effectType(clock) ?? atmosphere.activeEffect(realNow);
+        final lakeWeather = preview ? LakeWeather.neutral : LakeWeather.forReport(weather);
         final lakeSky = preview ? LakeSky.preview : _lakeScene ? LakeSky.at(
           clock,
           coordinates: widget.sceneCoordinates ?? atmosphere.sceneCoordinates,
@@ -328,7 +335,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
               ),
               const SizedBox(width: 10),
               Text(
-                formatWeatherBannerClock(clock),
+                formatWeatherBannerClock(clock, use24Hour: atmosphere.use24HourClock),
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.9),
                   fontSize: 34,
@@ -382,9 +389,9 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       cloudDrift: reduced ? const AlwaysStoppedAnimation(0.0) : _cloudController,
                       sky: lakeSky,
                       referenceMoon: preview,
-                      haze: preview ? 0 : lakeCloudHaze(
-                        weatherCode: weather?.weatherCode,
-                        cloudCover: widget.sceneCloudCover ?? weather?.cloudCover),
+                      weather: lakeWeather,
+                      haze: widget.sceneCloudCover == null ? lakeWeather.haze
+                          : lakeCloudHaze(cloudCover: widget.sceneCloudCover),
                       topInset: topInset,
                     ),
                   )

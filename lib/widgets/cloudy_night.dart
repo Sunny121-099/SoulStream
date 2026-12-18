@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'soulstream_logo.dart';
 import '../models/lake_sky.dart';
+import '../models/lake_weather.dart';
+import 'lake_weather_detail.dart';
 
 /// The short lake/logo clock and the much slower cloud drift share the banner's
 /// visibility and reduced-motion policy.
@@ -9,12 +11,14 @@ class CloudyNightScene extends StatelessWidget {
   const CloudyNightScene(
       {super.key, required this.phase, required this.topInset,
       this.cloudDrift = const AlwaysStoppedAnimation(0.0),
-      this.sky = LakeSky.preview, this.referenceMoon = false, this.haze = 0});
+      this.sky = LakeSky.preview, this.referenceMoon = false, this.haze = 0,
+      this.weather = LakeWeather.neutral});
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
   final bool referenceMoon;
   final double haze;
+  final LakeWeather weather;
   final double topInset;
 
   @override
@@ -29,7 +33,7 @@ class CloudyNightScene extends StatelessWidget {
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned.fill(
               child: CustomPaint(painter: _Lake(phase, cloudDrift, sky,
-                referenceMoon, haze, topInset, size)),
+                referenceMoon, haze, weather, topInset, size)),
             ),
             Positioned(
               left: w * .803 - size / 2,
@@ -51,7 +55,13 @@ class CloudyNightScene extends StatelessWidget {
                       alignment: anchor,
                       scaleX: 1,
                       scaleY: 1 - .047 * nod * nod,
-                      child: child,
+                      child: weather.umbrella || weather.sweater
+                          ? SizedBox.square(dimension: size, child: Stack(
+                              fit: StackFit.expand, clipBehavior: Clip.none,
+                              children: [child!, CustomPaint(
+                                painter: LakeMascotGear(weather, angle, sky.daylight))],
+                            ))
+                          : child,
                     ),
                   );
                 },
@@ -66,12 +76,13 @@ class CloudyNightScene extends StatelessWidget {
 
 class _Lake extends CustomPainter {
   _Lake(this.phase, this.cloudDrift, this.sky, this.referenceMoon,
-      this.haze, this.inset, this.logoSize) : super(repaint: Listenable.merge([phase, cloudDrift]));
+      this.haze, this.weather, this.inset, this.logoSize) : super(repaint: Listenable.merge([phase, cloudDrift]));
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
   final bool referenceMoon;
   final double haze;
+  final LakeWeather weather;
   final double inset;
   final double logoSize;
 
@@ -107,8 +118,14 @@ class _Lake extends CustomPainter {
     final day = sky.daylight;
     final warmth = sky.twilight;
     final ambient = sky.ambient;
-    final starsAndFireflies = sky.nightVisibility;
+    final starsAndFireflies = sky.nightVisibility * (1 - .92 * haze) *
+        (weather.raining || weather.snowing ? .18 : 1);
     final directLight = lakeDirectLight(haze);
+    final weatherShade = weather.thunder ? .82 : weather.raining ? .51
+        : weather.snowing ? .31 : weather.conditions == LakeConditions.wind ? .19 : 0.0;
+    final atmosphericTint = weather.thunder ? const Color(0xff202739)
+        : weather.raining ? const Color(0xff5a7390)
+        : weather.snowing ? const Color(0xffc8dbe6) : const Color(0xff819dac);
     final horizon = inset + .608 * h;
     final radius = math.min(.043 * w, .117 * h);
     final ink = Paint();
@@ -146,10 +163,19 @@ class _Lake extends CustomPainter {
     ];
     fill(Rect.fromLTRB(0, 0, w, horizon + 1), [
       for (var i = 0; i < nightSky.length; i++)
-        Color.lerp(illuminated(nightSky[i],
+        Color.lerp(Color.lerp(illuminated(nightSky[i],
           Color.lerp(daySky[i], overcastSky[i], haze)!),
-          Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth)!,
+          Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth),
+          atmosphericTint, (weatherShade * (i < 2 ? 1 : .72) * (.35 + .65 * day))
+            .clamp(0.0, 1.0))!,
     ]);
+    if (sunPoint != null && day > .08 && directLight > .08) {
+      final source = Rect.fromCenter(center: sunPoint, width: w * 1.18, height: h * .93);
+      c.drawOval(source, Paint()..shader = RadialGradient(colors: [
+        const Color(0xfffff3c8).withValues(alpha: day * directLight * .27),
+        const Color(0x00fff3c8),
+      ]).createShader(source));
+    }
     if (starsAndFireflies > .01) {
       for (final p in _points.take(58)) {
         final shimmer = .86 + .14 * math.sin(t * (2 + (p.z * 3).floor()) + p.x * 36);
@@ -217,6 +243,20 @@ class _Lake extends CustomPainter {
               colors: [rim, base, base.withValues(alpha: base.a * .68)],
               stops: const [0, .38, 1],
             ).createShader(const Rect.fromLTWH(0, 0, 200, 48)));
+      if (day > .17 || weather.thunder) {
+        final crease = Path()..moveTo(21, 39)
+          ..cubicTo(38, 30, 48, 33, 60, 29)
+          ..cubicTo(74, 25, 81, 16, 93, 21)
+          ..cubicTo(99, 14, 122, 8, 137, 25)
+          ..cubicTo(153, 20, 169, 31, 179, 38)
+          ..cubicTo(153, 35, 134, 34, 119, 33)
+          ..cubicTo(72, 37, 47, 41, 21, 39)..close();
+        c.drawPath(crease, Paint()..shader = LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [rim.withValues(alpha: .09 + .20 * day),
+            base.withValues(alpha: 0)],
+        ).createShader(const Rect.fromLTWH(0, 0, 200, 48)));
+      }
       c.restore();
     }
 
@@ -247,6 +287,8 @@ class _Lake extends CustomPainter {
         const Color(0xff5175aa), const Color(0xff1e3864));
     driftingCloud(.05, .331, .43, .131, 2,
         const Color(0xff5074ae), const Color(0xff243e77));
+
+    LakeWeatherDetail.distantStorm(c, size, inset, horizon, weather, t);
 
     // Overlapping ridges recede towards the moonlit gap in the centre.
     for (var layer = 0; layer < 3; layer++) {
@@ -326,6 +368,7 @@ class _Lake extends CustomPainter {
       return height - h * (.106 + near + right +
         .013 * math.sin(x * 24 + .6) + .042 * math.max(0, x - .82));
     }
+    LakeWeatherDetail.atmosphericDepth(c, size, inset, horizon, weather, t, day);
     final land = Path()..moveTo(0, height);
     for (var i = 0; i <= 100; i++) {
       land.lineTo(w * i / 100, bank(i / 100));
@@ -340,10 +383,14 @@ class _Lake extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              surface(const Color(0xff629595), const Color(0xffb0cc76),
-                const Color(0xff7aa59b), const Color(0xff918658), .55),
-              surface(const Color(0xff386d6f), const Color(0xff77a152),
-                const Color(0xff5f827c), const Color(0xff686747), .40),
+              weather.snowing ? illuminated(const Color(0xff677d94),
+                  const Color(0xffd4e5eb))
+                : surface(const Color(0xff629595), const Color(0xffb0cc76),
+                    const Color(0xff7aa59b), const Color(0xff918658), .55),
+              weather.snowing ? illuminated(const Color(0xff3d566e),
+                    const Color(0xffabc5d1))
+                : surface(const Color(0xff386d6f), const Color(0xff77a152),
+                    const Color(0xff5f827c), const Color(0xff686747), .40),
               surface(const Color(0xff1c3948), const Color(0xff4c783d),
                 const Color(0xff375966), const Color(0xff4b4b45), .30),
               surface(const Color(0xff0b1727), const Color(0xff294d30),
@@ -392,15 +439,19 @@ class _Lake extends CustomPainter {
         c.drawLine(point, point + Offset(slope * length, 3), shadow);
       }
     }
+    LakeWeatherDetail.bankRocks(c, size, h, bank, weather, day, warmth);
     for (final p in _points) {
       final x = .014 + .972 * p.x;
       final y = bank(x);
       final tall = (x - .803).abs() > .11 && (x > .56 || p.y > .74);
       final length = (tall ? (x > .56 ? 12 : 8) : 4) * p.z + .6;
       final a = Offset(x * w, y + 1);
-      final wind = math.sin(t * (tall ? 3 : 2) - x * 19 + p.y * 1.4);
-      final b = a + Offset(((p.y - .5) + (tall ? .31 : .16) * wind) * length,
-        -length * (1 - .08 * wind.abs()));
+      if (weather.snowing && p.z < .65) continue;
+      final gust = math.sin(t * (tall ? 3 : 2) - x * 19 + p.y * 1.4);
+      final leaning = (p.y - .5) + (tall ? .31 : .16) * gust +
+          weather.wind * (.43 + .35 * math.sin(t * 4 - x * 17));
+      final b = a + Offset(leaning * length,
+        -length * (1 - .12 * leaning.abs().clamp(0.0, 1.0)));
       final blade = Path()
         ..moveTo(a.dx - 1, a.dy)
         ..quadraticBezierTo(a.dx + (b.dx - a.dx) * .08, a.dy - length * .57, b.dx, b.dy)
@@ -417,10 +468,13 @@ class _Lake extends CustomPainter {
     const flowers = [(x: .68, hue: Color(0xffffcf88)),
       (x: .892, hue: Color(0xffeab7c5)), (x: .955, hue: Color(0xffffd792))];
     for (var i = 0; i < flowers.length; i++) {
+      if (weather.snowing) break;
       final flower = flowers[i];
       final root = Offset(flower.x * w, bank(flower.x));
       final height = math.min(13.0 + i * 1.5, h * .12);
-      final petal = root + Offset(2.6 * math.sin(t * 3 + i * 1.3), -height);
+      final bend = 2.6 * math.sin(t * 3 + i * 1.3) +
+          weather.wind * (4 + 2.4 * math.sin(t * 4 + i * 1.3));
+      final petal = root + Offset(bend, -height);
       c.drawPath(Path()..moveTo(root.dx, root.dy)
         ..quadraticBezierTo(root.dx - 1, root.dy - height * .6, petal.dx, petal.dy),
         Paint()..color = const Color(0xff75a691)..style = PaintingStyle.stroke
@@ -462,6 +516,8 @@ class _Lake extends CustomPainter {
           ..color = const Color(0xc6040d23)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8));
 
+    LakeWeatherDetail.weatherMotion(c, size, inset, weather, phase.value, day);
+
     // Blend this preview into Home's existing black shelf background.
     final fadeHeight = math.min(28.0, h * .22);
     fill(
@@ -491,6 +547,6 @@ class _Lake extends CustomPainter {
   @override
   bool shouldRepaint(_Lake old) =>
       old.phase != phase || old.cloudDrift != cloudDrift || old.sky != sky ||
-      old.referenceMoon != referenceMoon || old.haze != haze || old.inset != inset || old.logoSize != logoSize;
+      old.referenceMoon != referenceMoon || old.haze != haze || old.weather != weather || old.inset != inset || old.logoSize != logoSize;
 }
 
