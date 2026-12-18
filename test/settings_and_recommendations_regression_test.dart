@@ -391,6 +391,16 @@ void main() {
       );
     });
 
+    testWidgets('weather clock format switch updates and saves immediately',
+        (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Appearance',
+        switchTitle: '24-hour weather clock',
+        expectedPrefKey: 'weather_clock_24_hour_v1',
+      );
+    });
+
     testWidgets('Appearance hides glass options until the parent switch is enabled', (tester) async {
       registerPlatformMocks();
       SharedPreferences.setMockInitialValues(<String, Object>{

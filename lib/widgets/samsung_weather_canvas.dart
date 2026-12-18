@@ -11,9 +11,10 @@ import 'cloudy_night.dart';
 import '../models/lake_sky.dart';
 
 /// Formats the weather banner's clock only; scene time still uses DateTime.
-String formatWeatherBannerClock(DateTime clock) {
-  final hour = clock.hour % 12;
+String formatWeatherBannerClock(DateTime clock, {bool use24Hour = false}) {
   final minute = clock.minute.toString().padLeft(2, '0');
+  if (use24Hour) return '${clock.hour.toString().padLeft(2, '0')}:$minute';
+  final hour = clock.hour % 12;
   final suffix = clock.hour < 12 ? 'AM' : 'PM';
   return '${hour == 0 ? 12 : hour}:$minute $suffix';
 }
@@ -229,6 +230,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     return ListenableBuilder(
       listenable: Listenable.merge([
         if (!preview) atmosphere,
+        atmosphere.clockFormat,
         if (!preview) RecommendationCopy.instance,
         if (_lakeScene) atmosphere.surfaceFullNotifier,
         if (_lakeScene) atmosphere.pauseOverlayNotifier,
@@ -328,7 +330,10 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
               ),
               const SizedBox(width: 10),
               Text(
-                formatWeatherBannerClock(clock),
+                formatWeatherBannerClock(
+                  clock,
+                  use24Hour: atmosphere.use24HourClock,
+                ),
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.9),
                   fontSize: 34,

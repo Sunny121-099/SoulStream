@@ -1,0 +1,21 @@
+name: Verify weather clock settings (no release)
+
+on:
+  push:
+    branches: ['verify/weather-clock-settings']
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - run: flutter test test/weather_clock_test.dart test/settings_and_recommendations_regression_test.dart
