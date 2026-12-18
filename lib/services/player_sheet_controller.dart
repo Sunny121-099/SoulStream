@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/playback_origin.dart';
 
 /// Coordinates the synchronized Mini <-> Full-Screen music player expansion.
 class PlayerSheetController extends ChangeNotifier {
@@ -11,13 +12,26 @@ class PlayerSheetController extends ChangeNotifier {
   VoidCallback? _onExpand;
   VoidCallback? _onCollapse;
 
+  bool Function(PlaybackOrigin)? _canReturn;
+  ValueChanged<PlaybackOrigin>? _onReturn;
+
+  bool canReturn(PlaybackOrigin origin) => _canReturn?.call(origin) ?? false;
+
+  void returnTo(PlaybackOrigin origin) {
+    if (canReturn(origin)) _onReturn?.call(origin);
+  }
+
   bool get isAttached => _onExpand != null;
   bool get isExpanded => progress.value >= 0.5;
 
   void attach({
     required VoidCallback onExpand,
     required VoidCallback onCollapse,
+    bool Function(PlaybackOrigin)? canReturn,
+    ValueChanged<PlaybackOrigin>? onReturn,
   }) {
+    _canReturn = canReturn;
+    _onReturn = onReturn;
     _onExpand = onExpand;
     _onCollapse = onCollapse;
   }
@@ -26,8 +40,12 @@ class PlayerSheetController extends ChangeNotifier {
     required VoidCallback onExpand,
     required VoidCallback onCollapse,
   }) {
-    if (identical(_onExpand, onExpand)) _onExpand = null;
-    if (identical(_onCollapse, onCollapse)) _onCollapse = null;
+    if (_onExpand == onExpand && _onCollapse == onCollapse) {
+      _onExpand = null;
+      _onCollapse = null;
+      _onReturn = null;
+      _canReturn = null;
+    }
   }
 
   void updateProgress(double value) {

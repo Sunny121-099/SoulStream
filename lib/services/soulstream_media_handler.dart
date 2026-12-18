@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -6,15 +7,23 @@ import 'player_manager.dart';
 class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
   SoulStreamMediaHandler(this.player) {
     player.addListener(_publish);
-    player.audioPlayer.playbackEventStream
-        .listen((_) => _publish(), onError: (Object _) {});
+    _watchOutput();
   }
 
   final PlayerManager player;
+  AudioPlayer? _watched;
+  StreamSubscription<PlaybackEvent>? _events;
+  void _watchOutput() {
+    if (identical(_watched, player.audioPlayer)) return;
+    unawaited(_events?.cancel());
+    _watched = player.audioPlayer;
+    _events = _watched!.playbackEventStream.listen((_) => _publish(), onError: (Object _) {});
+  }
   int? _publishedState;
   (Object?, Duration)? _publishedMedia;
 
   void _publish() {
+    _watchOutput();
     final audio = player.audioPlayer;
     final song = player.currentSong;
     if (song == null) return;
@@ -42,21 +51,19 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
             ProcessingState.ready => AudioProcessingState.ready,
             ProcessingState.completed => AudioProcessingState.completed,
           };
-    final previous = player.currentIndex > 0;
     final next = player.currentIndex + 1 < player.queue.length;
     final state = Object.hash(
         key,
         audio.playing,
         processing,
         audio.speed,
-        previous,
         next,
         audio.position.inSeconds,
         audio.bufferedPosition.inSeconds);
     if (_publishedState == state) return;
     _publishedState = state;
     final controls = [
-      if (previous) MediaControl.skipToPrevious,
+      MediaControl.skipToPrevious,
       audio.playing ? MediaControl.pause : MediaControl.play,
       if (next) MediaControl.skipToNext,
     ];

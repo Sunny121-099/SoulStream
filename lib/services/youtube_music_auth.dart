@@ -20,21 +20,43 @@ class YouTubeMusicAuth extends ChangeNotifier {
 
   static const _cookieKey = 'ytm_auth_cookie';
   static const _accountKey = 'ytm_account_name';
+  static const _givenNameKey = 'ytm_given_name';
   static const _channel = MethodChannel('com.soulstream.app/local_audio');
 
   String _cookie = '';
   String _accountName = '';
+  String _givenName = '';
+  int _sessionChange = 0;
   Future<void>? _loadFuture;
 
   bool get isSignedIn => extractSapisid(_cookie) != null;
   String get accountName => _accountName;
   String get cookie => _cookie;
 
+  String get listenerName {
+    if (!isSignedIn) return 'you';
+    return _firstName(_givenName) ?? _firstName(_accountName) ?? 'you';
+  }
+
+  static String? _firstName(String name) {
+    final value = name.trim();
+    if (value.isEmpty || value.contains('@') || value.contains(',') ||
+        RegExp(r'^(?:account|profile|avatar|google account|user photo|sign in|unknown|null|undefined)\b',
+            caseSensitive: false).hasMatch(value)) {
+      return null;
+    }
+    final first = value.split(RegExp(r'\s+')).first;
+    return RegExp(r"^\p{L}[\p{L}\p{M}\u200c\u200d'’.-]*$", unicode: true).hasMatch(first)
+        ? first : null;
+  }
+
   Future<void> ensureLoaded() => _loadFuture ??= _load();
 
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_sessionChange != 0) return;
+      _givenName = prefs.getString(_givenNameKey) ?? '';
       _cookie = (prefs.getString(_cookieKey) ?? '').trim();
       _accountName = (prefs.getString(_accountKey) ?? '').trim();
       notifyListeners();
@@ -44,13 +66,24 @@ class YouTubeMusicAuth extends ChangeNotifier {
   Future<void> saveSession({
     required String cookie,
     String accountName = '',
+    String givenName = '',
   }) async {
+    final change = ++_sessionChange;
+    _givenName = _firstName(givenName) ?? '';
     _cookie = cookie.trim();
     _accountName = accountName.trim();
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (change != _sessionChange) return;
       await prefs.setString(_cookieKey, _cookie);
+      if (change != _sessionChange) return;
+      if (_givenName.isEmpty) {
+        await prefs.remove(_givenNameKey);
+      } else {
+        await prefs.setString(_givenNameKey, _givenName);
+      }
+      if (change != _sessionChange) return;
       if (_accountName.isNotEmpty) {
         await prefs.setString(_accountKey, _accountName);
       } else {
@@ -60,13 +93,19 @@ class YouTubeMusicAuth extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final change = ++_sessionChange;
+    _givenName = '';
     _cookie = '';
     _accountName = '';
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_cookieKey);
-      await prefs.remove(_accountKey);
+      if (change != _sessionChange) return;
+      await Future.wait([
+        prefs.remove(_cookieKey),
+        prefs.remove(_accountKey),
+        prefs.remove(_givenNameKey),
+      ]);
     } catch (_) {}
   }
 

@@ -22,7 +22,7 @@ class ArtworkColors {
 class ArtworkPaletteService {
   static final Map<String, ArtworkColors> _cache = {};
 
-  static Future<ArtworkColors> extractFromUrl(String imageUrl) async {
+  static Future<ArtworkColors> extractFromUrl(String imageUrl, {ImageProvider? provider}) async {
     if (imageUrl.isEmpty) {
       return ArtworkColors.defaultTheme;
     }
@@ -30,15 +30,17 @@ class ArtworkPaletteService {
     if (cached != null) return cached;
 
     try {
-      final image = await _loadUiImage(imageUrl);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final image = await _loadUiImage(provider ?? NetworkImage(imageUrl));
+      final pixels = image.width * image.height;
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba)
+          .whenComplete(image.dispose);
       if (byteData == null) {
         return ArtworkColors.defaultTheme;
       }
 
       final colors = extractFromRgbaBytes(
         byteData.buffer.asUint8List(),
-        pixelCount: image.width * image.height,
+        pixelCount: pixels,
       );
       _cache[imageUrl] = colors;
       return colors;
@@ -111,9 +113,8 @@ class ArtworkPaletteService {
     return ArtworkColors(primary: bestPrimary, secondary: secondary);
   }
 
-  static Future<ui.Image> _loadUiImage(String url) {
+  static Future<ui.Image> _loadUiImage(ImageProvider provider) {
     final completer = Completer<ui.Image>();
-    final provider = NetworkImage(url);
     final stream = provider.resolve(const ImageConfiguration(size: Size(64, 64)));
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
@@ -131,6 +132,9 @@ class ArtworkPaletteService {
       },
     );
     stream.addListener(listener);
-    return completer.future.timeout(const Duration(seconds: 5));
+    return completer.future.timeout(const Duration(seconds: 5), onTimeout: () {
+      stream.removeListener(listener);
+      throw TimeoutException("Artwork palette timeout");
+    });
   }
 }

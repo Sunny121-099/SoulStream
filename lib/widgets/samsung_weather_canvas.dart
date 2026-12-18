@@ -98,10 +98,12 @@ class SamsungWeatherBanner extends StatefulWidget {
     super.key,
     required this.onSearch,
     this.onTapForecast,
+    this.compactHomeHeader = false,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
+  final bool compactHomeHeader;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -148,6 +150,85 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
         final sky = weatherSkyColors(effect, clock);
         final topInset = MediaQuery.paddingOf(context).top;
         final isHot = effect == WeatherEffectType.hotSun;
+        final searchButton = Container(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.34),
+            shape: BoxShape.circle,
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: IconButton(
+            tooltip: 'Search songs or artists',
+            onPressed: widget.onSearch,
+            icon: const Icon(Icons.search_rounded,
+                color: Colors.white),
+          ),
+        );
+        final weatherSummary = Row(
+          key: const ValueKey('weatherSummary'),
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (weather != null) ...[
+              Text(
+                '${weather.temperature.round()}°',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: widget.compactHomeHeader ? 46 : 54,
+                  fontWeight: FontWeight.w200,
+                  height: 0.95,
+                  letterSpacing: -2.0,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !isDay && weather.weatherCode <= 1
+                            ? 'Clear Night'
+                            : weather.conditionName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
+                        style: TextStyle(
+                          color:
+                              Colors.white.withValues(alpha: 0.78),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else ...[
+              Icon(
+                isDay
+                    ? Icons.wb_sunny_outlined
+                    : Icons.nights_stay_outlined,
+                color: Colors.white.withValues(alpha: 0.92),
+                size: 38,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  fontSize: 34,
+                  fontWeight: FontWeight.w200,
+                  letterSpacing: -1.0,
+                ),
+              ),
+            ],
+          ],
+        );
 
         return GestureDetector(
           onLongPress: () => showWeatherPreviewSheet(context),
@@ -194,105 +275,39 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                           isDay: isDay,
                           celestialProgress: progress,
                           cloudCover: weather?.cloudCover ?? 20,
+                          celestialTopInset: widget.compactHomeHeader
+                              ? topInset + 54 : 0,
                         ),
                       ),
                     ),
                   ),
                 ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(16, topInset + 10, 16, 18),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    topInset + (widget.compactHomeHeader ? 4 : 10),
+                    16,
+                    widget.compactHomeHeader ? 14 : 18,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.34),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.16)),
-                            ),
-                            child: IconButton(
-                              tooltip: 'Search songs or artists',
-                              onPressed: widget.onSearch,
-                              icon: const Icon(Icons.search_rounded,
-                                  color: Colors.white),
-                            ),
-                          ),
-                        ],
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: searchButton,
                       ),
-                      const SizedBox(height: 18),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          if (weather != null) ...[
-                            Text(
-                              '${weather.temperature.round()}°',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 54,
-                                fontWeight: FontWeight.w200,
-                                height: 0.95,
-                                letterSpacing: -2.0,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    !isDay && weather.weatherCode <= 1
-                                        ? 'Clear Night'
-                                        : weather.conditionName,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.78),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else ...[
-                            Icon(
-                              isDay
-                                  ? Icons.wb_sunny_outlined
-                                  : Icons.nights_stay_outlined,
-                              color: Colors.white.withValues(alpha: 0.92),
-                              size: 38,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 34,
-                                fontWeight: FontWeight.w200,
-                                letterSpacing: -1.0,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 14),
+                      SizedBox(height: widget.compactHomeHeader ? 2 : 18),
+                      weatherSummary,
+                      SizedBox(height: widget.compactHomeHeader ? 7 : 14),
                       Text(
                         RecommendationCopy.instance.headline(clock),
+                        key: const ValueKey('weatherMoodHeadline'),
+                        maxLines: widget.compactHomeHeader ? 1 : null,
+                        overflow: widget.compactHomeHeader ? TextOverflow.ellipsis : null,
                         style: Theme.of(context).textTheme.displaySmall?.copyWith(
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.9,
-                              fontSize: 32,
+                              fontSize: widget.compactHomeHeader ? 20 : 32,
                               color: Colors.white,
                               shadows: const [
                                 Shadow(
@@ -302,21 +317,24 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                               ],
                             ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        RecommendationCopy.instance.greeting(
-                          clock,
-                          sky: weather == null ? null : effect,
+                      if (!widget.compactHomeHeader) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          key: const ValueKey('weatherMoodSubtitle'),
+                          RecommendationCopy.instance.greeting(
+                            clock,
+                            sky: weather == null ? null : effect,
+                          ),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            shadows: const [
+                              Shadow(color: Colors.black54, blurRadius: 10),
+                            ],
+                          ),
                         ),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.84),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          shadows: const [
-                            Shadow(color: Colors.black54, blurRadius: 10),
-                          ],
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -626,6 +644,7 @@ class _SamsungSkyPainter extends CustomPainter {
     required this.isDay,
     required this.celestialProgress,
     required this.cloudCover,
+    this.celestialTopInset = 0,
   });
 
   final double phase;
@@ -633,6 +652,7 @@ class _SamsungSkyPainter extends CustomPainter {
   final bool isDay;
   final double celestialProgress;
   final int cloudCover;
+  final double celestialTopInset;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -661,9 +681,11 @@ class _SamsungSkyPainter extends CustomPainter {
   }
 
   Offset _arcPoint(Size size, double t) {
-    final p0 = Offset(size.width * 0.42, size.height * 0.72);
-    final p1 = Offset(size.width * 0.72, size.height * 0.14);
-    final p2 = Offset(size.width * 0.96, size.height * 0.68);
+    final height = max(0.0, size.height - celestialTopInset);
+    final p0 = Offset(size.width * 0.42, celestialTopInset + height * 0.72);
+    final p1 = Offset(size.width * 0.72, celestialTopInset + height * 0.14);
+    final p2 = Offset(size.width * (celestialTopInset > 0 ? 0.90 : 0.96),
+        celestialTopInset + height * 0.68);
     final u = 1.0 - t;
     return Offset(
       u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
@@ -891,7 +913,8 @@ class _SamsungSkyPainter extends CustomPainter {
       old.phase != phase ||
       old.effect != effect ||
       old.isDay != isDay ||
-      old.celestialProgress != celestialProgress;
+      old.celestialProgress != celestialProgress ||
+      old.celestialTopInset != celestialTopInset;
 }
 
 class _ForegroundWeatherPainter extends CustomPainter {

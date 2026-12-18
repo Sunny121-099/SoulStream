@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/song.dart';
+import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
+import 'player_cover.dart';
 import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
 import 'track_download_button.dart';
@@ -13,6 +15,7 @@ class ArtworkThumb extends StatelessWidget {
   final double size;
   final double borderRadius;
   final double iconSize;
+  final bool nowPlaying;
 
   const ArtworkThumb({
     super.key,
@@ -20,6 +23,7 @@ class ArtworkThumb extends StatelessWidget {
     this.size = 48,
     this.borderRadius = 8,
     this.iconSize = 24,
+    this.nowPlaying = false,
   });
 
   @override
@@ -44,6 +48,16 @@ class ArtworkThumb extends StatelessWidget {
               size: iconSize,
             ),
           );
+
+    if (nowPlaying) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: SizedBox.square(
+          dimension: size,
+          child: PlayerCover(artwork: PlayerManager().artwork, song: song, placeholder: fallback),
+        ),
+      );
+    }
 
     final cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);
@@ -90,21 +104,32 @@ class SongTile extends StatelessWidget {
     this.onPlay,
   });
 
-  void _showSongMenu(BuildContext context) {
+  void _showSongMenu(BuildContext context) => showMenu(
+        context, song: song, playerManager: playerManager, onRemove: onRemove,
+      );
+
+  static void showMenu(
+    BuildContext context, {
+    required Song song,
+    required PlayerManager playerManager,
+    VoidCallback? onRemove,
+  }) {
     final isFav = playerManager.isFavorite(song);
     final downloadService = DownloadService();
     final canDownload = downloadService.canSaveTrack(song);
     final isDownloaded = downloadService.isDownloaded(song);
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF12121A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) {
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: ListView(
+            shrinkWrap: true,
             children: [
               ListTile(
                 leading: ArtworkThumb(song: song, size: 42),
@@ -201,6 +226,17 @@ class SongTile extends StatelessWidget {
                   Navigator.pop(context);
                 },
               ),
+              if (!song.isLiveRadio)
+                for (final artist in [true, false])
+                  if ((artist ? song.artist : song.album).isNotEmpty)
+                    ListTile(
+                      leading: Icon(artist ? Icons.person_outline : Icons.album_outlined),
+                      title: Text(artist ? 'Open artist' : 'Open album'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        CatalogScreen.forSong(context, song, artist: artist);
+                      },
+                    ),
               if (onRemove != null)
                 ListTile(
                   leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
@@ -210,7 +246,7 @@ class SongTile extends StatelessWidget {
                   ),
                   onTap: () {
                     Navigator.pop(context);
-                    onRemove!();
+                    onRemove();
                   },
                 ),
             ],

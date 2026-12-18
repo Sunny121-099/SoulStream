@@ -5,6 +5,8 @@ plugins {
 }
 
 def releaseKeystorePath = System.getenv("SOULSTREAM_ANDROID_KEYSTORE_PATH")
+def previewKeystorePath = System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PATH")
+def isPreview = System.getenv("SOULSTREAM_PREVIEW") == "true"
 
 android {
     namespace = "com.soulstream.app"
@@ -26,6 +28,7 @@ android {
 
     defaultConfig {
         applicationId = "com.soulstream.app"
+        manifestPlaceholders["soulstreamLabel"] = "SoulStream"
         minSdkVersion = flutter.minSdkVersion
         targetSdk = 35
         versionCode = flutter.versionCode
@@ -33,6 +36,10 @@ android {
         multiDexEnabled true
         buildConfigField "boolean", "LOCAL_ADMIN_ENABLED",
             (project.findProperty("soulstreamLocalAdmin") == "true").toString()
+    }
+
+    if (isPreview) {
+        sourceSets.release.manifest.srcFile "src/preview/AndroidManifest.xml"
     }
 
     signingConfigs {
@@ -44,6 +51,14 @@ android {
                 keyPassword System.getenv("SOULSTREAM_ANDROID_KEY_PASSWORD")
             }
         }
+if (previewKeystorePath) {
+    preview {
+        storeFile file(previewKeystorePath)
+        storePassword System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PASSWORD")
+        keyAlias System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEY_ALIAS")
+        keyPassword System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEY_PASSWORD")
+    }
+}
     }
 
     buildTypes {
@@ -55,13 +70,24 @@ android {
             shrinkResources false
         }
         release {
-            minifyEnabled false
-            shrinkResources false
-            signingConfig = releaseKeystorePath ? signingConfigs.release : signingConfigs.debug
+        if (isPreview) {
+    applicationIdSuffix = ".preview"
+    manifestPlaceholders["soulstreamLabel"] = "SoulStream Preview"
+    signingConfig = previewKeystorePath ? signingConfigs.preview : signingConfigs.debug
+} else {
+    signingConfig = releaseKeystorePath ? signingConfigs.release : signingConfigs.debug
+}
+minifyEnabled false
+shrinkResources false
         }
     }
 }
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Match the pinned just_audio Android renderer.
+    implementation "androidx.media3:media3-exoplayer:1.4.1"
 }

@@ -86,7 +86,7 @@ class MiniPlayer extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(10, 7, 6, 6),
                         child: Row(
                           children: [
-                            ArtworkThumb(song: currentSong, size: 40, borderRadius: 10),
+                            ArtworkThumb(song: currentSong, nowPlaying: true, size: 40, borderRadius: 10),
                             const SizedBox(width: 11),
                             Expanded(
                               child: ShaderMask(

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/song.dart';
+import 'ai_catalog_policy.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_public_client.dart';
 
@@ -14,6 +15,8 @@ class YouTubeVideoItem {
   final String thumbnailUrl;
   final Duration duration;
   final String album;
+  final String albumId;
+  final String artistId;
 
   const YouTubeVideoItem({
     required this.videoId,
@@ -22,7 +25,13 @@ class YouTubeVideoItem {
     required this.thumbnailUrl,
     this.duration = Duration.zero,
     this.album = '',
+    this.albumId = '',
+    this.artistId = '',
   });
+
+  bool get isBlockedByCatalogPolicy => AiCatalogPolicy.blocksPublishedTrack(
+        id: videoId, title: title, artist: channelTitle, album: album,
+      );
 
   String get defaultThumbnail {
     var url = thumbnailUrl.isNotEmpty
@@ -47,6 +56,8 @@ class YouTubeVideoItem {
         title: title,
         artist: channelTitle,
         album: album,
+        artistId: artistId,
+        albumId: albumId,
         imageUrl: defaultThumbnail,
         audioUrl: 'https://music.youtube.com/watch?v=$videoId',
         duration: duration,
@@ -61,6 +72,8 @@ class YouTubeVideoItem {
         thumbnailUrl: song.imageUrl,
         duration: song.duration,
         album: song.album,
+        artistId: song.artistId,
+        albumId: song.albumId,
       );
 }
 
@@ -72,13 +85,15 @@ typedef YouTubePlaylist = ({
 });
 
 class YouTubeSearchResult {
-  final List<YouTubeVideoItem> items;
+  final List<YouTubeVideoItem> _items;
+  List<YouTubeVideoItem> get items =>
+      _items.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
   final String? error;
 
   const YouTubeSearchResult({
-    this.items = const [],
+    List<YouTubeVideoItem> items = const [],
     this.error,
-  });
+  }) : _items = items;
 }
 
 class YouTubeHomeShelf {
@@ -93,15 +108,31 @@ class YouTubeHomeShelf {
 
 class YouTubeSuggestionsResult {
   final List<String> queries;
-  final List<YouTubeVideoItem> tracks;
+  final List<YouTubeVideoItem> _tracks;
+  List<YouTubeVideoItem> get tracks =>
+      _tracks.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
 
   const YouTubeSuggestionsResult({
     this.queries = const [],
-    this.tracks = const [],
-  });
+    List<YouTubeVideoItem> tracks = const [],
+  }) : _tracks = tracks;
 }
 
-/// Official YouTube Data API v3, FastAPI companion backend, and oEmbed client.
+enum CatalogKind { artist, album }
+
+class CatalogEntry {
+  const CatalogEntry({required this.kind, required this.name, this.id = '',
+      this.subtitle = '', this.artwork = '', this.artist = ''});
+  final CatalogKind kind;
+  final String name;
+  final String id;
+  final String subtitle;
+  final String artwork;
+  final String artist;
+}
+
+typedef CatalogPage = ({CatalogEntry entry, List<Song> tracks, List<CatalogEntry> albums});
+
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
   static const String _backendUrlPref = 'youtube_backend_url';
@@ -146,9 +177,11 @@ class YouTubeApiService {
     return const YouTubeSearchResult();
   }
 
-  static ({String artist, String album}) _browseCredits(Object? runs) {
+  static ({String artist, String album, String artistId, String albumId}) _browseCredits(Object? runs) {
     final artists = <String>{};
     var album = '';
+    var albumId = '';
+    var artistId = '';
     if (runs is List) {
       for (final run in runs.whereType<Map>()) {
         final text = run['text'];
@@ -167,14 +200,16 @@ class YouTubeApiService {
         if (type == 'MUSIC_PAGE_TYPE_ALBUM' ||
             (id is String && id.startsWith('MPRE'))) {
           album = text.trim();
+          if (id is String) albumId = id;
         } else if (type == 'MUSIC_PAGE_TYPE_ARTIST' ||
             type == 'MUSIC_PAGE_TYPE_USER_CHANNEL' ||
             (id is String && id.startsWith('UC'))) {
+          if (artists.isEmpty && id is String) artistId = id;
           artists.add(text.trim());
         }
       }
     }
-    return (artist: artists.join(', '), album: album);
+    return (artist: artists.join(', '), album: album, artistId: artistId, albumId: albumId);
   }
 
   static List<YouTubeHomeShelf> parseHomeShelves(Object? data) {
@@ -221,7 +256,8 @@ class YouTubeApiService {
         final twoRow = node['musicTwoRowItemRenderer'];
         if (twoRow is Map) {
           final id = read(twoRow, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
-          if (id is String && validId.hasMatch(id)) {
+          if (id is String && validId.hasMatch(id) &&
+              !AiCatalogPolicy.recordDisclosure(id, twoRow)) {
             final title = readRuns(twoRow['title']);
             if (title.isNotEmpty) {
               final subtitle = readRuns(twoRow['subtitle']);
@@ -245,6 +281,8 @@ class YouTubeApiService {
                       : subtitle.isNotEmpty ? subtitle : 'YouTube Music',
                   thumbnailUrl: image is String ? image : '',
                   album: credits.album,
+                  artistId: credits.artistId,
+                  albumId: credits.albumId,
                 ),
               );
             }
@@ -257,7 +295,8 @@ class YouTubeApiService {
       }
 
       visitTwoRow(contents);
-      return items.values.toList(growable: false);
+      return items.values.where((item) => !item.isBlockedByCatalogPolicy)
+          .toList(growable: false);
     }
 
     void visitShelves(Object? node) {
@@ -427,7 +466,8 @@ class YouTubeApiService {
           .map((r) => (r['text'] ?? '').toString())
           .join()
           .trim();
-      if (text.isNotEmpty && seenQueries.add(text.toLowerCase())) {
+      if (text.isNotEmpty && !AiCatalogPolicy.blocksCredit(text) &&
+          seenQueries.add(text.toLowerCase())) {
         queries.add(text);
       }
     }
@@ -469,12 +509,17 @@ class YouTubeApiService {
     final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
     for (final row in _renderers(data, 'playlistPanelVideoRenderer')) {
       final id = row['videoId'];
-      if (id is! String || !validId.hasMatch(id) || id == excludeId) continue;
+      if (id is! String || !validId.hasMatch(id) || id == excludeId ||
+          AiCatalogPolicy.recordDisclosure(id, row)) {
+        continue;
+      }
       final title = _firstRun(row['title']).trim();
       if (title.isEmpty) continue;
       final artist = _firstRun(row['longBylineText']).trim().isNotEmpty
           ? _firstRun(row['longBylineText']).trim()
           : _firstRun(row['shortBylineText']).trim();
+      final longCredits = _browseCredits(row['longBylineText']?['runs']);
+      final shortCredits = _browseCredits(row['shortBylineText']?['runs']);
       final thumbs = row['thumbnail']?['thumbnails'];
       final url = thumbs is List && thumbs.isNotEmpty ? thumbs.last['url'] : null;
       tracks.putIfAbsent(
@@ -485,14 +530,96 @@ class YouTubeApiService {
           channelTitle: artist.isNotEmpty ? artist : 'YouTube Music',
           thumbnailUrl: url is String ? url : '',
           duration: _parseTrackDuration(_firstRun(row['lengthText'])),
+          artistId: longCredits.artistId.isNotEmpty ? longCredits.artistId : shortCredits.artistId,
+          album: longCredits.album.isNotEmpty ? longCredits.album : shortCredits.album,
+          albumId: longCredits.albumId.isNotEmpty ? longCredits.albumId : shortCredits.albumId,
         ),
       );
     }
     for (final item in parseCatalogTracks(data, fromPlaylist: true)) {
-      if (item.videoId != excludeId) tracks.putIfAbsent(item.videoId, () => item);
+      if (item.videoId == excludeId) continue;
+      final existing = tracks[item.videoId];
+      if (existing == null ||
+          (existing.artistId.isEmpty && existing.albumId.isEmpty &&
+              existing.album.isEmpty &&
+              (item.artistId.isNotEmpty || item.albumId.isNotEmpty ||
+                  item.album.isNotEmpty))) {
+        tracks[item.videoId] = item;
+      }
     }
-    return tracks.values.take(20).toList(growable: false);
+    return tracks.values.where((item) => !item.isBlockedByCatalogPolicy)
+        .take(20).toList(growable: false);
   }
+
+  static List<CatalogEntry> parseEntries(Object? data, CatalogKind kind) {
+    final entries = <String, CatalogEntry>{};
+    for (final row in _renderers(data, 'musicResponsiveListItemRenderer')
+        .followedBy(_renderers(data, 'musicTwoRowItemRenderer'))) {
+      final id = row['navigationEndpoint']?['browseEndpoint']?['browseId'];
+      if (id is! String || !id.startsWith(kind == CatalogKind.artist ? 'UC' : 'MPRE')) continue;
+      final columns = row['flexColumns'];
+      dynamic column(int i) {
+        if (columns is! List || columns.length <= i) return null;
+        return columns[i]['musicResponsiveListItemFlexColumnRenderer']?['text'];
+      }
+      final title = _firstRun(column(0) ?? row['title']).trim();
+      if (title.isEmpty) continue;
+      final sub = column(1) ?? row['subtitle'];
+      final runs = sub?['runs'];
+      final subtitle = runs is List
+          ? runs.whereType<Map>().map((r) => r['text'] ?? '').join().trim() : '';
+      final images = (row['thumbnail'] ?? row['thumbnailRenderer'])
+          ?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'];
+      final art = images is List && images.isNotEmpty ? images.last['url'] : null;
+      final artist = _browseCredits(runs).artist;
+      if (AiCatalogPolicy.blocksCredit(artist) ||
+          AiCatalogPolicy.blocksCredit(title) ||
+          AiCatalogPolicy.recordDisclosure('', row)) {
+        continue;
+      }
+      entries[id] = CatalogEntry(kind: kind, id: id, name: title, subtitle: subtitle,
+        artwork: art is String ? art : '', artist: artist);
+    }
+    return entries.values.toList();
+  }
+
+  Future<List<CatalogEntry>> searchEntries(String query, CatalogKind kind) async {
+    if (query.trim().isEmpty) return [];
+    final response = await postYouTubeMusic('search', {
+      'query': query.trim(),
+      'params': kind == CatalogKind.artist ? 'EgWKAQIgAWoMEA4QChADEAQQCRAF'
+          : 'EgWKAQIYAWoMEA4QChADEAQQCRAF',
+    });
+    if (response.statusCode != 200) throw StateError('Catalogue unavailable');
+    return parseEntries(jsonDecode(utf8.decode(response.bodyBytes))['contents'], kind);
+  }
+
+  Future<CatalogPage> loadPage(CatalogEntry entry) async {
+    final contents = await _browseCatalog(entry.id);
+    final artist = entry.kind == CatalogKind.artist;
+    final albums = artist ? parseEntries(contents, CatalogKind.album) : <CatalogEntry>[];
+    // Only the album shelf belongs to this record. Exclude suggested releases.
+    final shelf = _renderers(contents, 'musicShelfRenderer').firstOrNull ??
+        _renderers(contents, 'musicPlaylistShelfRenderer').firstOrNull;
+    final rows = parseCatalogTracks(shelf ?? contents, fromPlaylist: true);
+    final tracks = <Song>[];
+    for (final item in rows) {
+      final title = item.channelTitle;
+      tracks.add(YouTubeVideoItem(
+        videoId: item.videoId,
+        title: item.title,
+        channelTitle: title != 'YouTube Music' && title.isNotEmpty ? title
+            : artist ? entry.name : entry.artist,
+        thumbnailUrl: item.thumbnailUrl.isEmpty ? entry.artwork : item.thumbnailUrl,
+        duration: item.duration,
+        album: artist ? item.album : entry.name,
+        albumId: artist ? item.albumId : entry.id,
+        artistId: artist && item.artistId.isEmpty ? entry.id : item.artistId,
+      ).toSong());
+    }
+    return (entry: entry, tracks: tracks.where(AiCatalogPolicy.allowsSong).toList(), albums: albums);
+  }
+
 
   Future<YouTubeSearchResult> searchCatalog(String query) async {
     query = query.trim();
@@ -730,6 +857,7 @@ class YouTubeApiService {
               0,
               'text',
             ]);
+        if (AiCatalogPolicy.recordDisclosure(id, row)) return;
         final title = column(0);
         final artist = column(1);
         final flex = row['flexColumns'];
@@ -766,12 +894,15 @@ class YouTubeApiService {
                   thumbnailUrl: image is String ? image : '',
                   duration: duration,
                   album: credits.album,
+                  artistId: credits.artistId,
+                  albumId: credits.albumId,
                 ));
       }
     }
 
     visit(contents);
-    return tracks.values.toList(growable: false);
+    return tracks.values.where((item) => !item.isBlockedByCatalogPolicy)
+        .toList(growable: false);
   }
 
   Future<String> loadApiKey() async {

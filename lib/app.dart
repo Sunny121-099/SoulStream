@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 import 'models/song.dart';
+import 'models/playback_origin.dart';
 import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
@@ -261,6 +262,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   bool _searchMounted = false;
   int _homePageDepth = 1;
   final _searchFocus = FocusNode();
+  final _searchScreen = GlobalKey<YouTubeScreenState>();
+  final _musicScreen = GlobalKey<IndiaMusicScreenState>();
   final _soulActive = ValueNotifier<bool>(false);
   final _homeNav = GlobalKey<NavigatorState>();
   final _exploreNav = GlobalKey<NavigatorState>();
@@ -545,11 +548,34 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
+  bool _canReturn(PlaybackOrigin source) => mounted && source.valid && switch (source.type) {
+    OriginType.search => true,
+    OriginType.quickPicks => _musicScreen.currentState?.canReturnToPicks(source.id) ?? false,
+    _ => false,
+  };
+
+  void _returnTo(PlaybackOrigin source) {
+    if (!_canReturn(source)) return;
+    _collapsePlayer();
+    if (source.type == OriginType.search) {
+      _openSearch();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchOpen) _searchScreen.currentState?.returnToResults(source);
+      });
+    } else {
+      _homeNav.currentState?.popUntil((route) => route.isFirst);
+      if (_currentIndex != 0 || _searchOpen) _selectTab(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _musicScreen.currentState?.returnToPicks(source.id);
+      });
+    }
+  }
+
   void _openSearch({bool showKeyboard = false}) {
     _cancelTabPreview();
     if (showKeyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searchOpen) _searchFocus.requestFocus();
+        if (mounted && _searchOpen) _searchScreen.currentState?.expandSearch();
       });
     }
     if (_searchOpen) return;
@@ -569,7 +595,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   void _closeSearch() {
     if (!_searchOpen) return;
-    _searchFocus.unfocus();
+    _searchScreen.currentState?.dismissKeyboard();
     setState(() => _searchOpen = false);
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -585,6 +611,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   void initState() {
     super.initState();
     PlayerSheetController.instance.attach(
+      canReturn: _canReturn,
+      onReturn: _returnTo,
       onExpand: _expandPlayer,
       onCollapse: _collapsePlayer,
     );
@@ -642,6 +670,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         PrimaryScrollController(
           controller: _tabScrollControllers[0],
           child: IndiaMusicScreen(
+            key: _musicScreen,
             onSearch: () => _openSearch(showKeyboard: true),
           ),
         ),
@@ -686,7 +715,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         if (_playerExpanded) {
           _collapsePlayer();
         } else if (_searchOpen) {
-          _closeSearch();
+          if (_searchScreen.currentState?.dismissKeyboard() != true) _closeSearch();
         }
       },
       child: Scaffold(
@@ -719,6 +748,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                       animation: _searchPortalCtrl,
                       child: RepaintBoundary(
                         child: YouTubeScreen(
+                          key: _searchScreen,
                           searchFocus: _searchFocus,
                           onBack: _closeSearch,
                         ),

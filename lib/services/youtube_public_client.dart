@@ -9,6 +9,10 @@ import 'youtube_catalog_auth_stub.dart'
 
 String? _catalogVisitor;
 
+// YouTube reports the track's measured loudness relative to its target.
+final _trackGain = <String, double>{};
+double? normalizationGain(String videoId) => _trackGain[videoId];
+
 Future<http.Response> searchYouTubeMusic(String query,
         {bool playlists = false}) =>
     _catalogRequest('search', {
@@ -38,8 +42,11 @@ Future<http.Response> getYouTubeMusicNextMix(String videoId) =>
       'isAudioOnly': true,
     });
 
+Future<http.Response> browseTimedLyrics(String browseId) =>
+    _catalogRequest('browse', {'browseId': browseId}, timedLyrics: true);
+
 Future<http.Response> _catalogRequest(
-    String endpoint, Map<String, Object?> fields) async {
+    String endpoint, Map<String, Object?> fields, {bool timedLyrics = false}) async {
   final catalogHeaders = await youtubeMusicCatalogHeaders();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http
@@ -53,8 +60,8 @@ Future<http.Response> _catalogRequest(
         body: jsonEncode({
           'context': {
             'client': {
-              'clientName': 'WEB_REMIX',
-              'clientVersion': '1.${date.replaceAll('-', '')}.01.00',
+              'clientName': timedLyrics ? 'ANDROID_MUSIC' : 'WEB_REMIX',
+              'clientVersion': timedLyrics ? '7.21.50' : '1.${date.replaceAll('-', '')}.01.00',
               'gl': 'IN',
               'hl': 'en',
             },
@@ -231,6 +238,11 @@ Future<ResolvedAudio> _fetchCatalogAudio(String videoId,
       throw StateError('Track is unavailable right now');
     }
 
+    final measured = player['playerConfig']?['audioConfig']?['loudnessDb'];
+    if (measured is num && measured.isFinite) {
+      if (_trackGain.length >= 128) _trackGain.remove(_trackGain.keys.first);
+      _trackGain[videoId] = (-measured.toDouble()).clamp(-12.0, 0.0);
+    }
     final rawManifest = player['streamingData']?['hlsManifestUrl'];
     final master = rawManifest is String ? Uri.tryParse(rawManifest) : null;
     if (master != null &&

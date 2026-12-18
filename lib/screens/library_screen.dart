@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/playlist.dart';
+import '../models/playback_origin.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
 import '../services/download_service.dart';
@@ -290,7 +291,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _openPlaylist(BuildContext context, UserPlaylist playlist) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _PlaylistDetailScreen(playlistId: playlist.id),
+        builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
       ),
     );
   }
@@ -1107,8 +1108,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
     _scan = _localAudio.scanDeviceMusic();
   }
 
-  void _rescan() {
-    final next = _localAudio.scanDeviceMusic();
+  void _rescan({bool requestAgain = false}) {
+    final next = _localAudio.scanDeviceMusic(requestAgain: requestAgain);
     setState(() {
       _scan = next;
     });
@@ -1139,9 +1140,9 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
           if (result.permissionDenied) {
             return SoulStreamErrorState(
               message:
-                  'Storage / Audio permission is needed to find music saved on this device.',
+                  'Local Music needs access to songs on this device. You can still stream without it. If Android stops asking, allow music access in App settings.',
               retryLabel: 'Grant & rescan',
-              onRetry: _rescan,
+              onRetry: () => _rescan(requestAgain: true),
             );
           }
           if (result.songs.isEmpty) {
@@ -1185,10 +1186,10 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
   }
 }
 
-class _PlaylistDetailScreen extends StatelessWidget {
+class PlaylistDetailScreen extends StatelessWidget {
   final String playlistId;
 
-  const _PlaylistDetailScreen({required this.playlistId});
+  const PlaylistDetailScreen({super.key, required this.playlistId});
 
   @override
   Widget build(BuildContext context) {
@@ -1233,7 +1234,8 @@ class _PlaylistDetailScreen extends StatelessWidget {
                       onPlay: () {
                         Navigator.pop(context);
                         playerManager.playSong(song,
-                            queue: tracks, queueTitle: pl.name);
+                            queue: tracks, queueTitle: pl.name,
+                            origin: PlaybackOrigin(OriginType.playlist, pl.id));
                       },
                       playerManager: playerManager,
                       onRemove: () =>

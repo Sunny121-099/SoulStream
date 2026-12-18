@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -71,17 +73,33 @@ class _YouTubeMusicSignInScreenState extends State<YouTubeMusicSignInScreen> {
 
       if (YouTubeMusicAuth.extractSapisid(cookie) != null) {
         var accountName = '';
+        var givenName = '';
         try {
-          final rawName = await _controller.runJavaScriptReturningResult(
-            'document.querySelector("img#img")?.alt || ""',
-          );
-          accountName = rawName.toString().replaceAll('"', '').trim();
-          if (accountName == 'null' || accountName == 'undefined') {
-            accountName = '';
+          // Read only the signed-in profile. An arbitrary page image may be
+          // an album or artist, and email is not a substitute for a name.
+          final profile = await _controller.runJavaScriptReturningResult(r"""
+            (() => {
+              if (location.hostname !== 'music.youtube.com') return '{}';
+              const avatar = document.querySelector(
+                'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button-renderer, ytmusic-nav-bar #avatar');
+              const header = document.querySelector('ytmusic-account-header-renderer');
+              const given = avatar?.getAttribute('data-given-name') ||
+                header?.querySelector('[itemprop="givenName"]')?.textContent || '';
+              const display = header?.querySelector('#account-name')?.textContent ||
+                avatar?.querySelector('img[alt]')?.alt || avatar?.getAttribute('alt') || '';
+              return JSON.stringify({given, display});
+            })()
+          """);
+          final raw = jsonDecode(profile.toString());
+          final names = raw is String ? jsonDecode(raw) : raw;
+          if (names is Map) {
+            accountName = names['display']?.toString().trim() ?? '';
+            givenName = names['given']?.toString().trim() ?? '';
           }
         } catch (_) {}
 
-        await auth.saveSession(cookie: cookie, accountName: accountName);
+        if (!mounted) return;
+        await auth.saveSession(cookie: cookie, accountName: accountName, givenName: givenName);
         if (mounted) Navigator.of(context).pop(true);
         return;
       }

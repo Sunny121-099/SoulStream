@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/player_manager.dart';
+import '../models/playback_origin.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
@@ -128,7 +129,12 @@ class PlaylistTracksScreen extends StatefulWidget {
     super.key,
     required this.catalog,
     required this.playlist,
+    this.isMix = false,
+    this.initialTracks,
   });
+
+  final bool isMix;
+  final YouTubeSearchResult? initialTracks;
 
   final YouTubeApiService catalog;
   final YouTubePlaylist playlist;
@@ -138,7 +144,9 @@ class PlaylistTracksScreen extends StatefulWidget {
 }
 
 class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
-  late var _tracks = widget.catalog.playlistTracks(widget.playlist.id);
+  late var _tracks = widget.initialTracks == null
+      ? widget.catalog.playlistTracks(widget.playlist.id)
+      : Future.value(widget.initialTracks!);
 
   Future<void> _refresh() async {
     final next = widget.catalog.playlistTracks(widget.playlist.id);
@@ -193,7 +201,10 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                   trailing: TrackActions(song: queue[index]),
                   onTap: () {
                     PlayerManager().playSong(queue[index],
-                        queue: queue, queueTitle: widget.playlist.title);
+                        queue: queue, queueTitle: widget.playlist.title,
+                        origin: PlaybackOrigin(widget.isMix
+                            ? OriginType.catalogMix : OriginType.catalogPlaylist,
+                          widget.playlist.id, name: widget.playlist.title));
                     PlayerSheetController.instance.openOrPush(
                       context,
                       (_) => const PlayerScreen(),
