@@ -15,7 +15,6 @@ import '../services/playback_cache.dart';
 import '../services/playback_engine_config.dart';
 import '../services/player_manager.dart';
 import '../services/settings_registry.dart';
-import '../services/spotify_cookie_service.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/app_update_tile.dart';
@@ -133,19 +132,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _settingsCard([
                 const SpotifyAccountTile(),
                 ListTile(
-                  leading: const Icon(Icons.cookie_outlined,
-                      color: Colors.white),
-                  title: const Text('Connect via sp_dc Cookie',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text(
-                    'Paste Spotify web session cookie',
-                    style: TextStyle(color: Colors.white54),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded,
-                      color: Colors.white54),
-                  onTap: () => _openSpDcSheet(context),
-                ),
-                ListTile(
                   leading: const Icon(Icons.account_circle_outlined,
                       color: Colors.white),
                   title: const Text('YouTube Music',
@@ -240,90 +226,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           );
         },
-      ),
-    );
-  }
-
-  void _openSpDcSheet(BuildContext context) {
-    final controller = TextEditingController();
-    bool isVerifying = false;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF111111),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            MediaQuery.of(sheetContext).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Spotify sp_dc Cookie',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                obscureText: true,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  hintText: 'Paste AQ... token here',
-                  hintStyle: const TextStyle(color: Colors.white38),
-                  filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.08),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: isVerifying
-                      ? null
-                      : () async {
-                          final raw = controller.text.trim();
-                          if (raw.isEmpty) return;
-                          setSheetState(() => isVerifying = true);
-                          await SpotifyCookieService.saveSpDc(raw);
-                          final token =
-                              await SpotifyCookieService.getValidAccessToken();
-                          if (sheetContext.mounted) {
-                            Navigator.of(sheetContext).pop();
-                          }
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  token != null
-                                      ? 'Spotify cookie verified and connected'
-                                      : 'Saved cookie, but token verification failed',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                  child: Text(isVerifying ? 'Verifying...' : 'Save & Connect'),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
