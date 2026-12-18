@@ -54,6 +54,22 @@ jobs:
           printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
           printf 'ready=true\n' >> "$GITHUB_OUTPUT"
 
+      - name: Check replacement signing certificate
+        shell: bash
+        env:
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
+            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          if [[ "$expected" == '47c1a33ae22e33ce759b8371c32155f272d44a153ba2aaa15ac6bc550533cf94' ]]; then
+            echo '::error::GitHub still has the old keystore. Replace SOULSTREAM_ANDROID_KEYSTORE with the v2 file.'
+            exit 1
+          fi
+          echo "EXPECTED_ANDROID_CERT_SHA256=$expected" >> "$GITHUB_ENV"
+          echo "Replacement certificate SHA-256: $expected"
+
       - name: Build APK
         env:
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
@@ -73,22 +89,25 @@ jobs:
 
       - name: Verify signed APK identity
         shell: bash
-        env:
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
-          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          test -n "$tools"
-          "$tools" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/soulstream-signer.txt"
+          tools=$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          if [[ -z "$tools" ]]; then
+            echo '::error::Android apksigner was not found.'
+            exit 1
+          fi
+          "$tools" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/soulstream-signer.txt"
           actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/soulstream-signer.txt")
-          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
-            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          test "$actual" = "$expected"
-          test "$actual" != '47c1a33ae22e33ce759b8371c32155f272d44a153ba2aaa15ac6bc550533cf94'
+          if [[ "$actual" != "$EXPECTED_ANDROID_CERT_SHA256" ]]; then
+            echo '::error::The APK signer did not match the replacement certificate.'
+            exit 1
+          fi
           package=$("$(dirname "$tools")/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$package" = 'com.soulstream.app'
+          if [[ "$package" != 'com.soulstream.app' ]]; then
+            echo "::error::Unexpected APK package: $package"
+            exit 1
+          fi
           printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
 
       - name: Upload APK
