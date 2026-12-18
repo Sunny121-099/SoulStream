@@ -7,6 +7,7 @@ import '../services/recommendation_copy.dart';
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
+import 'cloudy_night.dart';
 
 /// Shared sky palette builder tuned to Samsung Weather time & conditions.
 List<Color> weatherSkyColors(WeatherEffectType effect, DateTime clock) {
@@ -99,18 +100,20 @@ class SamsungWeatherBanner extends StatefulWidget {
     required this.onSearch,
     this.onTapForecast,
     this.compactHomeHeader = false,
+    this.cloudyNightPreview = false,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
   final bool compactHomeHeader;
+  final bool cloudyNightPreview;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
 }
 
 class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
 
   @override
@@ -119,34 +122,98 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 24),
-    )..repeat();
+    );
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  ScrollPosition? _scroll;
+  ValueNotifier<Rect?>? _cutout;
+  bool _active = true;
+  bool _canMove = false;
+  bool _onHome = false;
+  bool _scheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _scroll) {
+      _scroll?.removeListener(_scheduleVisibility);
+      _scroll = position?..addListener(_scheduleVisibility);
+    }
+    _cutout = context.findAncestorStateOfType<_WeatherAtmosphereOverlayState>()?._cutout;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (!_active) {
+      _controller.stop();
+    } else {
+      _scheduleVisibility();
+    }
+  }
+
+  void _scheduleVisibility() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted) return;
+      final box = context.findRenderObject() as RenderBox?;
+      Rect? bounds;
+      if (_onHome && box != null && box.attached && box.hasSize) {
+        final viewport = Offset.zero & MediaQuery.sizeOf(context);
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (rect.overlaps(viewport)) bounds = rect.intersect(viewport);
+      }
+      if (widget.cloudyNightPreview) _cutout?.value = bounds;
+      final animate = bounds != null && _active && _canMove;
+      if (animate && !_controller.isAnimating) _controller.repeat();
+      if (!animate && _controller.isAnimating) _controller.stop();
+    });
   }
 
   @override
   void dispose() {
+    _scroll?.removeListener(_scheduleVisibility);
+    WidgetsBinding.instance.removeObserver(this);
+    if (widget.cloudyNightPreview) _cutout?.value = null;
     _controller.dispose();
     super.dispose();
   }
 
+  // Display data for this banner only. Never select a global weather preset.
+  static const _cloudy = WeatherData(
+    temperature: 19, apparentTemperature: 18, weatherCode: 3,
+    conditionName: 'Cloudy night', cityName: '', placeType: WeatherPlaceType.lake,
+    recommendedMood: '', searchQuery: '', accentColor: Color(0xff92cbff),
+    isDay: false, cloudCover: 78,
+  );
+
   @override
   Widget build(BuildContext context) {
     final atmosphere = WeatherAtmosphere.instance;
-    final reducedMotion =
-        MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
-    if (reducedMotion && _controller.isAnimating) {
-      _controller.stop();
-    } else if (!reducedMotion && !_controller.isAnimating) {
-      _controller.repeat();
-    }
-
+    final preview = widget.cloudyNightPreview;
     return ListenableBuilder(
-      listenable: Listenable.merge([atmosphere, RecommendationCopy.instance]),
+      listenable: Listenable.merge([
+        if (!preview) atmosphere,
+        if (!preview) RecommendationCopy.instance,
+        if (preview) atmosphere.surfaceFullNotifier,
+        if (preview) atmosphere.pauseOverlayNotifier,
+        AppHaptics(),
+      ]),
       builder: (context, _) {
-        final clock = atmosphere.effectiveClock();
-        final weather = atmosphere.effectiveWeather();
-        final effect = atmosphere.activeEffect();
-        final isDay = atmosphere.isDaytime();
-        final progress = atmosphere.celestialProgress();
+        final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+        _onHome = TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true) &&
+            (!preview || (atmosphere.onHomeTab && !atmosphere.pauseOverlayNotifier.value));
+        _canMove = !reduced;
+        _scheduleVisibility();
+        final clock = preview ? DateTime(2026, 1, 1, 22) : atmosphere.effectiveClock();
+        final weather = preview ? _cloudy : atmosphere.effectiveWeather();
+        final effect = preview ? WeatherEffectType.partlyCloudy : atmosphere.activeEffect();
+        final isDay = !preview && atmosphere.isDaytime();
+        final progress = preview ? 0.4 : atmosphere.celestialProgress();
         final sky = weatherSkyColors(effect, clock);
         final topInset = MediaQuery.paddingOf(context).top;
         final isHot = effect == WeatherEffectType.hotSun;
@@ -264,7 +331,15 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       ),
                     ),
                   ),
-                Positioned.fill(
+                if (preview)
+                  Positioned.fill(
+                    child: CloudyNightScene(
+                      phase: reduced ? const AlwaysStoppedAnimation(0.0) : _controller,
+                      topInset: topInset,
+                    ),
+                  )
+                else
+                  Positioned.fill(
                   child: RepaintBoundary(
                     child: AnimatedBuilder(
                       animation: _controller,
@@ -300,7 +375,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       weatherSummary,
                       SizedBox(height: widget.compactHomeHeader ? 7 : 14),
                       Text(
-                        RecommendationCopy.instance.headline(clock),
+                        preview ? 'Night sounds' : RecommendationCopy.instance.headline(clock),
                         key: const ValueKey('weatherMoodHeadline'),
                         maxLines: widget.compactHomeHeader ? 1 : null,
                         overflow: widget.compactHomeHeader ? TextOverflow.ellipsis : null,
@@ -360,9 +435,29 @@ class WeatherAtmosphereOverlay extends StatefulWidget {
       _WeatherAtmosphereOverlayState();
 }
 
+// Keep the app-wide effects everywhere except the visible preview rectangle.
+class _OutsideBanner extends CustomClipper<Path> {
+  _OutsideBanner(this.area) : super(reclip: area);
+  final ValueNotifier<Rect?> area;
+
+  @override
+  Path getClip(Size size) {
+    final path = Path()..addRect(Offset.zero & size);
+    if (area.value case final rect?) {
+      path.fillType = PathFillType.evenOdd;
+      path.addRect(rect);
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_OutsideBanner oldClipper) => area != oldClipper.area;
+}
+
 class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  final _cutout = ValueNotifier<Rect?>(null);
 
   @override
   void initState() {
@@ -375,6 +470,7 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
 
   @override
   void dispose() {
+    _cutout.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -417,42 +513,50 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
           children: [
             widget.child,
             Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        washTint.withValues(alpha: washAlpha),
-                        Colors.transparent,
-                      ],
-                      stops: const [0.0, 0.42],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (!atmosphere.pauseOverlayNotifier.value)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, _) => CustomPaint(
-                        painter: _ForegroundWeatherPainter(
-                          phase: _controller.value,
-                          effect: effect,
-                          intensity: intensity,
-                          isDay: isDay,
-                          celestialProgress: progress,
-                          clock: clock,
+              child: ClipPath(
+                clipper: _OutsideBanner(_cutout),
+                clipBehavior: Clip.hardEdge,
+                child: Stack(fit: StackFit.expand, children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              washTint.withValues(alpha: washAlpha),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.42],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                  if (!atmosphere.pauseOverlayNotifier.value)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: AnimatedBuilder(
+                            animation: _controller,
+                            builder: (context, _) => CustomPaint(
+                              painter: _ForegroundWeatherPainter(
+                                phase: _controller.value,
+                                effect: effect,
+                                intensity: intensity,
+                                isDay: isDay,
+                                celestialProgress: progress,
+                                clock: clock,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
               ),
+            ),
           ],
         );
       },

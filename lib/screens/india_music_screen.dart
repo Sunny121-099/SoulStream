@@ -1187,6 +1187,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
               padding: EdgeInsets.zero,
               children: [
                 SamsungWeatherBanner(
+                  cloudyNightPreview: true,
                   onSearch: widget.onSearch,
                   compactHomeHeader: true,
                 ),
