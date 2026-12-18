@@ -7,6 +7,8 @@ class AppPreferences extends ChangeNotifier {
 
   static const _hideStatusBarKey = 'hide_status_bar_in_player_v1';
   static const _liquidGlassKey = 'appearance_liquid_glass_v1';
+  static const _glassPerformanceKey = 'appearance_glass_performance_v1';
+  static const _glassProgressiveBlurKey = 'appearance_glass_progressive_blur_v1';
 
   static const _hinglishLyricsKey = 'lyrics_hinglish_v1';
   static const _fullScreenCoverArtKey = 'appearance_full_screen_cover_v1';
@@ -53,6 +55,10 @@ class AppPreferences extends ChangeNotifier {
 
   bool _liquidGlass = true;
   bool get liquidGlass => _liquidGlass;
+  bool _glassPerformance = false;
+  bool get glassPerformance => _glassPerformance;
+  bool _glassProgressiveBlur = true;
+  bool get glassProgressiveBlur => _glassProgressiveBlur;
 
   bool _hinglishLyrics = true;
   bool get hinglishLyrics => _hinglishLyrics;
@@ -131,6 +137,8 @@ class AppPreferences extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _hideStatusBarInPlayer = prefs.getBool(_hideStatusBarKey) ?? false;
       _liquidGlass = prefs.getBool(_liquidGlassKey) ?? true;
+      _glassPerformance = prefs.getBool(_glassPerformanceKey) ?? false;
+      _glassProgressiveBlur = prefs.getBool(_glassProgressiveBlurKey) ?? true;
       _hinglishLyrics = prefs.getBool(_hinglishLyricsKey) ?? true;
       _fullScreenCoverArt = prefs.getBool(_fullScreenCoverArtKey) ?? true;
       _fullScreenPageArtwork = prefs.getBool(_fullScreenPageArtworkKey) ?? false;
@@ -220,6 +228,18 @@ class AppPreferences extends ChangeNotifier {
         _hinglishLyricsKey, _hinglishLyrics, value,
         (v) => _hinglishLyrics = v,
         (prefs, v) => prefs.setBool(_hinglishLyricsKey, v),
+      );
+
+  Future<void> setGlassPerformance(bool value) => _setAudio(
+        _glassPerformanceKey, _glassPerformance, value,
+        (v) => _glassPerformance = v,
+        (prefs, v) => prefs.setBool(_glassPerformanceKey, v),
+      );
+
+  Future<void> setGlassProgressiveBlur(bool value) => _setAudio(
+        _glassProgressiveBlurKey, _glassProgressiveBlur, value,
+        (v) => _glassProgressiveBlur = v,
+        (prefs, v) => prefs.setBool(_glassProgressiveBlurKey, v),
       );
 
   Future<void> setFullScreenCoverArt(bool value) => _setAudio(

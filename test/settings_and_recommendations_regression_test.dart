@@ -374,6 +374,43 @@ void main() {
       );
     });
 
+    testWidgets('Appearance hides glass options until the parent switch is enabled', (tester) async {
+      registerPlatformMocks();
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'appearance_liquid_glass_v1': false,
+      });
+      final prefs = AppPreferences.instance;
+      await prefs.init();
+      await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await tester.pumpAndSettle();
+
+      final appearance = find.text('Appearance');
+      await tester.scrollUntilVisible(appearance, 200,
+        scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(appearance);
+      await tester.pumpAndSettle();
+      await tester.tap(appearance);
+      await tester.pumpAndSettle();
+
+      final performance = find.text('Better performance for glass');
+      final progressive = find.text('Progressive blur');
+      final glass = find.text('Liquid Glass');
+      expect(performance, findsNothing);
+      expect(progressive, findsNothing);
+      await tester.tap(glass);
+      await tester.pumpAndSettle();
+      expect(performance, findsOneWidget);
+      expect(progressive, findsOneWidget);
+      await tester.tap(performance);
+      await tester.pumpAndSettle();
+      expect(prefs.glassPerformance, isTrue);
+      await tester.tap(glass);
+      await tester.pumpAndSettle();
+      expect(performance, findsNothing);
+      expect(progressive, findsNothing);
+      expect(prefs.glassPerformance, isTrue);
+    });
+
     testWidgets('Feel & Haptics switch flips immediately and persists', (tester) async {
       await verifySubpageSwitch(
         tester,

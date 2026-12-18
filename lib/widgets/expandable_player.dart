@@ -228,15 +228,28 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final radius = lerpDouble(35.0, 0.0, radiusT)!;
 
                 final glass = LiquidGlassTreatment.of(context);
+                final glassPrefs = AppPreferences.instance;
+                final progressiveGlass = glassPrefs.glassProgressiveBlur;
+                final fastGlass = glassPrefs.glassPerformance;
                 final miniTopTint = switch (glass) {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
-                    const Color(0x46DDEAFF), miniTopColor.withValues(alpha: 0.53),
+                    miniTopColor.withValues(alpha: 0.16),
+                    const Color(0xFF18191D).withValues(
+                      alpha: fastGlass ? (progressiveGlass ? .60 : .72)
+                          : (progressiveGlass ? .45 : .59),
+                    ),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
                   LiquidGlassTreatment.original => miniTopColor,
                 };
                 final miniBottomTint = switch (glass) {
-                  LiquidGlassTreatment.glass => miniBottomColor.withValues(alpha: 0.63),
+                  LiquidGlassTreatment.glass => Color.alphaBlend(
+                    miniBottomColor.withValues(alpha: 0.14),
+                    const Color(0xFF141518).withValues(
+                      alpha: fastGlass ? (progressiveGlass ? .83 : .75)
+                          : (progressiveGlass ? .73 : .62),
+                    ),
+                  ),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
                   LiquidGlassTreatment.original => miniBottomColor,
                 };
@@ -259,7 +272,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final fullScale = lerpDouble(0.95, 1.0, artCurve)!;
                 final fullShiftY = (1.0 - artCurve) * 20.0;
                 final borderAlpha = (glass == LiquidGlassTreatment.glass
-                    ? 0.27 : 0.14) * (1.0 - opaqueT);
+                    ? 0.08 : 0.14) * (1.0 - opaqueT);
                 final shadowAlpha = 0.45 * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
 
@@ -321,9 +334,12 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   child: Offstage(
                                     offstage: t >= 0.02,
                                     child: BackdropFilter(
-                                      enabled: glass != LiquidGlassTreatment.opaque,
-                                      filter: ImageFilter.blur(
-                                          sigmaX: 14, sigmaY: 14),
+                                      enabled: LiquidGlassTreatment.backdropEnabled(
+                                        glass, performance: fastGlass,
+                                      ),
+                                      filter: glass == LiquidGlassTreatment.glass
+                                          ? ImageFilter.blur(sigmaX: 7, sigmaY: 7)
+                                          : ImageFilter.blur(sigmaX: 14, sigmaY: 14),
                                       child: const SizedBox.expand(),
                                     ),
                                   ),

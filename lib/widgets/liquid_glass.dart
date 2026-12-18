@@ -21,17 +21,52 @@ enum LiquidGlassTreatment {
         highContrast: MediaQuery.highContrastOf(context),
       );
 
+  static bool backdropEnabled(LiquidGlassTreatment treatment, {
+    required bool performance,
+  }) =>
+      treatment == original || (treatment == glass && !performance);
+
   static const dockTint = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xAE52647A), Color(0x70131C2D), Color(0x9B24364D)],
-    stops: [0.0, 0.48, 1.0],
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0x9A17191D), Color(0x9F141519)],
   );
+
+  // A single backdrop sample sits under this wash. A lighter top edge and
+  // darker body make frosting feather into the scrolling page. No second
+  // backdrop pass or animated shaders are used.
+  static const progressiveDockTint = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0x771B1D23), Color(0xAA17191D), Color(0xC3131417)],
+    stops: [0, .48, 1],
+  );
+
+  static const fastDockTint = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xB31A1C22), Color(0xCF141519)],
+  );
+
+  static const fastProgressiveDockTint = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0x9A1A1C22), Color(0xC417191D), Color(0xD8141519)],
+    stops: [0, .48, 1],
+  );
+
+  static LinearGradient dockSurface({
+    required bool progressive,
+    required bool performance,
+  }) =>
+      performance
+          ? (progressive ? fastProgressiveDockTint : fastDockTint)
+          : (progressive ? progressiveDockTint : dockTint);
 
   static const cardTint = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xA0364254), Color(0xAE1A2230), Color(0x8B222E40)],
+    colors: [Color(0xC425272D), Color(0xE01A1B1F), Color(0xC2222429)],
   );
 }
 
@@ -60,15 +95,15 @@ class _LiquidGlassRimPainter extends CustomPainter {
     final radius = this.radius.clamp(0.0, rect.shortestSide / 2).toDouble();
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3
+      ..strokeWidth = 1
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
           Colors.white.withValues(alpha: 0.67 * strength),
           const Color(0xFFE8F0FF).withValues(alpha: 0.26 * strength),
-          const Color(0xFF91B7ED).withValues(alpha: 0.10 * strength),
-          const Color(0xFFBDDCFF).withValues(alpha: 0.41 * strength),
+          Colors.white.withValues(alpha: 0.09 * strength),
+          Colors.white.withValues(alpha: 0.38 * strength),
         ],
         stops: const [0, .30, .70, 1],
       ).createShader(rect);
