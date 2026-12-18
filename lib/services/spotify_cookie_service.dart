@@ -7,7 +7,9 @@ class SpotifyCookieService {
   static const _channel = MethodChannel('com.soulstream/spotify_cookie');
   static const _prefKey = 'spotify_sp_dc_token';
   static const _accessTokenKey = 'spotify_web_access_token';
+  static const _clientTokenKey = 'spotify_web_client_token';
   static const _expiryKey = 'spotify_web_token_expiry';
+  static String? lastError;
 
   /// Extracts `sp_dc` from Android WebView CookieManager after login
   static Future<String?> extractFromWebView({bool clearToken = true}) async {
@@ -38,12 +40,17 @@ class SpotifyCookieService {
     if (clearToken) {
       // Clear cached bearer token so next call fetches a fresh one
       await prefs.remove(_accessTokenKey);
+      await prefs.remove(_clientTokenKey);
       await prefs.remove(_expiryKey);
     }
   }
 
   /// Saves a live Spotify Web Player Bearer token captured from the WebView.
-  static Future<void> saveAccessToken(String token, {int? expiryMs}) async {
+  static Future<void> saveAccessToken(
+    String token, {
+    int? expiryMs,
+    String? clientToken,
+  }) async {
     final cleaned = token
         .trim()
         .replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '')
@@ -56,6 +63,10 @@ class SpotifyCookieService {
         expiryMs ?? (DateTime.now().millisecondsSinceEpoch + 55 * 60 * 1000);
     await prefs.setString(_accessTokenKey, cleaned);
     await prefs.setInt(_expiryKey, expiry);
+    if (clientToken != null && clientToken.trim().isNotEmpty) {
+      await prefs.setString(_clientTokenKey, clientToken.trim());
+    }
+    lastError = null;
   }
 
   static Future<String?> getSavedSpDc() async {
@@ -64,11 +75,19 @@ class SpotifyCookieService {
     return (val != null && val.isNotEmpty) ? val : null;
   }
 
+  static Future<String?> getSavedClientToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    final val = prefs.getString(_clientTokenKey);
+    return (val != null && val.isNotEmpty) ? val : null;
+  }
+
   static Future<void> disconnect() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefKey);
     await prefs.remove(_accessTokenKey);
+    await prefs.remove(_clientTokenKey);
     await prefs.remove(_expiryKey);
+    lastError = null;
     try {
       await _channel.invokeMethod('clearSpotifyCookies');
     } catch (_) {}
@@ -83,6 +102,7 @@ class SpotifyCookieService {
     if (cachedToken != null &&
         cachedToken.isNotEmpty &&
         DateTime.now().millisecondsSinceEpoch < expiryMs - 60000) {
+      lastError = null;
       return cachedToken;
     }
 
@@ -113,10 +133,15 @@ class SpotifyCookieService {
 
           await prefs.setString(_accessTokenKey, token);
           await prefs.setInt(_expiryKey, expiry);
+          lastError = null;
           return token;
         }
       }
-    } catch (_) {}
+      lastError =
+          'No Web Player token captured (HTTP ${response.statusCode}). Tap Refresh to sign in via Web Player.';
+    } catch (_) {
+      lastError = 'No Web Player token captured.';
+    }
     return null;
   }
 
@@ -127,18 +152,31 @@ class SpotifyCookieService {
       return null;
     }
 
+    final clientToken = await getSavedClientToken();
+    final headers = <String, String>{
+      'Authorization': 'Bearer $token',
+      'Accept': 'application/json',
+    };
+    if (clientToken != null) {
+      headers['client-token'] = clientToken;
+    }
+
     try {
       final res = await http.get(
         Uri.parse('https://api.spotify.com/v1/me'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: headers,
       );
 
       if (res.statusCode == 200) {
         final json = jsonDecode(res.body) as Map<String, dynamic>;
         final displayName = (json['display_name'] as String?)?.trim() ?? '';
+        lastError = null;
         return displayName.isNotEmpty ? displayName : 'Spotify account';
       }
-    } catch (_) {}
+      lastError = 'Spotify API returned HTTP ${res.statusCode}.';
+    } catch (_) {
+      lastError = 'Spotify API request failed.';
+    }
     return null;
   }
 
@@ -149,18 +187,31 @@ class SpotifyCookieService {
       return [];
     }
 
+    final clientToken = await getSavedClientToken();
+    final headers = <String, String>{
+      'Authorization': 'Bearer $token',
+      'Accept': 'application/json',
+    };
+    if (clientToken != null) {
+      headers['client-token'] = clientToken;
+    }
+
     try {
       final res = await http.get(
         Uri.parse('https://api.spotify.com/v1/me/playlists'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: headers,
       );
 
       if (res.statusCode == 200) {
         final json = jsonDecode(res.body) as Map<String, dynamic>;
         final items = (json['items'] as List<dynamic>? ?? []);
+        lastError = null;
         return items.cast<Map<String, dynamic>>();
       }
-    } catch (_) {}
+      lastError = 'Spotify API returned HTTP ${res.statusCode}.';
+    } catch (_) {
+      lastError = 'Spotify API request failed.';
+    }
     return [];
   }
 }
