@@ -56,6 +56,24 @@ class CloudyNightScene extends StatelessWidget {
   }
 }
 
+/// Small periodic details only. Their geometry stays anchored between frames.
+class CloudyNightMotion {
+  const CloudyNightMotion._();
+
+  static double starAlpha(double angle, double seed, double base) {
+    final change = seed < .74 ? 0.0 : .065 * math.sin(angle + seed * 9);
+    return (base + change).clamp(0.0, 1.0).toDouble();
+  }
+
+  static double grassBend(double angle, double shoreX, double length) =>
+      math.sin(angle * 2 - shoreX * 14) * math.min(1.8, length * .15);
+
+  static double fireflyGlow(double angle, double seed) {
+    final pulse = .5 + .5 * math.sin(angle * 2 + seed * 11);
+    return .24 + .56 * pulse * pulse;
+  }
+}
+
 class _Lake extends CustomPainter {
   _Lake(this.phase, this.inset, this.logoSize) : super(repaint: phase);
   final Animation<double> phase;
@@ -98,7 +116,9 @@ class _Lake extends CustomPainter {
     ]);
     for (final p in _points.take(58)) {
       c.drawCircle(Offset(p.x * w, p.y * horizon * .8), .23 + p.z * .54,
-          ink..color = Colors.white.withValues(alpha: .14 + p.z * .52));
+          ink..color = Colors.white.withValues(
+            alpha: CloudyNightMotion.starAlpha(t, p.z, .14 + p.z * .52),
+          ));
     }
     c.drawCircle(
         moon,
@@ -249,24 +269,35 @@ class _Lake extends CustomPainter {
               Color(0xff050d20)
             ],
           ).createShader(land.getBounds()));
+    var fireflies = 0;
     for (final p in _points) {
       final x = .61 + .39 * p.x;
       final y = bank(x);
       final tall = (x - .803).abs() > .11;
       final length = (tall ? 12 : 4) * p.z + .6;
       final a = Offset(x * w, y + 1);
-      final b = a + Offset((p.y - .5) * length, -length);
+      final bend = tall ? CloudyNightMotion.grassBend(t, x, length) : 0.0;
+      final b = a + Offset((p.y - .5) * length + bend, -length);
       final blade = Path()
         ..moveTo(a.dx - 1, a.dy)
-        ..lineTo(b.dx, b.dy)
-        ..lineTo(a.dx + .7, a.dy);
+        ..quadraticBezierTo(a.dx - .6 + bend * .17, a.dy - length * .45, b.dx, b.dy)
+        ..quadraticBezierTo(a.dx + .7 + bend * .17, a.dy - length * .45, a.dx + .7, a.dy);
       c.drawPath(
           blade,
           ink
             ..color =
                 p.y > .66 ? const Color(0xff649ba4) : const Color(0xff20465a));
-      if (tall && p.z > .84) {
-        c.drawCircle(b, .85, ink..color = const Color(0xfff8d592));
+      if (tall && p.z > .87 && fireflies < 5) {
+        fireflies++;
+        final glow = CloudyNightMotion.fireflyGlow(t, p.y);
+        final point = a + Offset(
+          (p.y - .5) * 8 + .65 * math.sin(t + p.x * 8),
+          -length - 2.5 - p.x * 4,
+        );
+        c.drawCircle(point, 2.5,
+            ink..color = const Color(0xfff8d592).withValues(alpha: glow * .15));
+        c.drawCircle(point, .78,
+            ink..color = const Color(0xfff8d592).withValues(alpha: glow));
       }
     }
     final shade = Offset(w * .803, height - h * .116);

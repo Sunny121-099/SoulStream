@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,26 @@ import 'package:soulstream/widgets/soulstream_logo.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('small weather details repeat continuously and never flash', () {
+    const turn = math.pi * 2;
+    for (final seed in [.13, .77, .93]) {
+      final twinkle = CloudyNightMotion.starAlpha(0, seed, .6);
+      final glow = CloudyNightMotion.fireflyGlow(0, seed);
+      final bend = CloudyNightMotion.grassBend(0, seed, 12);
+      expect(CloudyNightMotion.starAlpha(turn, seed, .6), closeTo(twinkle, 1e-9));
+      expect(CloudyNightMotion.fireflyGlow(turn, seed), closeTo(glow, 1e-9));
+      expect(CloudyNightMotion.grassBend(turn, seed, 12), closeTo(bend, 1e-9));
+      for (var i = 0; i < 24; i++) {
+        final angle = turn * i / 24;
+        expect(CloudyNightMotion.starAlpha(angle, seed, .6), inInclusiveRange(.53, .67));
+        expect(CloudyNightMotion.fireflyGlow(angle, seed), inInclusiveRange(.24, .81));
+        expect(CloudyNightMotion.grassBend(angle, seed, 12).abs(), lessThanOrEqualTo(1.8));
+      }
+    }
+    expect(CloudyNightMotion.grassBend(0, .8, 12),
+        isNot(CloudyNightMotion.grassBend(math.pi / 4, .8, 12)));
+  });
   late WeatherAtmosphere atmosphere;
   setUp(() {
     SharedPreferences.setMockInitialValues({});
