@@ -142,6 +142,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
         final colors = widget.playerManager.artworkColors;
         final isPlaying = widget.playerManager.isPlaying;
+        final edgeToEdgeCover = AppPreferences.instance.fullScreenCoverArt;
         final isFav = widget.playerManager.isFavorite(song);
         final duration = widget.playerManager.duration;
 
@@ -245,8 +246,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
                 final artLeft = lerpDouble(13.0, 0.0, artCurve)!;
                 final artTop = lerpDouble(13.0, 0.0, artCurve)!;
-                final artW = lerpDouble(44.0, screenW, artCurve)!;
-                final artH = lerpDouble(44.0, cardHeight, artCurve)!;
+                final artW = lerpDouble(44.0, edgeToEdgeCover ? screenW : 44.0, artCurve)!;
+                final artH = lerpDouble(44.0, edgeToEdgeCover ? cardHeight : 44.0, artCurve)!;
                 final artRadius = lerpDouble(12.0, 0.0, artCurve)!;
 
                 final artOpacity = lyricsMode
@@ -355,7 +356,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
-                                if (t > .3)
+                                if (edgeToEdgeCover && t > .3)
                                   Positioned.fill(child: IgnorePointer(child: Opacity(
                                     opacity: .42 * artMaskAlpha,
                                     child: ImageFiltered(
@@ -374,7 +375,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                             !MediaQuery.disableAnimationsOf(context)
                                         ? const Duration(milliseconds: 220)
                                         : Duration.zero,
-                                    opacity: artOpacity,
+                                    opacity: edgeToEdgeCover ? artOpacity : miniOpacity,
                                       child: DecoratedBox(
                                         decoration: BoxDecoration(
                                           borderRadius:

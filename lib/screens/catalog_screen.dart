@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../models/playback_origin.dart';
+import '../services/app_preferences.dart';
 import '../services/download_service.dart';
+import '../widgets/page_cover_art.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/song_tile.dart';
@@ -115,46 +117,61 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   entry.id, name: entry.name));
             Navigator.of(context).popUntil((route) => route.settings.name != 'soulstream/catalog');
           }
-          return ListenableBuilder(listenable: player, builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 40),
-            children: [
-              Center(child: CatalogArtwork(entry, size: 168)),
-              const SizedBox(height: 16),
-              Text(entry.name, textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800)),
-              if (entry.subtitle.isNotEmpty || (!artist && entry.artist.isNotEmpty))
-                Padding(padding: const EdgeInsets.only(top: 6),
-                  child: Text(entry.subtitle.isEmpty ? entry.artist : entry.subtitle,
-                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60))),
-              if (tracks.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Center(child: FilledButton.icon(onPressed: () => play(tracks.first),
-                  icon: const Icon(Icons.play_arrow_rounded), label: const Text('Play all'))),
-              ],
-              if (data.albums.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                const Text('Albums', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                SizedBox(height: 158, child: ListView.separated(
-                  scrollDirection: Axis.horizontal, itemCount: data.albums.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 14),
-                  itemBuilder: (context, i) {
-                    final album = data.albums[i];
-                    return InkWell(onTap: () => CatalogScreen.open(context, album),
-                      child: SizedBox(width: 116, child: Column(children: [
-                        CatalogArtwork(album, size: 116),
-                        const SizedBox(height: 6),
-                        Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ])));
-                  })),
-              ],
-              const SizedBox(height: 16),
-              if (tracks.isEmpty) Center(child: TextButton(onPressed: _retry,
-                child: const Text('No tracks loaded · Retry'))),
-              for (final song in tracks)
-                SongTile(song: song, queue: tracks, playerManager: player, onPlay: () => play(song)),
-            ],
-          ));
+          final prefs = AppPreferences.instance;
+          return ListenableBuilder(
+            listenable: Listenable.merge([player, prefs]),
+            builder: (context, _) {
+              final wideCover = !artist && prefs.fullScreenPageArtwork;
+              return ListView(
+                padding: EdgeInsets.only(top: wideCover ? 0 : 12, bottom: 40),
+                children: [
+                  if (wideCover)
+                    PageCoverArt(url: entry.artwork, seed: entry.name)
+                  else
+                    Center(child: CatalogArtwork(entry, size: 168)),
+                  ...<Widget>[
+                    const SizedBox(height: 16),
+                    Text(entry.name, textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800)),
+                    if (entry.subtitle.isNotEmpty || (!artist && entry.artist.isNotEmpty))
+                      Padding(padding: const EdgeInsets.only(top: 6),
+                        child: Text(entry.subtitle.isEmpty ? entry.artist : entry.subtitle,
+                          textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60))),
+                    if (tracks.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Center(child: FilledButton.icon(onPressed: () => play(tracks.first),
+                        icon: const Icon(Icons.play_arrow_rounded), label: const Text('Play all'))),
+                    ],
+                    if (data.albums.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      const Text('Albums', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 10),
+                      SizedBox(height: 158, child: ListView.separated(
+                        scrollDirection: Axis.horizontal, itemCount: data.albums.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 14),
+                        itemBuilder: (context, i) {
+                          final album = data.albums[i];
+                          return InkWell(onTap: () => CatalogScreen.open(context, album),
+                            child: SizedBox(width: 116, child: Column(children: [
+                              CatalogArtwork(album, size: 116),
+                              const SizedBox(height: 6),
+                              Text(album.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ])));
+                        })),
+                    ],
+                    const SizedBox(height: 16),
+                    if (tracks.isEmpty) Center(child: TextButton(onPressed: _retry,
+                      child: const Text('No tracks loaded · Retry'))),
+                    for (final song in tracks)
+                      SongTile(song: song, queue: tracks, playerManager: player, onPlay: () => play(song)),
+                  ].map((child) => Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: child,
+                  )),
+                ],
+              );
+            },
+          );
         },
       )),
     );

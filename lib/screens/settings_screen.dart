@@ -1552,6 +1552,26 @@ class _AppearanceSettingsPage extends StatelessWidget {
               readError: () => prefs.saveError,
             ),
           ),
+          SwitchListTile(
+            secondary: const Icon(Icons.crop_free_rounded, color: Colors.white),
+            title: const Text('Full-screen cover art'),
+            subtitle: const Text('Fill the player edge to edge instead of showing a square cover.'),
+            value: prefs.fullScreenCoverArt,
+            onChanged: (value) => _runToggleAction(
+              context, () => prefs.setFullScreenCoverArt(value),
+              readError: () => prefs.saveError,
+            ),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.collections_outlined, color: Colors.white),
+            title: const Text('Full-screen album & playlist artwork'),
+            subtitle: const Text('Show edge-to-edge cover art on album and playlist pages.'),
+            value: prefs.fullScreenPageArtwork,
+            onChanged: (value) => _runToggleAction(
+              context, () => prefs.setFullScreenPageArtwork(value),
+              readError: () => prefs.saveError,
+            ),
+          ),
           ValueListenableBuilder<LyricsStyle>(
             valueListenable: LyricsAppearance.instance,
             builder: (context, style, _) => ListTile(

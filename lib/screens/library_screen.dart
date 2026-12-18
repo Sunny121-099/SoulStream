@@ -6,6 +6,7 @@ import '../models/playlist.dart';
 import '../models/playback_origin.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/download_service.dart';
 import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
@@ -14,6 +15,7 @@ import '../services/usage_tracker.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/page_cover_art.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
@@ -1195,8 +1197,9 @@ class PlaylistDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
 
+    final prefs = AppPreferences.instance;
     return ListenableBuilder(
-      listenable: playerManager,
+      listenable: Listenable.merge([playerManager, prefs]),
       builder: (context, _) {
         final pl = playerManager.playlists.firstWhere(
           (p) => p.id == playlistId,
@@ -1210,6 +1213,7 @@ class PlaylistDetailScreen extends StatelessWidget {
             .where((song) => song.isYouTubeMusic || song.isLocalDevice)
             .toList();
 
+        final wideCover = prefs.fullScreenPageArtwork;
         return Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(
@@ -1224,11 +1228,21 @@ class PlaylistDetailScreen extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  itemCount: tracks.length,
-                  padding: const EdgeInsets.all(12),
-                  itemBuilder: (context, index) {
-                    final song = tracks[index];
-                    return SongTile(
+                  itemCount: tracks.length + (wideCover ? 1 : 0),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: wideCover ? 0 : 12, vertical: wideCover ? 0 : 12,
+                  ),
+                  itemBuilder: (context, row) {
+                    if (wideCover && row == 0) {
+                      return PageCoverArt(
+                        url: tracks.map((song) => song.imageUrl)
+                            .firstWhere((url) => url.isNotEmpty, orElse: () => ''),
+                        seed: pl.id,
+                        fallbackIcon: Icons.queue_music_rounded,
+                      );
+                    }
+                    final song = tracks[wideCover ? row - 1 : row];
+                    final tile = SongTile(
                       song: song,
                       queue: tracks,
                       onPlay: () {
@@ -1241,6 +1255,12 @@ class PlaylistDetailScreen extends StatelessWidget {
                       onRemove: () =>
                           playerManager.removeSongFromPlaylist(pl.id, song),
                     );
+                    return wideCover
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: tile,
+                          )
+                        : tile;
                   },
                 ),
         );

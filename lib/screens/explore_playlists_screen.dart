@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_preferences.dart';
 import '../services/player_manager.dart';
 import '../models/playback_origin.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/page_cover_art.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../widgets/track_actions.dart';
@@ -180,34 +182,48 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
           return SoulRefreshWrapper(
             storySubject: 'this playlist',
             onRefresh: _refresh,
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 175),
-              itemCount: tracks.length,
-              itemBuilder: (context, index) {
-                final track = tracks[index];
-                return ListTile(
-                  leading: SizedBox.square(
-                    dimension: 48,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _PlaylistArt(url: track.defaultThumbnail),
-                    ),
-                  ),
-                  title: Text(track.title,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(track.channelTitle,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: TrackActions(song: queue[index]),
-                  onTap: () {
-                    PlayerManager().playSong(queue[index],
-                        queue: queue, queueTitle: widget.playlist.title,
-                        origin: PlaybackOrigin(widget.isMix
-                            ? OriginType.catalogMix : OriginType.catalogPlaylist,
-                          widget.playlist.id, name: widget.playlist.title));
-                    PlayerSheetController.instance.openOrPush(
-                      context,
-                      (_) => const PlayerScreen(),
+            child: ListenableBuilder(
+              listenable: AppPreferences.instance,
+              builder: (context, _) {
+                final wideCover = AppPreferences.instance.fullScreenPageArtwork;
+                return ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 175),
+                  itemCount: tracks.length + (wideCover ? 1 : 0),
+                  itemBuilder: (context, row) {
+                    if (wideCover && row == 0) {
+                      return PageCoverArt(
+                        url: widget.playlist.artwork,
+                        seed: widget.playlist.title,
+                        fallbackIcon: Icons.queue_music_rounded,
+                      );
+                    }
+                    final index = wideCover ? row - 1 : row;
+                    final track = tracks[index];
+                    return ListTile(
+                      leading: SizedBox.square(
+                        dimension: 48,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: _PlaylistArt(url: track.defaultThumbnail),
+                        ),
+                      ),
+                      title: Text(track.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(track.channelTitle,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: TrackActions(song: queue[index]),
+                      onTap: () {
+                        PlayerManager().playSong(queue[index],
+                            queue: queue, queueTitle: widget.playlist.title,
+                            origin: PlaybackOrigin(widget.isMix
+                                ? OriginType.catalogMix : OriginType.catalogPlaylist,
+                              widget.playlist.id, name: widget.playlist.title));
+                        PlayerSheetController.instance.openOrPush(
+                          context,
+                          (_) => const PlayerScreen(),
+                        );
+                      },
                     );
                   },
                 );

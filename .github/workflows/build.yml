@@ -1,4 +1,4 @@
-name: Verify stronger glass and quieter Home (no release)
+name: Verify cover artwork layouts (no release)
 
 permissions:
   contents: read
@@ -6,11 +6,11 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/polished-glass-quiet-home' ]
+    branches: [ 'verify/cover-art-layouts' ]
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/verify/polished-glass-quiet-home'
+    if: github.ref == 'refs/heads/verify/cover-art-layouts'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -63,8 +63,8 @@ jobs:
           set -euo pipefail
           expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
             -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          if [[ "$expected" == '47c1a33ae22e33ce759b8371c32155f272d44a153ba2aaa15ac6bc550533cf94' ]]; then
-            echo '::error::GitHub still has the old keystore. Replace SOULSTREAM_ANDROID_KEYSTORE with the v2 file.'
+          if [[ "$expected" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4' ]]; then
+            echo '::error::The configured certificate does not match the existing regular app.'
             exit 1
           fi
           echo "EXPECTED_ANDROID_CERT_SHA256=$expected" >> "$GITHUB_ENV"
@@ -110,13 +110,13 @@ jobs:
           fi
           test "$actual" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           version_code=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")
-          test "$version_code" -gt 231
+          test "$version_code" -gt 235
           printf 'Verified upgrade candidate version code: %s\n' "$version_code"
           printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-Polished-Glass-Quiet-Home
+          name: SoulStream-Cover-Art-Layouts
           path: build/app/outputs/flutter-apk/app-release.apk
 

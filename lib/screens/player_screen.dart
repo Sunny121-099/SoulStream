@@ -13,6 +13,7 @@ import '../widgets/playlist_picker.dart';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
@@ -25,6 +26,7 @@ import '../widgets/track_download_button.dart';
 import '../widgets/track_slider.dart';
 import '../widgets/timed_lyric_text.dart';
 import '../widgets/lyrics_credit.dart';
+import '../widgets/player_cover.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -604,6 +606,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         playerManager,
         DownloadService(),
         LyricsAppearance.instance,
+        AppPreferences.instance,
+        AppHaptics(),
       ]),
       builder: (context, _) {
         final song = playerManager.currentSong;
@@ -679,6 +683,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     Color accent,
   ) {
     final isPlaying = playerManager.isPlaying;
+    final edgeToEdgeCover = AppPreferences.instance.fullScreenCoverArt;
     final isFav = playerManager.isFavorite(song);
     final duration = playerManager.duration;
     final double maxSliderValue =
@@ -705,6 +710,40 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     return Stack(
       children: [
+        if (!widget.embedded && edgeToEdgeCover && !_showLyrics)
+          Positioned(
+            key: const ValueKey('edge_to_edge_player_cover'),
+            left: 0, right: 0, top: 0,
+            height: (MediaQuery.sizeOf(context).width * 1.16)
+                .clamp(0.0, MediaQuery.sizeOf(context).height * .59).toDouble(),
+            child: IgnorePointer(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (bounds) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white, Colors.white, Colors.transparent],
+                  stops: [0, .55, 1],
+                ).createShader(bounds),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PlayerCover(
+                      artwork: playerManager.artwork,
+                      song: song,
+                      placeholder: const Center(child: Icon(Icons.music_note)),
+                    ),
+                    const DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter, end: Alignment.center,
+                        colors: [Colors.black54, Colors.transparent],
+                      ),
+                    )),
+                  ],
+                ),
+              ),
+            ),
+          ),
         SafeArea(
           top: false,
           child: Padding(
@@ -821,29 +860,44 @@ class _PlayerScreenState extends State<PlayerScreen>
                             LyricsCredit(playerManager.lyrics, showStyle: true),
                         ] else ...[
                           Expanded(
-                            child: widget.embedded
+                            child: edgeToEdgeCover
                                 ? const SizedBox.shrink()
-                                : Center(
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(26),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: accent.withValues(alpha: 0.34),
-                                            blurRadius: 34,
-                                            offset: const Offset(0, 14),
+                                : LayoutBuilder(builder: (context, constraints) {
+                                    // Leave room for the scale effect without
+                                    // covering the heading or player controls.
+                                    final size = constraints.biggest.shortestSide
+                                        .clamp(0.0, 290.0).toDouble() * .89;
+                                    if (size < 24) return const SizedBox.shrink();
+                                    final reduce = MediaQuery.disableAnimationsOf(context) ||
+                                        !AppHaptics().fluidMotion;
+                                    return Center(
+                                      child: TweenAnimationBuilder<double>(
+                                        key: ValueKey(('square_player_cover', song.id)),
+                                        duration: reduce ? Duration.zero :
+                                            const Duration(milliseconds: 320),
+                                        curve: Curves.easeOutCubic,
+                                        tween: Tween<double>(begin: 1, end: !reduce &&
+                                            isPlaying && !playerManager.isBuffering ? 1.035 : 1),
+                                        builder: (_, scale, child) =>
+                                            Transform.scale(scale: scale, child: child),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(24),
+                                            boxShadow: [BoxShadow(
+                                              color: accent.withValues(alpha: .28),
+                                              blurRadius: 26,
+                                              offset: const Offset(0, 10),
+                                            )],
                                           ),
-                                        ],
+                                          child: ArtworkThumb(
+                                            key: const ValueKey('square_player_cover_art'),
+                                            song: song, nowPlaying: true,
+                                            size: size, borderRadius: 24, iconSize: size * .32,
+                                          ),
+                                        ),
                                       ),
-                                      child: ArtworkThumb(
-                                        song: song,
-                                        nowPlaying: true,
-                                        size: 280,
-                                        borderRadius: 26,
-                                        iconSize: 92,
-                                      ),
-                                    ),
-                                  ),
+                                    );
+                                  }),
                           ),
                           AnimatedSwitcher(
                             duration: AppHaptics().uiDuration,

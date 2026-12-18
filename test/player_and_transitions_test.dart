@@ -18,6 +18,7 @@ import 'package:soulstream/services/lyrics_appearance.dart';
 import 'package:soulstream/widgets/output_controls.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
+import 'package:soulstream/services/app_preferences.dart';
 import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/playback_cache.dart';
@@ -422,6 +423,20 @@ void main() {
       expect(find.byIcon(Icons.headphones), findsNothing);
       expect(tester.getSize(find.byType(OutputControls)).height, 0);
       expect(find.text('Lyrics'), findsOneWidget);
+
+      final prefs = AppPreferences.instance;
+      await prefs.setFullScreenCoverArt(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 340));
+      final cover = find.byKey(const ValueKey('square_player_cover_art'));
+      expect(cover, findsOneWidget);
+      expect(tester.getSize(cover).aspectRatio, 1);
+      expect(tester.getCenter(cover).dx,
+          closeTo(tester.view.physicalSize.width / tester.view.devicePixelRatio / 2, 1));
+      expect(player.currentSong?.id, testSong.id);
+      await prefs.setFullScreenCoverArt(true);
+      await tester.pump();
+      expect(cover, findsNothing);
 
       await tester.tap(find.byTooltip('Song options'));
       await tester.pump();
@@ -931,6 +946,40 @@ void main() {
       expect(resolved.codec, 'opus');
       expect(resolved.bitrate, 160000);
     });
+  });
+
+  testWidgets('Appearance cover switches update independently and persist', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 3200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final prefs = AppPreferences.instance;
+    await prefs.setFullScreenCoverArt(true);
+    await prefs.setFullScreenPageArtwork(false);
+    addTearDown(() async {
+      await prefs.setFullScreenCoverArt(true);
+      await prefs.setFullScreenPageArtwork(false);
+    });
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+    await tester.tap(find.text('Appearance'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    final playerTile = find.widgetWithText(SwitchListTile, 'Full-screen cover art');
+    final pageTile = find.widgetWithText(SwitchListTile, 'Full-screen album & playlist artwork');
+    expect(tester.widget<SwitchListTile>(playerTile).value, isTrue);
+    expect(tester.widget<SwitchListTile>(pageTile).value, isFalse);
+    await tester.tap(pageTile);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(playerTile).value, isTrue);
+    expect(tester.widget<SwitchListTile>(pageTile).value, isTrue);
+    await tester.tap(playerTile);
+    await tester.pump();
+    await prefs.init();
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(playerTile).value, isFalse);
+    expect(tester.widget<SwitchListTile>(pageTile).value, isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Playback reflects a saved sleep fade toggle without navigating back', (tester) async {
