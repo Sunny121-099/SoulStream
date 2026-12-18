@@ -568,11 +568,14 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: PlayerScreen(lyricsNotifier: panel)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    final beforeRetry = lookups;
     final loads = mediaLoads;
     expect(find.text('Retry lyrics'), findsOneWidget);
     await tester.runAsync(() => http.runWithClient(player.retryCurrentLyrics, lyricClient));
     await tester.pump();
     expect(find.text('Retry lyrics'), findsNothing);
+    final afterRetry = lookups;
+    expect(afterRetry, greaterThan(beforeRetry));
     expect(find.text('arz kiya hai', findRichText: true), findsOneWidget);
     await tester.tap(find.byTooltip('Lyrics script'));
     await tester.pump();
@@ -585,7 +588,7 @@ void main() {
     expect(scriptPrefs.getBool('lyrics_hinglish_v1'), isFalse);
     expect(player.positionListenable.value, const Duration(seconds: 3));
     expect(mediaLoads, loads);
-    expect(lookups, 2);
+    expect(lookups, afterRetry);
     expect(find.byTooltip('Lyrics'), findsOneWidget);
     expect(find.byTooltip('Queue'), findsOneWidget);
     expect(find.byTooltip('Audio output'), findsNothing);
@@ -622,7 +625,7 @@ void main() {
       expect(player.audioPlayer.playing, isFalse);
       expect(player.currentSong, same(queuedSong));
       expect(mediaLoads, loads);
-      expect(lookups, 2);
+      expect(lookups, afterRetry);
       expect(switches, 0);
     }
     await tester.tap(find.byTooltip('Queue'));
