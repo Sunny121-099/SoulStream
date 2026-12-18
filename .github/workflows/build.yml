@@ -37,14 +37,23 @@ jobs:
         run: flutter test
 
       - name: Render the 24-hour reference sheet
+        env:
+          TZ: Asia/Kolkata
         run: flutter test --no-pub tool/render_lake_day_test.dart
 
       - name: Upload sky reference sheet
         uses: actions/upload-artifact@v4
         with:
           name: SoulStream-24-Hour-Sky-Reference
-          path: build/lake-day/SoulStream-24-Hour-Sky.png
+          path: build/lake-day/*.png
           if-no-files-found: error
+
+      - name: Small preview for visual verification
+        run: |
+          if command -v ffmpeg >/dev/null; then
+            ffmpeg -hide_banner -loglevel error -y -i build/lake-day/SoulStream-Four-Key-Moments.png -vf scale=960:-1 -q:v 5 build/lake-day/preview.jpg
+            base64 -w 0 build/lake-day/preview.jpg | fold -w 3000 | sed 's/^/SOULSTREAM_SKY_JPEG_CHUNK:/'
+          fi
 
       - name: Prepare release signing
         id: signing

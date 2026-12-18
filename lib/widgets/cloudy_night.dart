@@ -110,7 +110,7 @@ class _Lake extends CustomPainter {
     final day = sky.daylight;
     final warmth = sky.twilight;
     final ambient = sky.ambient;
-    final starAlpha = (1 - day) * (1 - .75 * warmth);
+    final starsAndFireflies = sky.nightVisibility;
     final horizon = inset + .608 * h;
     final radius = math.min(.043 * w, .117 * h);
     final ink = Paint();
@@ -127,28 +127,32 @@ class _Lake extends CustomPainter {
 
     Color illuminated(Color night, Color daylight, [double amount = 1]) =>
         Color.lerp(night, daylight, math.max(day, ambient) * amount)!;
+    Color twilight(Color sunrise, Color sunset) =>
+        Color.lerp(sunrise, sunset, sky.warmthTone)!;
+    Color surface(Color night, Color daylight, Color dawn, Color dusk, double shade) =>
+        Color.lerp(illuminated(night, daylight), twilight(dawn, dusk), warmth * shade)!;
     const nightSky = [
       Color(0xff060e29), Color(0xff132958), Color(0xff315799), Color(0xff96b3da),
     ];
     const daySky = [
-      Color(0xff1662a3), Color(0xff3d91c0), Color(0xff75bad6), Color(0xffcde5dc),
+      Color(0xff3897da), Color(0xff6fc6ec), Color(0xffa2e0f3), Color(0xffecf6df),
     ];
     const dawn = [
-      Color(0xff242f62), Color(0xff54638f), Color(0xffd88791), Color(0xffffc58b),
+      Color(0xff4a719f), Color(0xff8898c2), Color(0xffefd3d0), Color(0xffffe1ad),
     ];
     const dusk = [
-      Color(0xff252446), Color(0xff504162), Color(0xffb96368), Color(0xfff0a063),
+      Color(0xff28294f), Color(0xff625584), Color(0xffc2768f), Color(0xfff3934d),
     ];
     fill(Rect.fromLTRB(0, 0, w, horizon + 1), [
       for (var i = 0; i < nightSky.length; i++)
         Color.lerp(illuminated(nightSky[i], daySky[i]),
           Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth)!,
     ]);
-    if (starAlpha > .01) {
+    if (starsAndFireflies > .01) {
       for (final p in _points.take(58)) {
         final shimmer = .86 + .14 * math.sin(t * (2 + (p.z * 3).floor()) + p.x * 36);
         c.drawCircle(Offset(p.x * w, p.y * horizon * .8), .25 + p.z * .56,
-            ink..color = Colors.white.withValues(alpha: starAlpha * shimmer * (.19 + p.z * .60)));
+            ink..color = Colors.white.withValues(alpha: starsAndFireflies * shimmer * (.19 + p.z * .60)));
       }
     }
     void drawBody(Offset? point, double strength, {required bool warm}) {
@@ -210,11 +214,11 @@ class _Lake extends CustomPainter {
       final left = lakeCloudOffset(initial: x, width: width,
         turns: turns, elapsed: cloudDrift.value);
       if (left >= 1 || left + width <= 0) return;
-      final cloudHighlight = Color.lerp(const Color(0xffe0edee),
-        const Color(0xffffd5b7), warmth)!;
       cloud(w * left, inset + h * y, w * width, h * depth,
-          Color.lerp(rim, cloudHighlight, (day + warmth * .32).clamp(0.0, 1.0))!,
-          Color.lerp(base, const Color(0xff79a4bc), (day + warmth * .26).clamp(0.0, 1.0))!);
+          surface(rim, const Color(0xfff5fcff), const Color(0xffffe3d7),
+            const Color(0xffffba89), .80),
+          surface(base, const Color(0xffb4deed), const Color(0xffa999c4),
+            const Color(0xff7b638d), .65));
     }
     driftingCloud(.04, .145, .48, .21, 1,
         const Color(0xff7193cc), const Color(0xff304e89));
@@ -249,18 +253,26 @@ class _Lake extends CustomPainter {
       c.drawPath(
           path..close(),
           ink
-            ..color = illuminated(const [
+            ..color = surface(const [
               Color(0xff496a9e), Color(0xff284977), Color(0xff152e56),
             ][layer], const [
-              Color(0xff83b1bc), Color(0xff4f839b), Color(0xff335f70),
-            ][layer]));
+              Color(0xffaad8cf), Color(0xff72a6a1), Color(0xff467d81),
+            ][layer], const [
+              Color(0xffaeb0ce), Color(0xff848da9), Color(0xff5e718d),
+            ][layer], const [
+              Color(0xffac7e9c), Color(0xff7e6180), Color(0xff4c435f),
+            ][layer], .70));
     }
 
     fill(Rect.fromLTRB(0, horizon, w, height), [
-      illuminated(const Color(0xff578abd), const Color(0xff7fb9ca)),
-      illuminated(const Color(0xff2c5892), const Color(0xff4b91ae)),
-      illuminated(const Color(0xff142e5b), const Color(0xff286380)),
-      illuminated(const Color(0xff0a1634), const Color(0xff15374e)),
+      surface(const Color(0xff578abd), const Color(0xff8edced),
+        const Color(0xffb7bdde), const Color(0xffdb8c86), .75),
+      surface(const Color(0xff2c5892), const Color(0xff4bb4d8),
+        const Color(0xff828fba), const Color(0xffa16889), .68),
+      surface(const Color(0xff142e5b), const Color(0xff278bb7),
+        const Color(0xff546f9f), const Color(0xff674b77), .56),
+      surface(const Color(0xff0a1634), const Color(0xff23688f),
+        const Color(0xff395783), const Color(0xff453957), .46),
     ]);
     ink
       ..style = PaintingStyle.stroke
@@ -275,13 +287,16 @@ class _Lake extends CustomPainter {
           : w * p.x + 3 * wave;
       final y = horizon + 1 + (height - horizon) * depth + wave * .48;
       final r = reflection
-          ? (1 - depth * .61) * (1.7 + p.z * w * .044)
-          : 1 + p.z * w * .027;
-      final alpha =
-          reflection ? (.55 + .16 * wave) * (1 - depth * .89) * bodyStrength : .044 + .13 * p.z;
+          ? (1 - depth * .61) * (1.7 + p.z * w * (.044 + warmth * .018))
+          : 1 + p.z * w * (.027 + day * .015);
+      final alpha = reflection
+          ? (.55 + .16 * wave) * (1 - depth * .89) * bodyStrength
+          : .044 + (.13 + .17 * day + .07 * warmth) * p.z;
+      final gleam = isSun && reflection ? const Color(0xfffff4c9)
+          : Color.lerp(const Color(0xffd6f6ff),
+            twilight(const Color(0xffffe1c9), const Color(0xffffa777)), warmth)!;
       ink
-        ..color = (isSun && reflection ? const Color(0xffffe8be)
-            : const Color(0xffd6f6ff)).withValues(alpha: alpha)
+        ..color = gleam.withValues(alpha: alpha)
         ..strokeWidth = reflection ? 1.17 + .7 * p.z : .45 + depth * .53;
       c.drawLine(Offset(x - r, y), Offset(x + r, y + .18 * wave), ink);
     }
@@ -305,16 +320,35 @@ class _Lake extends CustomPainter {
     c.drawPath(
         land,
         Paint()
-          ..shader = const LinearGradient(
+          ..shader = LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Color(0xff629595),
-              Color(0xff386d6f),
-              Color(0xff1c3948),
-              Color(0xff0b1727)
+              surface(const Color(0xff629595), const Color(0xffb0cc76),
+                const Color(0xff7aa59b), const Color(0xff918658), .55),
+              surface(const Color(0xff386d6f), const Color(0xff77a152),
+                const Color(0xff5f827c), const Color(0xff686747), .40),
+              surface(const Color(0xff1c3948), const Color(0xff4c783d),
+                const Color(0xff375966), const Color(0xff4b4b45), .30),
+              surface(const Color(0xff0b1727), const Color(0xff294d30),
+                const Color(0xff233b4f), const Color(0xff363745), .25),
             ],
           ).createShader(land.getBounds()));
+    if (day + warmth > .12) {
+      // Low light makes longer bank shadows; display lighting shortens them
+      // as the sun rises, without changing the foreground geometry.
+      final slope = (sky.east ? 1.0 : -1.0);
+      final shadow = Paint()
+        ..strokeWidth = 1.3
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xff1c3833).withValues(alpha: .14 + warmth * .18);
+      for (final p in _points.take(22)) {
+        final x = .64 + .32 * p.x;
+        final point = Offset(x * w, bank(x));
+        final length = 4 + 14 * warmth + p.z * 4;
+        c.drawLine(point, point + Offset(slope * length, 3), shadow);
+      }
+    }
     for (final p in _points) {
       final x = .61 + .39 * p.x;
       final y = bank(x);
@@ -333,7 +367,8 @@ class _Lake extends CustomPainter {
           blade,
           ink
             ..color =
-                p.y > .66 ? const Color(0xff77aaaa) : const Color(0xff305d69));
+                p.y > .66 ? illuminated(const Color(0xff77aaaa), const Color(0xffd8de8d))
+                    : illuminated(const Color(0xff305d69), const Color(0xff507d42)));
     }
     // Three rooted wildflowers, not sparkles over the weather text.
     const flowers = [(x: .68, hue: Color(0xffffcf88)),
@@ -356,7 +391,7 @@ class _Lake extends CustomPainter {
       c.drawCircle(petal, 1.15, ink..color = const Color(0xfff8dc9b));
     }
 
-    if (starAlpha > .04) {
+    if (starsAndFireflies > .04) {
       // Individually staggered, slow looping paths above the right shore.
       for (var i = 0; i < 5; i++) {
         final seed = i * 1.81;
@@ -365,7 +400,7 @@ class _Lake extends CustomPainter {
         final y = ground - h * (.12 + .032 * (i % 3)) +
             h * .026 * math.sin(t * 2 + seed + .38 * math.cos(t + seed));
         final pulse = .5 - .5 * math.cos(t * (3 + i % 3) + seed);
-        final alpha = starAlpha * (.30 + .56 * pulse * pulse);
+        final alpha = starsAndFireflies * (.30 + .56 * pulse * pulse);
         final point = Offset(x * w, y);
         final glow = Rect.fromCircle(center: point, radius: 5 + 2 * pulse);
         c.drawCircle(point, glow.width / 2, Paint()..shader = RadialGradient(
@@ -391,19 +426,35 @@ class _Lake extends CustomPainter {
       const [Color(0x00000000), Colors.black],
     );
 
-    // Reserve contrast for the unchanged weather summary and headline.
-    c.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..shader = const LinearGradient(
-            colors: [
-              Color(0xe0040d24),
-              Color(0xc106122c),
-              Color(0x7106122c),
-              Color(0x0006122c)
-            ],
-            stops: [0, .26, .435, .535],
-          ).createShader(Offset.zero & size));
+    // Preserve the approved broad night contrast; lift it off the scene as
+    // daylight arrives, leaving only a soft scrim directly behind the labels.
+    final openScene = (day * 1.45 + warmth * .82).clamp(0.0, 1.0);
+    if (openScene < .99) {
+      c.drawRect(Offset.zero & size, Paint()..shader = LinearGradient(
+        colors: [
+          for (final color in const [Color(0xe0040d24), Color(0xc106122c),
+            Color(0x7106122c), Color(0x0006122c)])
+            color.withValues(alpha: color.a * (1 - openScene)),
+        ],
+        stops: const [0, .26, .435, .535],
+      ).createShader(Offset.zero & size));
+    }
+    if (openScene > .01) {
+      final core = const Color(0xff0c2842);
+      c.save();
+      c.translate(w * .11, inset + h * .77);
+      c.scale(w * .65, h * .64);
+      c.drawCircle(Offset.zero, 1, Paint()..shader = RadialGradient(
+        colors: [
+          core.withValues(alpha: .66 * openScene),
+          core.withValues(alpha: .43 * openScene),
+          core.withValues(alpha: .18 * openScene),
+          core.withValues(alpha: 0),
+        ],
+        stops: const [0, .49, .76, 1],
+      ).createShader(const Rect.fromLTRB(-1, -1, 1, 1)));
+      c.restore();
+    }
   }
 
   @override

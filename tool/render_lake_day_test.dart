@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
+typedef _Moment = ({String label, int hour, int minute});
+typedef _LightSample = ({double red, double green, double blue});
+
 void main() {
-  testWidgets('render twenty-four hourly views using the actual Home banner',
+  testWidgets('render 24 hourly views and four key moments using the Home banner',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 1200);
@@ -31,58 +34,122 @@ void main() {
         await loader.load();
       }
     });
-    final key = GlobalKey();
-    await tester.pumpWidget(MaterialApp(
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Roboto'),
-      ),
-      home: MediaQuery(
-        data: const MediaQueryData(size: Size(1280, 1200), disableAnimations: true),
-        child: Scaffold(body: SingleChildScrollView(
-          child: RepaintBoundary(
-            key: key,
-            child: ColoredBox(
-              color: const Color(0xff0c111a),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(children: [
-                  const Text('SoulStream  |  24-hour sky reference',
-                      style: TextStyle(fontSize: 22)),
-                  const Text('Greenwich sample • 3 March 2026 • UTC • Illustrative landscape'),
-                  for (var row = 0; row < 6; row++)
-                    Row(children: [
-                      for (var column = 0; column < 4; column++)
-                        Expanded(child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: SamsungWeatherBanner(
-                            onSearch: () {},
-                            compactHomeHeader: true,
-                            localLakeScene: true,
-                            sceneCoordinates: const (latitude: 51.48, longitude: 0.0),
-                            sceneClock: () => DateTime.utc(2026, 3, 3, row * 4 + column),
-                          ),
-                        )),
-                    ]),
-                ]),
-              ),
-            ),
-          ),
-        )),
-      ),
-    ));
-    await tester.pump();
-    final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
-    await tester.runAsync(() async {
+
+    const moments = <_Moment>[
+      (label: 'Dawn', hour: 5, minute: 55),
+      (label: 'Midday', hour: 11, minute: 30),
+      (label: 'Dusk', hour: 16, minute: 35),
+      (label: 'Night', hour: 20, minute: 30),
+    ];
+    const offset = Duration(hours: 5, minutes: 30);
+    // The CI render step runs with TZ=Asia/Kolkata so displayed clock and
+    // actual astronomical instant both match the sample fixture.
+    DateTime clock(_Moment m) => DateTime.utc(2026, 12, 18, m.hour, m.minute)
+        .subtract(offset).toLocal();
+    expect(clock(moments.first).timeZoneOffset, offset);
+    const reference = (latitude: 24.83, longitude: 92.78);
+    final sampleKeys = [for (final _ in moments) GlobalKey()];
+
+    Future<_LightSample> sample(GlobalKey key) async {
+      final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await box.toImage();
       try {
-        final png = await image.toByteData(format: ui.ImageByteFormat.png);
-        Directory('build/lake-day').createSync(recursive: true);
-        File('build/lake-day/SoulStream-24-Hour-Sky.png')
-            .writeAsBytesSync(png!.buffer.asUint8List());
+        final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        var r = 0, g = 0, b = 0, n = 0;
+        for (var y = (image.height * .30).round(); y < image.height * .52; y++) {
+          for (var x = (image.width * .68).round(); x < image.width * .91; x++) {
+            final i = (y * image.width + x) * 4;
+            r += rgba.getUint8(i);
+            g += rgba.getUint8(i + 1);
+            b += rgba.getUint8(i + 2);
+            n++;
+          }
+        }
+        return (red: r / n, green: g / n, blue: b / n);
       } finally {
         image.dispose();
       }
-    });
+    }
+
+    Future<void> render(List<_Moment> points, int columns, String filename,
+        {List<GlobalKey>? keys}) async {
+      final key = GlobalKey();
+      final theme = ThemeData.dark(useMaterial3: true);
+      await tester.pumpWidget(MaterialApp(
+        theme: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'Roboto')),
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(1280, 1200), disableAnimations: true),
+          child: Scaffold(body: SingleChildScrollView(
+            child: RepaintBoundary(
+              key: key,
+              child: ColoredBox(
+                color: const Color(0xff0c111a),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(children: [
+                    const Text('SoulStream  |  Local sky design reference',
+                        style: TextStyle(fontSize: 22)),
+                    const Text('Silchar area sample • 18 December 2026 • IST • Illustrative landscape'),
+                    for (var row = 0; row < points.length ~/ columns; row++)
+                      Row(children: [
+                        for (var column = 0; column < columns; column++)
+                          Expanded(child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (keys != null) Text(points[row * columns + column].label),
+                                RepaintBoundary(
+                                  key: keys?[row * columns + column],
+                                  child: SamsungWeatherBanner(
+                                    onSearch: () {},
+                                    compactHomeHeader: true,
+                                    localLakeScene: true,
+                                    sceneCoordinates: reference,
+                                    sceneClock: () => clock(points[row * columns + column]),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )),
+                      ]),
+                  ]),
+                ),
+              ),
+            ),
+          )),
+        ),
+      ));
+      await tester.pump();
+      final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+      await tester.runAsync(() async {
+        final image = await box.toImage();
+        try {
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          Directory('build/lake-day').createSync(recursive: true);
+          File('build/lake-day/$filename.png')
+              .writeAsBytesSync(png!.buffer.asUint8List());
+        } finally {
+          image.dispose();
+        }
+      });
+    }
+
+    await render(moments, 2, 'SoulStream-Four-Key-Moments', keys: sampleKeys);
+    final samples = (await tester.runAsync(() async =>
+        Future.wait(sampleKeys.map(sample))))!;
+    double luma(_LightSample s) => .2126 * s.red + .7152 * s.green + .0722 * s.blue;
+    expect(luma(samples[1]) - luma(samples[3]), greaterThan(45),
+      reason: 'The actual midday illustration must be much brighter than night.');
+    final dawnDusk = (samples[0].red - samples[2].red).abs() +
+        (samples[0].green - samples[2].green).abs() +
+        (samples[0].blue - samples[2].blue).abs();
+    expect(dawnDusk, greaterThan(27),
+      reason: 'The actual dawn and dusk palettes must differ in the sky region.');
+
+    await render([
+      for (var hour = 0; hour < 24; hour++) (label: '', hour: hour, minute: 0),
+    ], 4, 'SoulStream-24-Hour-Sky');
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -13,6 +13,7 @@ class LakeSky {
     required this.east,
     required this.warmthTone,
     required this.ambient,
+    required this.nightVisibility,
     this.sun,
     this.moon,
   });
@@ -23,12 +24,13 @@ class LakeSky {
   final bool east;
   final double warmthTone;
   final double ambient;
+  final double nightVisibility;
   final SkyBody? sun;
   final SkyBody? moon;
 
   static const preview = LakeSky(
     phase: LakeDayPhase.night, daylight: 0, twilight: 0, east: false,
-    warmthTone: .5, ambient: 0,
+    warmthTone: .5, ambient: 0, nightVisibility: 1,
   );
 
   static LakeSky at(
@@ -91,9 +93,13 @@ class LakeSky {
   static LakeSky _fromLight(
     double altitude, bool east, {required double warmthTone, SkyBody? sun, SkyBody? moon}
   ) {
-    final normalized = ((altitude + 8) / 99).clamp(0.0, 1.0);
-    final light = math.sqrt(normalized * normalized * (3 - 2 * normalized));
-    final ambient = .12 * (1 - (-altitude / 90).clamp(0.0, 1.0));
+    // Visual daylight is close to full well before the sun reaches its zenith;
+    // hourly change continues in the body's position and local reflections.
+    final lift = ((altitude + 7) / 43).clamp(0.0, 1.0);
+    final highSun = ((altitude + 7) / 97).clamp(0.0, 1.0);
+    final light = .82 * (lift * lift * (3 - 2 * lift)) + .18 * highSun;
+    final ambient = .075 * (1 - (-altitude / 90).clamp(0.0, 1.0));
+    final nightVisibility = ((-altitude - 3) / 10).clamp(0.0, 1.0);
     final twilight = (1 - ((altitude - 1) / 9).abs()).clamp(0.0, 1.0);
     return LakeSky(
       phase: altitude < -8 ? LakeDayPhase.night
@@ -104,6 +110,7 @@ class LakeSky {
       east: east,
       warmthTone: warmthTone,
       ambient: ambient,
+      nightVisibility: nightVisibility,
       sun: sun != null && sun.altitude > .2 ? sun : null,
       moon: moon != null && moon.altitude > .2 ? moon : null,
     );

@@ -267,6 +267,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                 color: Colors.white),
           ),
         );
+        const weatherTextShadow = [Shadow(color: Color(0xD0001427), blurRadius: 5)];
         final weatherSummary = Row(
           key: const ValueKey('weatherSummary'),
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -277,6 +278,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: widget.compactHomeHeader ? 46 : 54,
+                  shadows: weatherTextShadow,
                   fontWeight: FontWeight.w200,
                   height: 0.95,
                   letterSpacing: -2.0,
@@ -296,6 +298,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 14,
+                          shadows: weatherTextShadow,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -303,8 +306,9 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                         'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
                         style: TextStyle(
                           color:
-                              Colors.white.withValues(alpha: 0.78),
+                              Colors.white.withValues(alpha: 0.88),
                           fontSize: 12,
+                          shadows: weatherTextShadow,
                         ),
                       ),
                     ],
@@ -318,6 +322,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                     : Icons.nights_stay_outlined,
                 color: Colors.white.withValues(alpha: 0.92),
                 size: 38,
+                shadows: weatherTextShadow,
               ),
               const SizedBox(width: 10),
               Text(
@@ -325,6 +330,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.9),
                   fontSize: 34,
+                  shadows: weatherTextShadow,
                   fontWeight: FontWeight.w200,
                   letterSpacing: -1.0,
                 ),
