@@ -37,12 +37,7 @@ class CloudyNightScene extends StatelessWidget {
               child: AnimatedBuilder(
                 animation: phase,
                 child: RepaintBoundary(
-                  child: SizedBox.square(dimension: size,
-                    child: Stack(fit: StackFit.expand, children: [
-                      CustomPaint(painter: _MascotLimbs(sky.daylight)),
-                      SoulStreamLogo(size: size, mood: SoulMascotMood.calm),
-                    ]),
-                  ),
+                  child: SoulStreamLogo(size: size, mood: SoulMascotMood.calm),
                 ),
                 builder: (_, child) {
                   // Pivot at the hem so the contact point stays on the bank.
@@ -323,15 +318,16 @@ class _Lake extends CustomPainter {
     ink.style = PaintingStyle.fill;
 
     // Dark shore, moonlit grass shelf and a few reeds in silhouette.
-    double bank(double x) =>
-        height -
-        h *
-            (.110 +
-                .087 * (2 / (1 + math.exp((.668 - x) * 22)) - 1) +
-                .011 * math.sin(x * 28) +
-                .083 * math.max(0, x - .84));
-    final land = Path()..moveTo(.46 * w, height);
-    for (var i = 46; i <= 100; i++) {
+    // The bank wraps around the lake: a closer shelf at left, a lower bay
+    // through the middle, and an elevated patch at the mascot's right.
+    double bank(double x) {
+      final near = .153 * math.exp(-math.pow((x + .02) / .33, 2));
+      final right = .086 / (1 + math.exp((.666 - x) * 18));
+      return height - h * (.106 + near + right +
+        .013 * math.sin(x * 24 + .6) + .042 * math.max(0, x - .82));
+    }
+    final land = Path()..moveTo(0, height);
+    for (var i = 0; i <= 100; i++) {
       land.lineTo(w * i / 100, bank(i / 100));
     }
     land
@@ -354,6 +350,33 @@ class _Lake extends CustomPainter {
                 const Color(0xff233b4f), const Color(0xff363745), .25),
             ],
           ).createShader(land.getBounds()));
+    // Irregular near-face highlight. It is brightest on the shored-up left,
+    // not a flat stripe; blended highlights get darker toward the bay.
+    final nearFace = Path();
+    for (var i = 0; i <= 84; i++) {
+      final x = i / 100;
+      final y = bank(x);
+      if (i == 0) {
+        nearFace.moveTo(0, y);
+      } else {
+        nearFace.lineTo(x * w, y);
+      }
+    }
+    for (var i = 84; i >= 0; i--) {
+      final x = i / 100;
+      final contour = (.056 + .022 * math.sin(x * 18 + 1) +
+          .032 * math.exp(-math.pow((x - .17) / .2, 2))) * (1 - x / .86);
+      nearFace.lineTo(x * w, bank(x) + h * contour);
+    }
+    nearFace.close();
+    c.drawPath(nearFace, Paint()..shader = LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [
+        surface(const Color(0x8d749da1), const Color(0x9acbdf84),
+          const Color(0x8da9c4ac), const Color(0x8db49b6f), .60),
+        const Color(0x002b554e),
+      ],
+    ).createShader(nearFace.getBounds()));
     if (day + warmth > .12) {
       // Low light makes longer bank shadows; display lighting shortens them
       // as the sun rises, without changing the foreground geometry.
@@ -370,10 +393,10 @@ class _Lake extends CustomPainter {
       }
     }
     for (final p in _points) {
-      final x = .61 + .39 * p.x;
+      final x = .014 + .972 * p.x;
       final y = bank(x);
-      final tall = (x - .803).abs() > .11;
-      final length = (tall ? 12 : 4) * p.z + .6;
+      final tall = (x - .803).abs() > .11 && (x > .56 || p.y > .74);
+      final length = (tall ? (x > .56 ? 12 : 8) : 4) * p.z + .6;
       final a = Offset(x * w, y + 1);
       final wind = math.sin(t * (tall ? 3 : 2) - x * 19 + p.y * 1.4);
       final b = a + Offset(((p.y - .5) + (tall ? .31 : .16) * wind) * length,
@@ -446,35 +469,23 @@ class _Lake extends CustomPainter {
       const [Color(0x00000000), Colors.black],
     );
 
-    // Preserve the approved broad night contrast; lift it off the scene as
-    // daylight arrives, leaving only a soft scrim directly behind the labels.
+    // Keep the scrim centered on the readout, not over the full lower left.
+    // By the time it reaches the near shore, its opacity has almost faded out.
     final openScene = (day * 1.45 + warmth * .82).clamp(0.0, 1.0);
-    if (openScene < .99) {
-      c.drawRect(Offset.zero & size, Paint()..shader = LinearGradient(
-        colors: [
-          for (final color in const [Color(0xe0040d24), Color(0xc106122c),
-            Color(0x7106122c), Color(0x0006122c)])
-            color.withValues(alpha: color.a * (1 - openScene)),
-        ],
-        stops: const [0, .26, .435, .535],
-      ).createShader(Offset.zero & size));
-    }
-    if (openScene > .01) {
-      final core = const Color(0xff0c2842);
-      c.save();
-      c.translate(w * .11, inset + h * .77);
-      c.scale(w * .65, h * .64);
-      c.drawCircle(Offset.zero, 1, Paint()..shader = RadialGradient(
-        colors: [
-          core.withValues(alpha: .66 * openScene),
-          core.withValues(alpha: .43 * openScene),
-          core.withValues(alpha: .18 * openScene),
-          core.withValues(alpha: 0),
-        ],
-        stops: const [0, .49, .76, 1],
-      ).createShader(const Rect.fromLTRB(-1, -1, 1, 1)));
-      c.restore();
-    }
+    const core = Color(0xff0b2139);
+    c.save();
+    c.translate(w * .13, inset + h * .58);
+    c.scale(w * .65, h * .45);
+    c.drawCircle(Offset.zero, 1, Paint()..shader = RadialGradient(
+      colors: [
+        core.withValues(alpha: .66 + .11 * (1 - openScene)),
+        core.withValues(alpha: .42 + .09 * (1 - openScene)),
+        core.withValues(alpha: .16 + .06 * (1 - openScene)),
+        core.withValues(alpha: 0),
+      ],
+      stops: const [0, .45, .72, 1],
+    ).createShader(const Rect.fromLTRB(-1, -1, 1, 1)));
+    c.restore();
   }
 
   @override
@@ -483,32 +494,3 @@ class _Lake extends CustomPainter {
       old.referenceMoon != referenceMoon || old.haze != haze || old.inset != inset || old.logoSize != logoSize;
 }
 
-class _MascotLimbs extends CustomPainter {
-  const _MascotLimbs(this.daylight);
-  final double daylight;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.shortestSide;
-    final fill = Paint()..color = Color.lerp(const Color(0xffc7dbe7),
-        const Color(0xfff5f4f0), daylight)!;
-    final edge = Paint()..color = const Color(0x9a253d53)
-      ..strokeCap = StrokeCap.round..strokeWidth = w * .10
-      ..style = PaintingStyle.stroke;
-    final arm = Paint()..color = fill.color..strokeCap = StrokeCap.round
-      ..strokeWidth = w * .068..style = PaintingStyle.stroke;
-    for (final direction in [-1, 1]) {
-      double x(double inset) => w * (.5 + inset * direction);
-      final path = Path()..moveTo(x(.167), w * .55)
-        ..quadraticBezierTo(x(.26), w * .54, x(.258), w * .618)
-        ..quadraticBezierTo(x(.265), w * .644, x(.24), w * .656);
-      canvas.drawPath(path, edge);
-      canvas.drawPath(path, arm);
-      canvas.drawOval(Rect.fromCenter(center: Offset(x(.086), w * .72),
-        width: w * .102, height: w * .070), fill);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MascotLimbs old) => old.daylight != daylight;
-}

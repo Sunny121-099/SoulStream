@@ -78,7 +78,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'Roboto')),
         home: MediaQuery(
-          data: const MediaQueryData(size: Size(1280, 1200), disableAnimations: true),
+          data: MediaQueryData(size: tester.view.physicalSize, disableAnimations: true),
           child: Scaffold(body: SingleChildScrollView(
             child: RepaintBoundary(
               key: key,
@@ -157,5 +157,7 @@ void main() {
       (label: 'Overcast midday', hour: 11, minute: 30),
     ], 2, 'SoulStream-Clear-and-Cloudy', cloudCovers: [0, 95]);
     await tester.pumpWidget(const SizedBox());
+    tester.view.physicalSize = const Size(780, 830);
+    await render(moments, 2, 'SoulStream-Near-Shore-Phone-Width');
   });
 }
