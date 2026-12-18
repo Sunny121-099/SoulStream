@@ -104,6 +104,29 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
     });
   }
 
+  Future<void> _refreshAccount() async {
+    final spDc = await SpotifyCookieService.getSavedSpDc();
+    if (spDc != null) {
+      final token = await SpotifyCookieService.getValidAccessToken();
+      if (token == null) {
+        if (!mounted) {
+          return;
+        }
+        await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => const SpotifyWebViewSignInScreen(
+              initialUrl: 'https://open.spotify.com/',
+            ),
+          ),
+        );
+        if (!mounted) {
+          return;
+        }
+      }
+    }
+    await _loadAccount();
+  }
+
   Future<void> _signIn() async {
     final signedIn = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -140,7 +163,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
           if (_connected)
             IconButton(
               tooltip: 'Refresh',
-              onPressed: _loading ? null : _loadAccount,
+              onPressed: _loading ? null : _refreshAccount,
               icon: const Icon(Icons.refresh),
             ),
         ],
@@ -174,7 +197,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: _loadAccount,
+                          onPressed: _refreshAccount,
                           icon: const Icon(Icons.refresh),
                           label: const Text('Refresh'),
                         ),
