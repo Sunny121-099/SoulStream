@@ -69,7 +69,7 @@ class SpotifyCookieService {
 
     final response = await http.get(
       Uri.parse(
-        'https://spotify.com',
+        'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
       ),
       headers: {
         'Cookie': 'sp_dc=$spDc',
@@ -100,7 +100,7 @@ class SpotifyCookieService {
     if (token == null) return [];
 
     final res = await http.get(
-      Uri.parse('https://spotify.com'),
+      Uri.parse('https://api.spotify.com/v1/me/playlists'),
       headers: {'Authorization': 'Bearer $token'},
     );
 
