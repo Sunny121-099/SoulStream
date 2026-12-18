@@ -31,6 +31,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -128,6 +129,27 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 
         super.configureFlutterEngine(flutterEngine)
+        val cookieManager = CookieManager.getInstance()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream/spotify_cookie")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getSpDcCookie" -> {
+                        cookieManager.flush()
+                        val cookies = cookieManager.getCookie("https://spotify.com") ?: ""
+                        val spDc = cookies.split(";")
+                            .map { it.trim() }
+                            .firstOrNull { it.startsWith("sp_dc=") }
+                            ?.removePrefix("sp_dc=")
+                        result.success(spDc)
+                    }
+                    "clearSpotifyCookies" -> {
+                        cookieManager.removeAllCookies(null)
+                        cookieManager.flush()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/media_volume")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
