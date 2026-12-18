@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SpotifyCookieService {
+  static const _channel = MethodChannel('com.soulstream/spotify_cookie');
+  static const _prefKey = 'spotify_sp_dc_token';
+  static const _accessTokenKey = 'spotify_web_access_token';
+  static const _expiryKey = 'spotify_web_token_expiry';
+
+  /// Extracts `sp_dc` from Android WebView CookieManager after login
+  static Future<String?> extractFromWebView() async {
+    try {
+      final String? spDc = await _channel.invokeMethod('getSpDcCookie');
+      if (spDc != null && spDc.isNotEmpty) {
+        await saveSpDc(spDc);
+        return spDc;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Cleans and stores a manually pasted or extracted `sp_dc` value
+  static Future<void> saveSpDc(String rawInput) async {
+    final cleaned = rawInput
+        .trim()
+        .replaceFirst(RegExp(r'^sp_dc='), '')
+        .split(';')
+        .first
+        .trim();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefKey, cleaned);
+    // Clear cached bearer token so next call fetches a fresh one
+    await prefs.remove(_accessTokenKey);
+    await prefs.remove(_expiryKey);
+  }
+
+  static Future<String?> getSavedSpDc() async {
+    final prefs = await SharedPreferences.getInstance();
+    final val = prefs.getString(_prefKey);
+    return (val != null && val.isNotEmpty) ? val : null;
+  }
+
+  static Future<void> disconnect() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefKey);
+    await prefs.remove(_accessTokenKey);
+    await prefs.remove(_expiryKey);
+    try {
+      await _channel.invokeMethod('clearSpotifyCookies');
+    } catch (_) {}
+  }
+
+  /// Exchanges `sp_dc` for a valid Spotify Web Player Bearer token
+  static Future<String?> getValidAccessToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cachedToken = prefs.getString(_accessTokenKey);
+    final expiryMs = prefs.getInt(_expiryKey) ?? 0;
+
+    if (cachedToken != null &&
+        DateTime.now().millisecondsSinceEpoch < expiryMs - 60000) {
+      return cachedToken;
+    }
+
+    final spDc = await getSavedSpDc();
+    if (spDc == null) return null;
+
+    final response = await http.get(
+      Uri.parse(
+        'https://spotify.com',
+      ),
+      headers: {
+        'Cookie': 'sp_dc=$spDc',
+        'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+        'Accept': 'application/json',
+      },
+    );
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (data['isAnonymous'] == false && data['accessToken'] != null) {
+        final token = data['accessToken'] as String;
+        final expiry = data['accessTokenExpirationTimestampMs'] as int? ??
+            (DateTime.now().millisecondsSinceEpoch + 3600 * 1000);
+
+        await prefs.setString(_accessTokenKey, token);
+        await prefs.setInt(_expiryKey, expiry);
+        return token;
+      }
+    }
+    return null;
+  }
+
+  /// Example: Fetch user's Spotify playlists using the derived bearer token
+  static Future<List<Map<String, dynamic>>> fetchUserPlaylists() async {
+    final token = await getValidAccessToken();
+    if (token == null) return [];
+
+    final res = await http.get(
+      Uri.parse('https://spotify.com'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (res.statusCode == 200) {
+      final json = jsonDecode(res.body) as Map<String, dynamic>;
+      final items = (json['items'] as List<dynamic>? ?? []);
+      return items.cast<Map<String, dynamic>>();
+    }
+    return [];
+  }
+}
