@@ -51,6 +51,13 @@ void main() {
   Animation<double> clock(WidgetTester tester) =>
       tester.widget<CloudyNightScene>(find.byType(CloudyNightScene)).phase;
 
+  test('weather clock formats midnight, noon and PM without changing scene time', () {
+    expect(formatWeatherBannerClock(DateTime(2026, 3, 20)), '12:00 AM');
+    expect(formatWeatherBannerClock(DateTime(2026, 3, 20, 12)), '12:00 PM');
+    expect(formatWeatherBannerClock(DateTime(2026, 3, 20, 17, 5)), '5:05 PM');
+    expect(formatWeatherBannerClock(DateTime(2026, 3, 20, 6, 9)), '6:09 AM');
+  });
+
   testWidgets('Home lake uses the local clock without inventing weather or bodies',
       (tester) async {
     atmosphere.setPreset(WeatherScenePreset.live);
@@ -60,7 +67,7 @@ void main() {
     expect(day.sky.phase, LakeDayPhase.day);
     expect(day.sky.sun, isNull);
     expect(day.cloudDrift, isA<AlwaysStoppedAnimation<double>>());
-    expect(find.text('12:00'), findsOneWidget);
+    expect(find.text('12:00 PM'), findsOneWidget);
     expect(find.text('Cloudy night'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

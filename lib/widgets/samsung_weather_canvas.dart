@@ -10,6 +10,14 @@ import '../services/weather_atmosphere.dart';
 import 'cloudy_night.dart';
 import '../models/lake_sky.dart';
 
+/// Formats the weather banner's clock only; scene time still uses DateTime.
+String formatWeatherBannerClock(DateTime clock) {
+  final hour = clock.hour % 12;
+  final minute = clock.minute.toString().padLeft(2, '0');
+  final suffix = clock.hour < 12 ? 'AM' : 'PM';
+  return '${hour == 0 ? 12 : hour}:$minute $suffix';
+}
+
 /// Shared sky palette builder tuned to Samsung Weather time & conditions.
 List<Color> weatherSkyColors(WeatherEffectType effect, DateTime clock) {
   final h = clock.hour;
@@ -313,7 +321,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
               ),
               const SizedBox(width: 10),
               Text(
-                '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
+                formatWeatherBannerClock(clock),
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.9),
                   fontSize: 34,
