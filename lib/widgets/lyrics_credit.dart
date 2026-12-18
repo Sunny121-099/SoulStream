@@ -94,28 +94,40 @@ class LyricsCredit extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!showStyle && !result.needsCredit) return const SizedBox.shrink();
+    final attribution = <Widget>[
+      if (result.needsCredit) ...[
+        _link(result.creditLabel, result.link),
+        if (result.credit.isNotEmpty) _link(result.credit, result.authorLink),
+      ],
+    ];
+    if (showStyle) {
+      return SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...attribution,
+            IconButton(
+              onPressed: () => _chooseScript(context),
+              tooltip: 'Lyrics script',
+              color: Colors.white70,
+              icon: const Icon(Icons.translate_rounded, size: 19),
+            ),
+            TextButton.icon(
+              onPressed: () => _chooseStyle(context),
+              icon: const Icon(Icons.text_fields_rounded, size: 18),
+              label: const Text('Lyrics Style', style: TextStyle(fontSize: 13)),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
       children: [
-        if (result.needsCredit) ...[
-          Flexible(child: _link(result.creditLabel, result.link)),
-          if (result.credit.isNotEmpty)
-            Flexible(child: _link(result.credit, result.authorLink)),
-        ],
-        if (showStyle) ...[
-          if (!result.needsCredit) const Spacer(),
-          TextButton(
-            onPressed: () => _chooseScript(context),
-            style: TextButton.styleFrom(foregroundColor: Colors.white70),
-            child: const Text('Lyrics script', style: TextStyle(fontSize: 13)),
-          ),
-          TextButton.icon(
-            onPressed: () => _chooseStyle(context),
-            icon: const Icon(Icons.text_fields_rounded, size: 18),
-            label: const Text('Lyrics Style', style: TextStyle(fontSize: 13)),
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
-          ),
-        ],
+        for (final link in attribution) Flexible(child: link),
       ],
     );
   }

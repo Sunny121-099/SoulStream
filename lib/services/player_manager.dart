@@ -2262,6 +2262,7 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> _loadLyrics(Song song, {bool refresh = false}) async {
+    if (!identical(_currentSong, song)) return;
     final request = ++_lyricsRequest;
     if (song.isLiveRadio || song.isAsset) {
       _lyricsService.cancel();

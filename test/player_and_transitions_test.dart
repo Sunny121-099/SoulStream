@@ -551,7 +551,7 @@ void main() {
       return http.Response(jsonEncode({
         'trackName':queuedSong.title, 'artistName':queuedSong.artist,
         'duration':12, 'syncedLyrics':'[00:00]Opening\n[00:02]अर्ज़ किया है\n[00:06]Next line\n[00:09]End',
-      }), 200);
+      }), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     await tester.runAsync(() => http.runWithClient(() async {
       await player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
@@ -574,7 +574,7 @@ void main() {
     await tester.pump();
     expect(find.text('Retry lyrics'), findsNothing);
     expect(find.text('arz kiya hai', findRichText: true), findsOneWidget);
-    await tester.tap(find.text('Lyrics script'));
+    await tester.tap(find.byTooltip('Lyrics script'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.text('Original'));
