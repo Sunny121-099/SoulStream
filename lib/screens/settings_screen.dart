@@ -1545,7 +1545,10 @@ class _AppearanceSettingsPage extends StatelessWidget {
           SwitchListTile(
             secondary: const Icon(Icons.layers_outlined, color: Colors.white),
             title: const Text('Liquid Glass'),
-            subtitle: const Text('Add an Apple-inspired glass finish to the mini-player and navigation.'),
+            subtitle: Text(LiquidGlassTreatment.hasLens(
+                    LiquidGlassTreatment.glass, performance: false)
+                ? 'Bend the backdrop at the edges of navigation and the mini-player.'
+                : 'Use the glass blur fallback on this renderer.'),
             value: prefs.liquidGlass,
             onChanged: (value) => _runToggleAction(
               context, () => prefs.setLiquidGlass(value),
@@ -1556,7 +1559,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
             SwitchListTile(
               secondary: const Icon(Icons.speed_rounded, color: Colors.white),
               title: const Text('Better performance for glass'),
-              subtitle: const Text('Use no live blur, or a lighter taper with Progressive blur.'),
+              subtitle: const Text('Skip lens refraction and use a lighter effect.'),
               value: prefs.glassPerformance,
               onChanged: (value) => _runToggleAction(
                 context, () => prefs.setGlassPerformance(value),

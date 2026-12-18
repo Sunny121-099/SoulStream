@@ -1,4 +1,4 @@
-name: Verify AutoPlay, progress, update and spatial glass (no release)
+name: Preview bounded glass lens (no release)
 
 permissions:
   contents: read
@@ -6,117 +6,71 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/seeded-autoplay-progressive-blur' ]
+    branches: [ 'verify/glass-lens-preview' ]
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/verify/seeded-autoplay-progressive-blur'
+  render:
+    if: github.ref == 'refs/heads/verify/glass-lens-preview'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.47.9'
-
       - run: flutter pub get
-
-      - name: Analyze
-        run: dart analyze lib test tool
-
-      - name: Run Tests
+      - run: dart analyze lib test tool
+      - name: Render actual shader and assert source pixels move
+        run: flutter test test/glass_lens_shader_test.dart --reporter expanded
+        env:
+          RENDER_GLASS_LENS: '1'
+      - name: Run Flutter tests
         run: flutter test
-
-      - name: Prepare release signing
-        id: signing
-        env:
-          SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+      - name: Explain captured comparison
         run: |
-          if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s\n' '::error::Signing verification requires all four repository secrets.'
-            exit 1
-          fi
-          umask 077
-          keyfile="$RUNNER_TEMP/soulstream-release.keystore"
-          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
-          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
-          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-
-      - name: Check replacement signing certificate
-        shell: bash
-        env:
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
-            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          if [[ "$expected" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4' ]]; then
-            echo '::error::The configured certificate does not match the existing regular app.'
-            exit 1
-          fi
-          echo "EXPECTED_ANDROID_CERT_SHA256=$expected" >> "$GITHUB_ENV"
-          echo "Replacement certificate SHA-256: $expected"
-
-      - name: Build APK
-        env:
-          SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
-          SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
-          SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
-          SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
-        run: >
+          printf '%s\n' 'Top: original grid. Bottom: same grid sampled through the glass-lens shader.' 'Two grid offsets show that refraction follows content rather than tinting it.' 'Shader comparison uses a generated grid texture, not an Android screenshot.' > build/glass-lens/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Glass-Lens-Comparison
+          path: build/glass-lens/
+          if-no-files-found: error
+  preview-apk:
+    needs: render
+    if: github.ref == 'refs/heads/verify/glass-lens-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOULSTREAM_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - name: Build side-by-side Preview APK
+        run: >-
           flutter build apk --release --build-name=1.0.${{ github.run_number }}
-          --build-number=${{ github.run_number }}
-          --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
-          --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
-          --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
-          --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
-
-      - name: Verify signed APK identity
+          --build-number=${{ github.run_number }} --dart-define=SOULSTREAM_PREVIEW=true
+      - name: Verify preview ID and signature
         shell: bash
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
-          tools=$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          if [[ -z "$tools" ]]; then
-            echo '::error::Android apksigner was not found.'
-            exit 1
-          fi
-          "$tools" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/soulstream-signer.txt"
-          actual=$(awk '/^(Signer #[0-9]+ |V[0-9.]+ Signer: )certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/soulstream-signer.txt" | sort -u)
-          if [[ "$actual" != "$EXPECTED_ANDROID_CERT_SHA256" ]]; then
-            echo '::error::The APK signer did not match the replacement certificate.'
-            exit 1
-          fi
-          package=$("$(dirname "$tools")/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          if [[ "$package" != 'com.soulstream.app' ]]; then
-            echo "::error::Unexpected APK package: $package"
-            exit 1
-          fi
-          test "$actual" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
-          version_code=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")
-          test "$version_code" -gt 254
-          printf 'Verified upgrade candidate version code: %s\n' "$version_code"
-          printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          analyzer="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/apkanalyzer' | sort -V | tail -1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          expected="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          actual="$("$analyzer" manifest application-id "$apk")"
+          test "$actual" = "$expected"
+          "$signer" verify --print-certs "$apk"
+          echo "Verified side-by-side package: $actual"
+      - uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-AutoPlay-Progress-Update-Glass
+          name: SoulStream-Glass-Lens-Preview
           path: build/app/outputs/flutter-apk/app-release.apk
-
+          if-no-files-found: error

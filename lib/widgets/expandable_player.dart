@@ -231,11 +231,12 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final glassPrefs = AppPreferences.instance;
                 final progressiveGlass = glassPrefs.glassProgressiveBlur;
                 final fastGlass = glassPrefs.glassPerformance;
+                final lensGlass = LiquidGlassTreatment.hasLens(glass, performance: fastGlass);
                 final miniTopTint = switch (glass) {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniTopColor.withValues(alpha: 0.16),
                     const Color(0xFF18191D).withValues(
-                      alpha: fastGlass ? .69 : .51,
+                      alpha: fastGlass ? .69 : lensGlass ? .35 : .51,
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
@@ -245,7 +246,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniBottomColor.withValues(alpha: 0.14),
                     const Color(0xFF141518).withValues(
-                      alpha: fastGlass ? .78 : .68,
+                      alpha: fastGlass ? .78 : lensGlass ? .50 : .68,
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
@@ -335,6 +336,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                       treatment: glass,
                                       progressive: progressiveGlass,
                                       performance: fastGlass,
+                                      lens: true,
                                       sigma: 7,
                                       originalSigma: 14,
                                       child: const SizedBox.expand(),
@@ -494,7 +496,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   Positioned.fill(
                                     child: LiquidGlassRim(
                                       radius: radius,
-                                      strength: 1 - opaqueT,
+                                      strength: (1 - opaqueT) * (lensGlass ? 1.13 : 1),
                                     ),
                                   ),
 

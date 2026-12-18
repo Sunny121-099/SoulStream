@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../services/app_preferences.dart';
+import 'glass_lens_backdrop.dart';
 
 enum LiquidGlassTreatment {
   original,
@@ -40,8 +41,18 @@ enum LiquidGlassTreatment {
     colors: [Color(0xB31A1C22), Color(0xCF141519)],
   );
 
+  static bool hasLens(LiquidGlassTreatment treatment, {required bool performance}) =>
+      treatment == glass && !performance && GlassLensBackdrop.supported;
+
+  static const _lensDockTint = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0x68161A21), Color(0x8A111318)],
+  );
+
   static LinearGradient dockSurface({required bool performance}) =>
-      performance ? fastDockTint : dockTint;
+      performance ? fastDockTint :
+      hasLens(glass, performance: false) ? _lensDockTint : dockTint;
 
   static const cardTint = LinearGradient(
     begin: Alignment.topLeft,
@@ -62,6 +73,7 @@ class LiquidGlassBackdrop extends StatelessWidget {
     required this.performance,
     required this.sigma,
     required this.originalSigma,
+    this.lens = false,
     required this.child,
   });
 
@@ -70,6 +82,7 @@ class LiquidGlassBackdrop extends StatelessWidget {
   final bool performance;
   final double sigma;
   final double originalSigma;
+  final bool lens;
   final Widget child;
 
   // (start, end, weight) are local vertical fractions. Leave a small clear
@@ -122,7 +135,17 @@ class LiquidGlassBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        if (backdrop != null) Positioned.fill(child: IgnorePointer(child: backdrop)),
+        if (lens && LiquidGlassTreatment.hasLens(treatment, performance: performance))
+          Positioned.fill(
+            child: IgnorePointer(
+              child: GlassLensBackdrop(
+                progressive: progressive,
+                fallback: backdrop ?? const SizedBox.expand(),
+              ),
+            ),
+          )
+        else if (backdrop != null)
+          Positioned.fill(child: IgnorePointer(child: backdrop)),
         child,
       ],
     );

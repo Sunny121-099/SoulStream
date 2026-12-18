@@ -1109,6 +1109,7 @@ class _GlassNavDock extends StatelessWidget {
           treatment: glass,
           performance: prefs.glassPerformance,
           progressive: prefs.glassProgressiveBlur,
+          lens: true,
           sigma: 6,
           originalSigma: 10,
           child: Stack(
@@ -1201,7 +1202,9 @@ class _GlassNavDock extends StatelessWidget {
                 ),
               ),
               if (glass == LiquidGlassTreatment.glass)
-                const Positioned.fill(child: LiquidGlassRim(radius: 999)),
+                Positioned.fill(child: LiquidGlassRim(radius: 999,
+                  strength: LiquidGlassTreatment.hasLens(glass, performance: prefs.glassPerformance) ? 1.13 : 1,
+                )),
             ],
           ),
         ),
