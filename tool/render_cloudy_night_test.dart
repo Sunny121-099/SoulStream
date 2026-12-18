@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 import 'dart:io';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +8,6 @@ import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
 void main() {
   testWidgets("render actual Home banner", (tester) async {
-    SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetPhysicalSize);

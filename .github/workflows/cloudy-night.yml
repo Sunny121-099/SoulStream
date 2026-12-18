@@ -1,11 +1,12 @@
 name: Cloudy night film
 on:
-  push:
-    branches: [preview/cloudy-night]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
   render:
+    if: github.head_ref == 'preview/cloudy-night'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
