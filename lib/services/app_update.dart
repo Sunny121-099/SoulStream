@@ -3,15 +3,23 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+/// The version listed by GitHub, even when it is not newer than the app.
+class AppReleaseCheck {
+  const AppReleaseCheck({required this.latestVersion, required this.update});
+
+  final String latestVersion;
+  final AppUpdate? update;
+}
+
+class AppReleaseUnavailable extends FormatException {
+  const AppReleaseUnavailable(super.message);
+}
+
 class AppUpdate {
   const AppUpdate(this.version, this.apk);
 
   static const _repository = '/Sunny121-099/SoulStream';
   static final releases = Uri.https('github.com', '$_repository/releases');
-  static final latestApk = Uri.https(
-    'github.com',
-    '$_repository/releases/latest/download/app-release.apk',
-  );
   static final _latest =
       Uri.https('api.github.com', '/repos$_repository/releases/latest');
   static final _stableTag = RegExp(r'^v\d+\.\d+\.\d+$');
@@ -30,7 +38,10 @@ class AppUpdate {
     throw StateError('App version unavailable');
   }
 
-  static Future<AppUpdate?> check(String installedVersion) async {
+  static Future<AppUpdate?> check(String installedVersion) async =>
+      (await checkRelease(installedVersion)).update;
+
+  static Future<AppReleaseCheck> checkRelease(String installedVersion) async {
     final client = http.Client();
     try {
       try {
@@ -39,8 +50,10 @@ class AppUpdate {
           'User-Agent': 'SoulStream',
         }).timeout(const Duration(seconds: 5));
         if (response.statusCode == 200) {
-          return fromRelease(installedVersion, jsonDecode(response.body));
+          return releaseDetails(installedVersion, jsonDecode(response.body));
         }
+      } on AppReleaseUnavailable {
+        rethrow;
       } catch (_) {
         // The release permalink also works when GitHub's API is rate limited.
       }
@@ -50,7 +63,7 @@ class AppUpdate {
     }
   }
 
-  static Future<AppUpdate?> _fromLatestPage(
+  static Future<AppReleaseCheck> _fromLatestPage(
     http.Client client,
     String installed,
   ) async {
@@ -62,6 +75,9 @@ class AppUpdate {
     final latestPage = releases.replace(path: '${releases.path}/latest');
     final response = await head(latestPage);
     final location = response.headers['location'];
+    if (response.statusCode == 404) {
+      throw const AppReleaseUnavailable('No regular release is listed.');
+    }
     if (!_redirectCodes.contains(response.statusCode) || location == null) {
       throw StateError('Release page unavailable');
     }
@@ -69,42 +85,57 @@ class AppUpdate {
     final tag = tagPage.pathSegments.lastOrNull;
     if (tag == null ||
         tagPage.toString() !=
-            'https://github.com$_repository/releases/tag/$tag' ||
-        !_stableTag.hasMatch(tag)) {
-      throw const FormatException('Invalid release tag');
+            'https://github.com$_repository/releases/tag/$tag') {
+      throw StateError('Unexpected GitHub release page');
     }
-    final update = _newerVersion(installed, tag);
-    if (update == null) return null;
-    final asset = await head(update.apk);
+    final result = _checkTag(installed, tag);
+    final asset = await head(_apkForTag(tag));
     if (asset.statusCode != 200 && !_redirectCodes.contains(asset.statusCode)) {
-      throw StateError('Release has no downloadable APK');
+      throw const AppReleaseUnavailable('The release has no downloadable APK.');
     }
-    return update;
+    return result;
   }
 
-  static AppUpdate? fromRelease(String installed, Object? release) {
+  static AppUpdate? fromRelease(String installed, Object? release) =>
+      releaseDetails(installed, release).update;
+
+  static AppReleaseCheck releaseDetails(String installed, Object? release) {
     if (release is! Map ||
         release['draft'] == true ||
         release['prerelease'] == true ||
         release['tag_name'] is! String) {
-      throw const FormatException('Unknown GitHub release');
+      throw const AppReleaseUnavailable('No regular release is listed.');
     }
     final tag = release['tag_name'] as String;
-    if (!_stableTag.hasMatch(tag)) {
-      throw const FormatException('Invalid release tag');
-    }
-    final update = _newerVersion(installed, tag);
-    if (update == null) return null;
+    final result = _checkTag(installed, tag);
+    final apk = _apkForTag(tag);
     final assets = release['assets'];
     if (assets is List &&
         assets.any((asset) =>
             asset is Map &&
             asset['name'] == 'app-release.apk' &&
-            asset['browser_download_url'] == update.apk.toString())) {
-      return update;
+            asset['browser_download_url'] == apk.toString())) {
+      return result;
     }
-    throw const FormatException('Release has no SoulStream APK');
+    throw const AppReleaseUnavailable('The release has no SoulStream APK.');
   }
+
+  static AppReleaseCheck _checkTag(String installed, String tag) {
+    if (!_stableTag.hasMatch(tag)) {
+      throw const AppReleaseUnavailable(
+        'GitHub Latest is not a regular SoulStream release.',
+      );
+    }
+    return AppReleaseCheck(
+      latestVersion: tag.substring(1),
+      update: _newerVersion(installed, tag),
+    );
+  }
+
+  static Uri _apkForTag(String tag) => Uri.https(
+        'github.com',
+        '$_repository/releases/download/$tag/app-release.apk',
+      );
 
   static AppUpdate? _newerVersion(String installed, String tag) {
     final installedParts = _versionParts(installed);
@@ -118,12 +149,7 @@ class AppUpdate {
       if (i == latestParts.length - 1) return null;
     }
 
-    return AppUpdate(
-        latestParts.join('.'),
-        Uri.https(
-          'github.com',
-          '$_repository/releases/download/$tag/app-release.apk',
-        ));
+    return AppUpdate(latestParts.join('.'), _apkForTag(tag));
   }
 
   static List<int>? _versionParts(String version) {
