@@ -13,6 +13,7 @@ import 'samsung_weather_canvas.dart';
 import 'liquid_glass.dart';
 import 'soulstream_logo.dart';
 import 'player_cover.dart';
+import 'animated_cover_art.dart';
 import 'sweet_buttons.dart';
 
 /// Unified, continuously morphing Mini <-> Full-Screen music player overlay.
@@ -184,7 +185,12 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 Color.lerp(colors.primary, Colors.black, 0.86)!;
 
             final heroArtWidget = RepaintBoundary(
-              child: _MorphingArtwork(song: song),
+              child: _MorphingArtwork(
+                song: song,
+                animate: edgeToEdgeCover && !widget.hidden,
+                expansion: widget.controller,
+                lyricsVisible: _lyricsNotifier,
+              ),
             );
 
             final miniBarContent = RepaintBoundary(
@@ -202,6 +208,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
               child: PlayerScreen(
                 key: const ValueKey('embedded_player_screen'),
                 embedded: true,
+                animatedCoverVisible: !widget.hidden,
+                coverExpansion: widget.controller,
                 lyricsNotifier: _lyricsNotifier,
                 onCollapse: widget.onCollapse,
                 onHeaderDragStart: _onDragStart,
@@ -529,9 +537,15 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 class _MorphingArtwork extends StatelessWidget {
   const _MorphingArtwork({
     required this.song,
+    this.animate = false,
+    this.expansion,
+    this.lyricsVisible,
   });
 
   final Song song;
+  final bool animate;
+  final Animation<double>? expansion;
+  final ValueNotifier<bool>? lyricsVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -556,7 +570,17 @@ class _MorphingArtwork extends StatelessWidget {
             ),
           );
 
-    return PlayerCover(artwork: PlayerManager().artwork, song: song, placeholder: fallback);
+    final still = PlayerCover(
+      artwork: PlayerManager().artwork, song: song, placeholder: fallback,
+    );
+    if (!animate) return still;
+    return AnimatedCoverArt(
+      song: song,
+      visible: animate,
+      expansion: expansion,
+      lyricsVisible: lyricsVisible,
+      still: still,
+    );
   }
 }
 

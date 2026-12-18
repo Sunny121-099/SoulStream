@@ -11,6 +11,7 @@ class AppPreferences extends ChangeNotifier {
   static const _glassProgressiveBlurKey = 'appearance_glass_progressive_blur_v1';
 
   static const _hinglishLyricsKey = 'lyrics_hinglish_v1';
+  static const _animatedCoverArtKey = 'appearance_animated_cover_art_v1';
   static const _fullScreenCoverArtKey = 'appearance_full_screen_cover_v1';
   static const _fullScreenPageArtworkKey = 'appearance_full_screen_page_artwork_v1';
 
@@ -62,6 +63,9 @@ class AppPreferences extends ChangeNotifier {
 
   bool _hinglishLyrics = true;
   bool get hinglishLyrics => _hinglishLyrics;
+
+  bool _animatedCoverArt = false;
+  bool get animatedCoverArt => _animatedCoverArt;
 
   bool _fullScreenCoverArt = true;
   bool get fullScreenCoverArt => _fullScreenCoverArt;
@@ -140,6 +144,7 @@ class AppPreferences extends ChangeNotifier {
       _glassPerformance = prefs.getBool(_glassPerformanceKey) ?? false;
       _glassProgressiveBlur = prefs.getBool(_glassProgressiveBlurKey) ?? true;
       _hinglishLyrics = prefs.getBool(_hinglishLyricsKey) ?? true;
+      _animatedCoverArt = prefs.getBool(_animatedCoverArtKey) ?? false;
       _fullScreenCoverArt = prefs.getBool(_fullScreenCoverArtKey) ?? true;
       _fullScreenPageArtwork = prefs.getBool(_fullScreenPageArtworkKey) ?? false;
 
@@ -240,6 +245,12 @@ class AppPreferences extends ChangeNotifier {
         _glassProgressiveBlurKey, _glassProgressiveBlur, value,
         (v) => _glassProgressiveBlur = v,
         (prefs, v) => prefs.setBool(_glassProgressiveBlurKey, v),
+      );
+
+  Future<void> setAnimatedCoverArt(bool value) => _setAudio(
+        _animatedCoverArtKey, _animatedCoverArt, value,
+        (v) => _animatedCoverArt = v,
+        (prefs, v) => prefs.setBool(_animatedCoverArtKey, v),
       );
 
   Future<void> setFullScreenCoverArt(bool value) => _setAudio(

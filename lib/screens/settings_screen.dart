@@ -19,6 +19,7 @@ import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../services/youtube_history_sync.dart';
 import '../widgets/app_update_tile.dart';
+import '../widgets/cover_art_demo.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
 import '../widgets/liquid_glass.dart';
@@ -1574,6 +1575,25 @@ class _AppearanceSettingsPage extends StatelessWidget {
               ),
             ),
           ],
+          SwitchListTile(
+            secondary: const Icon(Icons.motion_photos_on_outlined, color: Colors.white),
+            title: const Text('Animated Cover Art'),
+            subtitle: const Text('Loop available cover artwork in Now Playing. Uses still art when Reduce animation is on.'),
+            value: prefs.animatedCoverArt,
+            onChanged: (value) => _runToggleAction(
+              context, () => prefs.setAnimatedCoverArt(value),
+              readError: () => prefs.saveError,
+            ),
+          ),
+          if (const bool.fromEnvironment('SOULSTREAM_COVER_DEMO'))
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined, color: Colors.white),
+              title: const Text('Preview cover art'),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => const CoverArtDemo(),
+              ),
+            ),
           SwitchListTile(
             secondary: const Icon(Icons.crop_free_rounded, color: Colors.white),
             title: const Text('Full-screen cover art'),

@@ -1,4 +1,4 @@
-name: Verify AutoPlay, progress, update and spatial glass (no release)
+name: Verify animated cover art from build 256 (no release)
 
 permissions:
   contents: read
@@ -6,11 +6,11 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/seeded-autoplay-progressive-blur' ]
+    branches: [ 'verify/animated-cover-art-256' ]
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/verify/seeded-autoplay-progressive-blur'
+    if: github.ref == 'refs/heads/verify/animated-cover-art-256'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -31,10 +31,10 @@ jobs:
       - run: flutter pub get
 
       - name: Analyze
-        run: dart analyze lib test tool
+        run: flutter analyze --no-pub --no-fatal-infos lib test tool
 
       - name: Run Tests
-        run: flutter test
+        run: flutter test --no-pub --dart-define=SOULSTREAM_COVER_DEMO=true --reporter expanded
 
       - name: Prepare release signing
         id: signing
@@ -81,6 +81,7 @@ jobs:
           SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
         run: >
           flutter build apk --release --build-name=1.0.${{ github.run_number }}
+          --dart-define=SOULSTREAM_COVER_DEMO=true
           --build-number=${{ github.run_number }}
           --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
           --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
@@ -110,13 +111,14 @@ jobs:
           fi
           test "$actual" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           version_code=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")
-          test "$version_code" -gt 254
+          test "$version_code" -gt 256
+          sha256sum "$apk"
           printf 'Verified upgrade candidate version code: %s\n' "$version_code"
           printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-AutoPlay-Progress-Update-Glass
+          name: SoulStream-Animated-Cover-Art
           path: build/app/outputs/flutter-apk/app-release.apk
 

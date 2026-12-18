@@ -34,4 +34,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/audio/
+    - assets/animated_covers/
     - assets/soulstream_logo.svg

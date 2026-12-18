@@ -985,9 +985,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final prefs = AppPreferences.instance;
+    await prefs.setAnimatedCoverArt(false);
     await prefs.setFullScreenCoverArt(true);
     await prefs.setFullScreenPageArtwork(false);
     addTearDown(() async {
+      await prefs.setAnimatedCoverArt(false);
       await prefs.setFullScreenCoverArt(true);
       await prefs.setFullScreenPageArtwork(false);
     });
@@ -996,8 +998,15 @@ void main() {
     await tester.tap(find.text('Appearance'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    final animatedTile = find.widgetWithText(SwitchListTile, 'Animated Cover Art');
     final playerTile = find.widgetWithText(SwitchListTile, 'Full-screen cover art');
     final pageTile = find.widgetWithText(SwitchListTile, 'Full-screen album & playlist artwork');
+    expect(tester.widget<SwitchListTile>(playerTile).value, isTrue);
+    expect(tester.widget<SwitchListTile>(pageTile).value, isFalse);
+    expect(tester.widget<SwitchListTile>(animatedTile).value, isFalse);
+    await tester.tap(animatedTile);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(animatedTile).value, isTrue);
     expect(tester.widget<SwitchListTile>(playerTile).value, isTrue);
     expect(tester.widget<SwitchListTile>(pageTile).value, isFalse);
     await tester.tap(pageTile);
@@ -1010,6 +1019,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<SwitchListTile>(playerTile).value, isFalse);
     expect(tester.widget<SwitchListTile>(pageTile).value, isTrue);
+    expect(tester.widget<SwitchListTile>(animatedTile).value, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 

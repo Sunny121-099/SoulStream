@@ -28,6 +28,7 @@ import '../widgets/track_slider.dart';
 import '../widgets/timed_lyric_text.dart';
 import '../widgets/lyrics_credit.dart';
 import '../widgets/player_cover.dart';
+import '../widgets/animated_cover_art.dart';
 import '../widgets/square_cover_motion.dart';
 import '../widgets/queue_player_style.dart';
 
@@ -35,6 +36,8 @@ class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
     this.embedded = false,
+    this.animatedCoverVisible = true,
+    this.coverExpansion,
     this.lyricsNotifier,
     this.onCollapse,
     this.onLyricsModeChanged,
@@ -44,6 +47,8 @@ class PlayerScreen extends StatefulWidget {
   });
 
   final bool embedded;
+  final bool animatedCoverVisible;
+  final Animation<double>? coverExpansion;
   final ValueNotifier<bool>? lyricsNotifier;
   final VoidCallback? onCollapse;
   final ValueChanged<bool>? onLyricsModeChanged;
@@ -788,10 +793,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    PlayerCover(
-                      artwork: playerManager.artwork,
+                    AnimatedCoverArt(
                       song: song,
-                      placeholder: const Center(child: Icon(Icons.music_note)),
+                      visible: widget.animatedCoverVisible,
+                      expansion: widget.coverExpansion,
+                      still: PlayerCover(
+                        artwork: playerManager.artwork,
+                        song: song,
+                        placeholder: const Center(child: Icon(Icons.music_note)),
+                      ),
                     ),
                     const DecoratedBox(decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -936,10 +946,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                                         playing: isPlaying && !playerManager.isBuffering,
                                         reduceMotion: reduce,
                                         accent: accent,
-                                        child: ArtworkThumb(
-                                          key: const ValueKey('square_player_cover_art'),
-                                          song: song, nowPlaying: true,
-                                          size: size, borderRadius: 24, iconSize: size * .32,
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(24),
+                                          child: SizedBox.square(
+                                            dimension: size,
+                                            child: AnimatedCoverArt(
+                                              song: song,
+                                              visible: widget.animatedCoverVisible,
+                                              expansion: widget.coverExpansion,
+                                              still: ArtworkThumb(
+                                                key: const ValueKey('square_player_cover_art'),
+                                                song: song, nowPlaying: true,
+                                                size: size, borderRadius: 24, iconSize: size * .32,
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     );
