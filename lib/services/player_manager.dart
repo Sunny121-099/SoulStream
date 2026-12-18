@@ -128,6 +128,9 @@ class PlayerManager extends ChangeNotifier {
   int? _autoPlayWaitingAtEnd;
   bool get isFindingAutoPlay => _autoPlayLoadingRequest == _playbackRequest;
   bool get hasUpcomingSongs => _currentIndex + 1 < _queue.length;
+  bool get canSkipToNext => _queue.isNotEmpty &&
+      (hasUpcomingSongs || (_isShuffling && _queue.length > 1) ||
+       _loopMode == LoopModeOption.all);
 
   void retryAutoPlay() {
     final seed = _currentSong;

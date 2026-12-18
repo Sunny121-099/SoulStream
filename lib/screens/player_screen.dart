@@ -27,6 +27,7 @@ import '../widgets/track_slider.dart';
 import '../widgets/timed_lyric_text.dart';
 import '../widgets/lyrics_credit.dart';
 import '../widgets/player_cover.dart';
+import '../widgets/queue_player_style.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -351,57 +352,103 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  Widget _queue(PlayerManager player) {
+  Widget _queue(PlayerManager player, Color accent, IconData loopIcon) {
     final queue = player.queue;
-    return ReorderableListView.builder(
-      buildDefaultDragHandles: false,
-      padding: EdgeInsets.zero,
-      header: Column(children: [
+    final first = (player.currentIndex + 1).clamp(0, queue.length).toInt();
+    final hasUpcoming = first < queue.length;
+    final autoPlayAvailable = player.currentSong?.isYouTubeMusic == true;
+    void change(VoidCallback callback) {
+      AppHaptics().tabTap();
+      callback();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Row(children: [
-          const Expanded(child: Text('Queue', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold))),
-          TextButton(onPressed: () => _panel(true), child: const Text('Done')),
+          Expanded(child: QueueModePill(
+            label: 'Shuffle', icon: Icons.shuffle_rounded, accent: accent,
+            selected: player.isShuffling,
+            onPressed: () => change(player.toggleShuffle),
+          )),
+          const SizedBox(width: 8),
+          Expanded(child: QueueModePill(
+            label: 'Repeat: ${player.loopMode.name}', icon: loopIcon,
+            accent: accent, selected: player.loopMode != LoopModeOption.off,
+            onPressed: () => change(player.cycleLoopMode),
+          )),
+          if (autoPlayAvailable) ...[
+            const SizedBox(width: 8),
+            Expanded(child: QueueModePill(
+              label: 'AutoPlay', icon: Icons.all_inclusive_rounded,
+              accent: accent, selected: player.autoPlayMix,
+              onPressed: () => change(player.toggleAutoPlayMix),
+            )),
+          ],
         ]),
-        if (player.currentSong?.isYouTubeMusic == true)
-          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('AutoPlay'),
-            subtitle: const Text('Add similar music as the queue runs out'),
-            value: player.autoPlayMix, onChanged: (_) => player.toggleAutoPlayMix()),
-        if (player.currentSong?.isYouTubeMusic == true &&
-            player.autoPlayMix && !player.hasUpcomingSongs)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(player.isFindingAutoPlay
-                ? 'Finding similar songs…'
-                : 'No upcoming songs yet'),
-            trailing: player.isFindingAutoPlay
-                ? null
-                : TextButton(
-                    onPressed: player.retryAutoPlay,
-                    child: const Text('Try again'),
-                  ),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Continue Playing', maxLines: 1,
+                overflow: TextOverflow.ellipsis, style: TextStyle(
+                  fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white)),
+              Text(hasUpcoming ? player.queueTitle :
+                  player.isFindingAutoPlay && autoPlayAvailable && player.autoPlayMix
+                      ? 'Finding similar songs…' : 'Queue is empty',
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: accent.withValues(alpha: .82))),
+            ],
+          )),
+          if (!hasUpcoming && autoPlayAvailable &&
+              player.autoPlayMix && !player.isFindingAutoPlay)
+            TextButton(onPressed: player.retryAutoPlay, child: const Text('Try again')),
+          IconButton(
+            tooltip: 'Close queue', icon: const Icon(Icons.close_rounded),
+            color: accent, onPressed: () => _panel(true),
           ),
-      ]),
-      itemCount: queue.length,
-      // ignore: deprecated_member_use
-      onReorder: player.reorderQueue,
-      itemBuilder: (_, i) {
-        final track = queue[i];
-        return Dismissible(
-          key: ValueKey((track.id, i)),
-          direction: DismissDirection.endToStart,
-          background: const ColoredBox(color: Colors.redAccent,
-            child: Align(alignment: Alignment.centerRight, child: Icon(Icons.delete_outline))),
-          onDismissed: (_) => player.removeFromQueue(i),
-          child: ListTile(contentPadding: EdgeInsets.zero,
-            leading: ArtworkThumb(song: track, size: 44),
-            title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-            selected: player.currentIndex == i, selectedColor: Colors.white,
-            selectedTileColor: Colors.white12,
-            trailing: ReorderableDragStartListener(index: i,
-              child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.drag_handle))),
-            onTap: () => player.playQueueItem(i)),
-        );
-      },
+        ]),
+        if (hasUpcoming)
+          Expanded(child: QueueBottomFade(
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              padding: const EdgeInsets.only(bottom: 28),
+              itemCount: queue.length - first,
+              // ignore: deprecated_member_use
+              onReorder: (oldIndex, newIndex) =>
+                  player.reorderQueue(oldIndex + first, newIndex + first),
+              itemBuilder: (_, offset) {
+                final i = first + offset;
+                final track = queue[i];
+                return Dismissible(
+                  key: ValueKey((track.id, i)),
+                  direction: DismissDirection.endToStart,
+                  background: const ColoredBox(color: Colors.redAccent,
+                    child: Align(alignment: Alignment.centerRight,
+                      child: Icon(Icons.delete_outline))),
+                  onDismissed: (_) => player.removeFromQueue(i),
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: ArtworkThumb(song: track, size: 44),
+                    title: Text(track.title, maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white)),
+                    subtitle: Text(track.artist, maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: accent.withValues(alpha: .78))),
+                    trailing: ReorderableDragStartListener(
+                      index: offset,
+                      child: Padding(padding: const EdgeInsets.all(10),
+                        child: Icon(Icons.drag_handle_rounded,
+                          color: accent.withValues(alpha: .75)))),
+                    onTap: () => player.playQueueItem(i),
+                  ),
+                );
+              },
+            ),
+          )),
+      ],
     );
   }
 
@@ -683,6 +730,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     Color accent,
   ) {
     final isPlaying = playerManager.isPlaying;
+    final queueVisible = _showLyrics && _queueMode;
+    final queueAccent = queueControlAccent(accent);
+    final controlAccent = queueVisible ? queueAccent : accent;
     final edgeToEdgeCover = AppPreferences.instance.fullScreenCoverArt;
     final isFav = playerManager.isFavorite(song);
     final duration = playerManager.duration;
@@ -710,6 +760,12 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     return Stack(
       children: [
+        if (queueVisible)
+          Positioned.fill(child: DecoratedBox(
+            decoration: BoxDecoration(gradient: queueArtworkGradient(
+              accent, playerManager.artworkColors.secondary,
+            )),
+          )),
         if (!widget.embedded && edgeToEdgeCover && !_showLyrics)
           Positioned(
             key: const ValueKey('edge_to_edge_player_cover'),
@@ -855,7 +911,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Expanded(child: _queueMode ? _queue(playerManager) : _buildLyricsView(playerManager)),
+                          Expanded(child: _queueMode ? _queue(playerManager, queueAccent, loopIcon) : _buildLyricsView(playerManager)),
                           if (!_queueMode && !song.isLiveRadio && !song.isAsset)
                             LyricsCredit(playerManager.lyrics, showStyle: true),
                         ] else ...[
@@ -1025,13 +1081,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                           onScrub: (ms) => _preview(song, ms),
                           playing: isPlaying,
                           enabled: duration > Duration.zero && !playerManager.isLoadingTrack,
-                          accentColor: accent,
+                          accentColor: controlAccent,
                           onSeek: (value) => _seek(playerManager, song, value),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: DefaultTextStyle(
-                            style: const TextStyle(color: Colors.white60,
+                            style: TextStyle(color: queueVisible ? queueAccent : Colors.white60,
                                 fontSize: 12, fontWeight: FontWeight.w600),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1059,7 +1115,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    IconButton(
+                    if (!queueVisible) IconButton(
                       icon: Icon(
                         Icons.shuffle_rounded,
                         color: playerManager.isShuffling
@@ -1075,7 +1131,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     BounceTransportButton(
                       direction: -1,
                       icon: Icons.fast_rewind_rounded,
-                      size: 42,
+                      size: queueVisible ? 58 : 42,
                       color: Colors.white,
                       tooltip: 'Previous',
                       onPressed: playerManager.playPrevious,
@@ -1086,9 +1142,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           : playerManager.isBuffering
                           ? 'Buffering'
                           : isPlaying ? 'Pause' : 'Play',
-                      iconSize: 56,
+                      iconSize: queueVisible ? 64 : 56,
                       icon: SizedBox.square(
-                        dimension: 56,
+                        dimension: queueVisible ? 64 : 56,
                         child: Center(
                           child: playerManager.isBuffering
                               ? const SizedBox.square(
@@ -1110,12 +1166,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                     BounceTransportButton(
                       direction: 1,
                       icon: Icons.fast_forward_rounded,
-                      size: 42,
-                      color: Colors.white,
+                      size: queueVisible ? 58 : 42,
+                      color: queueVisible && !playerManager.canSkipToNext
+                          ? queueAccent.withValues(alpha: .38) : Colors.white,
                       tooltip: 'Next',
-                      onPressed: playerManager.playNext,
+                      onPressed: !queueVisible || playerManager.canSkipToNext
+                          ? playerManager.playNext : null,
                     ),
-                    IconButton(
+                    if (!queueVisible) IconButton(
                       icon: Icon(loopIcon, color: loopColor, size: 24),
                       tooltip: 'Loop: ${loopMode.name}',
                       onPressed: () {
@@ -1126,6 +1184,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ],
                 ),
                 OutputControls(
+                  accentOverride: queueVisible ? queueAccent : null,
                   onPipeline: () => _showTrackInfo(context, playerManager, song),
                   leading: tall ? IconButton(
                     tooltip: 'Lyrics',
@@ -1137,7 +1196,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   trailing: tall ? IconButton(
                     tooltip: 'Queue',
                     isSelected: _showLyrics && _queueMode,
-                    selectedIcon: const Icon(Icons.queue_music, color: Colors.white),
+                    selectedIcon: Icon(Icons.queue_music_rounded, color: queueAccent),
                     icon: const Icon(Icons.queue_music_rounded, color: Colors.white70),
                     onPressed: () => _panel(true),
                   ) : null,

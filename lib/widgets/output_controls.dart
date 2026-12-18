@@ -9,7 +9,8 @@ const _volumeChannel = EventChannel('com.soulstream.app/media_volume');
 final _volumeEvents = _volumeChannel.receiveBroadcastStream();
 
 class OutputControls extends StatefulWidget {
-  const OutputControls({super.key, required this.onPipeline, this.sheet = false, this.leading, this.trailing});
+  const OutputControls({super.key, required this.onPipeline, this.sheet = false, this.leading, this.trailing, this.accentOverride});
+  final Color? accentOverride;
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback onPipeline;
@@ -120,15 +121,16 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
-    final accent = player.artworkColors.primary;
+    final accent = widget.accentOverride ?? player.artworkColors.primary;
     final slider = Row(children: [
-      const Icon(Icons.volume_down_rounded, size: 19, color: Colors.white60),
+      Icon(Icons.volume_down_rounded, size: 19,
+        color: widget.accentOverride?.withValues(alpha: .72) ?? Colors.white60),
       Expanded(child: Semantics(
         label: 'Media volume',
         child: SliderTheme(
           data: SliderTheme.of(context).copyWith(
             activeTrackColor: Color.lerp(accent, Colors.white, .22),
-            inactiveTrackColor: Colors.white24,
+            inactiveTrackColor: widget.accentOverride?.withValues(alpha: .28) ?? Colors.white24,
             thumbColor: accent,
             thumbShape: widget.sheet ? const RoundSliderThumbShape(enabledThumbRadius: 6)
                 : SliderComponentShape.noThumb,
@@ -174,7 +176,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
           ),
         ),
       )),
-      const Icon(Icons.volume_up_rounded, size: 19, color: Colors.white70),
+      Icon(Icons.volume_up_rounded, size: 19,
+        color: widget.accentOverride?.withValues(alpha: .82) ?? Colors.white70),
     ]);
     if (!widget.sheet) {
       // Compact players have their own utility row and no volume slider.

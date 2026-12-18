@@ -606,7 +606,14 @@ void main() {
     }
     await tester.tap(find.byTooltip('Queue'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Lyrics Style'), findsNothing);
+    expect(find.text('Continue Playing'), findsOneWidget);
+    expect(find.byTooltip('Shuffle'), findsOneWidget);
+    expect(find.text(resumedSong.title), findsOneWidget);
+    expect(player.currentSong, same(queuedSong));
+    expect(player.positionListenable.value, const Duration(seconds: 3));
+    expect(mediaLoads, loads);
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() => player.stopPlayback());
   });
