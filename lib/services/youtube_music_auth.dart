@@ -20,6 +20,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
 
   static const _cookieKey = 'ytm_auth_cookie';
   static const _accountKey = 'ytm_account_name';
+  static const _historySyncKey = 'ytm_history_sync_session_v1';
   static const _givenNameKey = 'ytm_given_name';
   static const _channel = MethodChannel('com.soulstream.app/local_audio');
 
@@ -27,11 +28,42 @@ class YouTubeMusicAuth extends ChangeNotifier {
   String _accountName = '';
   String _givenName = '';
   int _sessionChange = 0;
+  String _historySession = '';
+  String _historyConsent = '';
   Future<void>? _loadFuture;
 
   bool get isSignedIn => extractSapisid(_cookie) != null;
   String get accountName => _accountName;
   String get cookie => _cookie;
+  int get sessionRevision => _sessionChange;
+  bool get historySyncEnabled => isSignedIn &&
+      _historySession.isNotEmpty && _historyConsent == _historySession;
+
+  static String _historySessionFor(String cookie) =>
+      extractSapisid(cookie) == null ? '' :
+          sha256.convert(utf8.encode('soulstream-history-consent-v1:$cookie')).toString();
+
+  Future<void> setHistorySyncEnabled(bool enabled) async {
+    if (enabled && !isSignedIn) return;
+    final revision = _sessionChange;
+    final session = _historySession;
+    final prefs = await SharedPreferences.getInstance();
+    if (revision != _sessionChange) return;
+    final saved = enabled
+        ? await prefs.setString(_historySyncKey, session)
+        : await prefs.remove(_historySyncKey);
+    if (!saved) throw StateError('Could not save history sync preference.');
+    if (revision != _sessionChange) return;
+    _historyConsent = enabled ? session : '';
+    notifyListeners();
+  }
+
+  Future<String> scopedPlaybackCookies(String host) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return '';
+    return (await _channel.invokeMethod<String>(
+      'getYouTubePlaybackCookies', {'host': host},
+    )) ?? '';
+  }
 
   String get listenerName {
     if (!isSignedIn) return 'you';
@@ -59,6 +91,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
       _givenName = prefs.getString(_givenNameKey) ?? '';
       _cookie = (prefs.getString(_cookieKey) ?? '').trim();
       _accountName = (prefs.getString(_accountKey) ?? '').trim();
+      _historySession = _historySessionFor(_cookie);
+      _historyConsent = prefs.getString(_historySyncKey) ?? '';
       notifyListeners();
     } catch (_) {}
   }
@@ -71,6 +105,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
     final change = ++_sessionChange;
     _givenName = _firstName(givenName) ?? '';
     _cookie = cookie.trim();
+    _historySession = _historySessionFor(_cookie);
     _accountName = accountName.trim();
     notifyListeners();
     try {
@@ -97,6 +132,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
     _givenName = '';
     _cookie = '';
     _accountName = '';
+    _historySession = '';
+    _historyConsent = '';
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -105,6 +142,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
         prefs.remove(_cookieKey),
         prefs.remove(_accountKey),
         prefs.remove(_givenNameKey),
+        prefs.remove(_historySyncKey),
       ]);
     } catch (_) {}
   }

@@ -2078,9 +2078,10 @@ class _RecommendationsSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
+    final youtube = YouTubeMusicAuth();
     return _SettingsSubPageScaffold(
       title: 'Recommendations',
-      listenable: Listenable.merge([player, AppPreferences.instance]),
+      listenable: Listenable.merge([player, AppPreferences.instance, youtube]),
       childrenBuilder: (context) => [
         _settingsCard([
           SwitchListTile(
@@ -2095,6 +2096,19 @@ class _RecommendationsSettingsPage extends StatelessWidget {
             value: player.personalizedRecommendations,
             onChanged: (v) => _runToggleAction(context, () => player.setPersonalizedRecommendations(v), readError: () => player.settingsError),
           ),
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+            SwitchListTile(
+              secondary: const Icon(Icons.history_outlined, color: Colors.white),
+              title: const Text('Sync listening history to YouTube Music'),
+              subtitle: Text(youtube.isSignedIn
+                  ? 'Send future YouTube Music tracks you listen to for at least 30 seconds. Uses unofficial sync and may stop working.'
+                  : 'Sign in to YouTube Music to enable sync.'),
+              value: youtube.historySyncEnabled,
+              onChanged: youtube.isSignedIn
+                  ? (value) => _runToggleAction(
+                        context, () => youtube.setHistorySyncEnabled(value))
+                  : null,
+            ),
           const ListeningContextSettings(),
           const LocalAdminTile(),
         ]),

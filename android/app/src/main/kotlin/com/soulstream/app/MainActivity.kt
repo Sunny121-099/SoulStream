@@ -503,6 +503,15 @@ class MainActivity : AudioServiceActivity() {
                         val sessionId = call.argument<Int>("audioSessionId") ?: 0
                         result.success(launchEqualizer(sessionId))
                     }
+                    "getYouTubePlaybackCookies" -> {
+                        val host = call.argument<String>("host")
+                        if (host == "s.youtube.com" || host == "music.youtube.com") {
+                            val manager = android.webkit.CookieManager.getInstance()
+                            result.success(manager.getCookie("https://$host/api/stats/playback") ?: "")
+                        } else {
+                            result.success("")
+                        }
+                    }
                     "getYouTubeMusicCookies" -> {
                         val manager = android.webkit.CookieManager.getInstance()
                         manager.flush()

@@ -1,19 +1,13 @@
-name: Build signed SoulStream 216 with weather fade (no release)
-
+name: Test opt-in YouTube listening sync
 permissions:
   contents: read
-
 on:
-  workflow_dispatch:
   push:
-    branches: [ 'verify/signed-216-with-weather' ]
-
+    branches: [ 'feature/opt-in-youtube-listening-sync' ]
 jobs:
-  build:
-    if: github.ref == 'refs/heads/verify/signed-216-with-weather'
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -33,86 +27,34 @@ jobs:
       - name: Analyze
         run: dart analyze lib test tool
 
-      - name: Run Tests
-        run: flutter test
+      - run: flutter test
 
-      - name: Prepare release signing
-        id: signing
+      - name: Build side-by-side APK
         env:
-          SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
-        run: |
-          if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s\n' '::error::Signing verification requires all four repository secrets.'
-            exit 1
-          fi
-          umask 077
-          keyfile="$RUNNER_TEMP/soulstream-release.keystore"
-          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
-          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
-          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-
-      - name: Check replacement signing certificate
-        shell: bash
-        env:
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
-            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          if [[ "$expected" == '47c1a33ae22e33ce759b8371c32155f272d44a153ba2aaa15ac6bc550533cf94' ]]; then
-            echo '::error::GitHub still has the old keystore. Replace SOULSTREAM_ANDROID_KEYSTORE with the v2 file.'
-            exit 1
-          fi
-          echo "EXPECTED_ANDROID_CERT_SHA256=$expected" >> "$GITHUB_ENV"
-          echo "Replacement certificate SHA-256: $expected"
-
-      - name: Build APK
-        env:
+          SOULSTREAM_PREVIEW: 'true'
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
           SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
           SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
         run: >
           flutter build apk --release --build-name=1.0.${{ github.run_number }}
           --build-number=${{ github.run_number }}
+          --dart-define="SOULSTREAM_PREVIEW=$SOULSTREAM_PREVIEW"
           --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
           --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
           --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
           --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
 
-      - name: Verify signed APK identity
-        shell: bash
+      - name: Verify side-by-side package and signature
         run: |
-          set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
-          tools=$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          if [[ -z "$tools" ]]; then
-            echo '::error::Android apksigner was not found.'
-            exit 1
-          fi
-          "$tools" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/soulstream-signer.txt"
-          actual=$(awk '/^(Signer #[0-9]+ |V[0-9.]+ Signer: )certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/soulstream-signer.txt" | sort -u)
-          if [[ "$actual" != "$EXPECTED_ANDROID_CERT_SHA256" ]]; then
-            echo '::error::The APK signer did not match the replacement certificate.'
-            exit 1
-          fi
-          package=$("$(dirname "$tools")/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          if [[ "$package" != 'com.soulstream.app' ]]; then
-            echo "::error::Unexpected APK package: $package"
-            exit 1
-          fi
-          printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
+          tool=$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$tool"
+          "$tool" verify "$apk"
+          actual=$("$(dirname "$tool")/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$actual" = "com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-Signed-216-Weather-Test
+          name: SoulStream-YouTube-History-Sync-Preview
           path: build/app/outputs/flutter-apk/app-release.apk
-
