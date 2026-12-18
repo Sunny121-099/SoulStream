@@ -24,7 +24,7 @@ class CloudyNightScene extends StatelessWidget {
           final w = constraints.maxWidth;
           final h = constraints.maxHeight;
           final size = math.min(w * .264, (h - topInset) * .69);
-          final foot = h - (h - topInset) * .116;
+          final foot = h - (h - topInset) * .131;
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned.fill(
               child: CustomPaint(painter: _Lake(phase, cloudDrift, sky,
@@ -92,7 +92,9 @@ class _Lake extends CustomPainter {
     if (h <= 0 || w <= 0) return;
     final t = phase.value * 2 * math.pi;
     final isSun = sky.sun != null;
-    final body = sky.sun ?? sky.moon;
+    final moonVisibility = (1 - sky.daylight * 1.12).clamp(0.0, 1.0);
+    final sunStrength = ((sky.sun?.altitude ?? 0) / 8).clamp(0.0, 1.0);
+    final moonStrength = ((sky.moon?.altitude ?? 0) / 6).clamp(0.0, 1.0) * moonVisibility;
     Offset projected(SkyBody p) {
       final azimuth = p.azimuth * math.pi / 180;
       final altitude = p.altitude.clamp(0.0, 90.0);
@@ -100,10 +102,11 @@ class _Lake extends CustomPainter {
       return Offset(w * (.5 - .37 * east),
         inset + h * (.47 - .40 * math.sqrt(altitude / 90)));
     }
-    final light = referenceMoon ? Offset(.556 * w, inset + .244 * h)
-        : body == null ? null : projected(body);
-    final bodyStrength = referenceMoon ? 1.0
-        : ((body?.altitude ?? 0) / 8).clamp(0.0, 1.0);
+    final sunPoint = sky.sun == null ? null : projected(sky.sun!);
+    final moonPoint = referenceMoon ? Offset(.556 * w, inset + .244 * h)
+        : sky.moon == null ? null : projected(sky.moon!);
+    final light = sunStrength >= moonStrength && sunPoint != null ? sunPoint : moonPoint;
+    final bodyStrength = referenceMoon ? 1.0 : math.max(sunStrength, moonStrength);
     final day = sky.daylight;
     final warmth = sky.twilight;
     final ambient = sky.ambient;
@@ -148,27 +151,31 @@ class _Lake extends CustomPainter {
             ink..color = Colors.white.withValues(alpha: starAlpha * shimmer * (.19 + p.z * .60)));
       }
     }
-    if (light != null && bodyStrength > .01) {
-      final glow = isSun
+    void drawBody(Offset? point, double strength, {required bool warm}) {
+      if (point == null || strength <= .01) return;
+      final glow = warm
           ? const [Color(0xfffff1c6), Color(0x92ffca75), Color(0x36ffd39d), Color(0x00f7ac8e)]
           : const [Color(0xffd9faff), Color(0x7987c9ff), Color(0x252f86df), Color(0x002f86df)];
-      c.drawCircle(light, radius * 6, Paint()..shader = RadialGradient(
-        colors: [for (final color in glow) color.withValues(alpha: color.a * bodyStrength)],
+      c.drawCircle(point, radius * 6, Paint()..shader = RadialGradient(
+        colors: [for (final color in glow) color.withValues(alpha: color.a * strength)],
         stops: const [0, .18, .6, 1],
-      ).createShader(Rect.fromCircle(center: light, radius: radius * 6)));
-      c.drawCircle(light, radius, ink..color =
-        (isSun ? const Color(0xfffff6d8) : const Color(0xffe5f9ff))
-          .withValues(alpha: bodyStrength));
-      if (!isSun) {
+      ).createShader(Rect.fromCircle(center: point, radius: radius * 6)));
+      c.drawCircle(point, radius, ink..color =
+        (warm ? const Color(0xfffff6d8) : const Color(0xffe5f9ff))
+          .withValues(alpha: strength));
+      if (!warm) {
         for (final p in _points.take(16)) {
           final d = Offset((p.x - .5) * 1.55, (p.y - .5) * 1.55);
           if (d.distance < .78) {
-            c.drawCircle(light + d * radius, radius * (.05 + p.z * .13),
-                ink..color = const Color(0x1683a9d6).withValues(alpha: .086 * bodyStrength));
+            c.drawCircle(point + d * radius, radius * (.05 + p.z * .13),
+                ink..color = const Color(0x1683a9d6).withValues(alpha: .086 * strength));
           }
         }
       }
     }
+
+    drawBody(moonPoint, referenceMoon ? 1 : moonStrength, warm: false);
+    drawBody(sunPoint, sunStrength, warm: true);
 
     // Long, tapered silhouettes with a fine band of light on the cloud tops.
     void cloud(
@@ -284,12 +291,12 @@ class _Lake extends CustomPainter {
     double bank(double x) =>
         height -
         h *
-            (.092 +
+            (.110 +
                 .087 * (2 / (1 + math.exp((.668 - x) * 22)) - 1) +
                 .011 * math.sin(x * 28) +
                 .083 * math.max(0, x - .84));
-    final land = Path()..moveTo(.53 * w, height);
-    for (var i = 53; i <= 100; i++) {
+    final land = Path()..moveTo(.46 * w, height);
+    for (var i = 46; i <= 100; i++) {
       land.lineTo(w * i / 100, bank(i / 100));
     }
     land
@@ -369,7 +376,7 @@ class _Lake extends CustomPainter {
             ink..color = const Color(0xffffe9bb).withValues(alpha: alpha));
       }
     }
-    final shade = Offset(w * .803, height - h * .116);
+    final shade = Offset(w * .803, height - h * .131);
     c.drawOval(
         Rect.fromCenter(
             center: shade, width: logoSize * .54, height: logoSize * .082),

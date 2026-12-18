@@ -105,7 +105,7 @@ class LakeSky {
       warmthTone: warmthTone,
       ambient: ambient,
       sun: sun != null && sun.altitude > .2 ? sun : null,
-      moon: moon != null && moon.altitude > 1 && altitude < -1 ? moon : null,
+      moon: moon != null && moon.altitude > .2 ? moon : null,
     );
   }
 }

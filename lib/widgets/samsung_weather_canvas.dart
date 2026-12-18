@@ -112,9 +112,8 @@ class SamsungWeatherBanner extends StatefulWidget {
   final bool compactHomeHeader;
   final bool cloudyNightPreview;
   final bool localLakeScene;
-  @visibleForTesting
+  /// Deterministic preview inputs; production uses the weather service clock/fix.
   final DateTime Function()? sceneClock;
-  @visibleForTesting
   final SkyCoordinates? sceneCoordinates;
 
   @override
