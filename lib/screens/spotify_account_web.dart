@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web/web.dart' as web;
 
 import '../services/spotify_oauth.dart';
@@ -51,11 +51,13 @@ Future<SpotifyProfile> _finishLogin(
       DateTime.now().millisecondsSinceEpoch - (stored['time'] as int);
   if (elapsed < 0 ||
       elapsed > const Duration(minutes: 10).inMilliseconds ||
-      stored['redirect'] != _redirect) {
+      stored['redirect'] != _redirect ||
+      !SpotifyOAuth.isConfigured ||
+      stored['client'] != SpotifyOAuth.configuredClient.trim()) {
     throw const FormatException('This Spotify sign-in expired. Start again.');
   }
   return SpotifyOAuth.complete(
-    clientId: stored['client'] as String,
+    clientId: SpotifyOAuth.configuredClient.trim(),
     redirect: _redirect,
     verifier: stored['verifier'] as String,
     code: SpotifyOAuth.authorizationCode(callback, stored['state'] as String),
@@ -85,14 +87,19 @@ class _SpotifyWebScreen extends StatefulWidget {
 }
 
 class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
-  final _client = TextEditingController(text: SpotifyOAuth.configuredClient);
   String? _message;
   bool _connecting = false;
 
   @override
   void initState() {
     super.initState();
-    _restore();
+    if (widget.complete != null) {
+      unawaited(_restore());
+    } else if (_profile == null && SpotifyOAuth.isConfigured) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_connect());
+      });
+    }
   }
 
   Future<void> _restore() async {
@@ -101,12 +108,6 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
         _connecting = true;
         final profile = await complete();
         if (mounted) setState(() => _profile = profile);
-      }
-      if (SpotifyOAuth.configuredClient.isEmpty) {
-        final prefs = await SharedPreferences.getInstance();
-        if (mounted && _client.text.isEmpty) {
-          _client.text = prefs.getString(SpotifyOAuth.clientKey) ?? '';
-        }
       }
     } on FormatException catch (error) {
       if (mounted) setState(() => _message = error.message);
@@ -120,11 +121,8 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
   }
 
   Future<void> _connect() async {
-    final client = _client.text.trim();
-    if (!SpotifyOAuth.validClient(client)) {
-      setState(() => _message = 'Enter your Spotify Client ID.');
-      return;
-    }
+    final client = SpotifyOAuth.configuredClient.trim();
+    if (_connecting || !SpotifyOAuth.isConfigured) return;
     final uri = Uri.parse(_redirect);
     if (uri.scheme != 'https' &&
         !(uri.scheme == 'http' && {'127.0.0.1', '::1'}.contains(uri.host))) {
@@ -137,9 +135,6 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
       _message = null;
     });
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(SpotifyOAuth.clientKey, client);
-      if (!mounted) return;
       final state = SpotifyOAuth.nonce();
       final verifier = SpotifyOAuth.nonce();
       web.window.sessionStorage.setItem(
@@ -168,12 +163,6 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
   }
 
   @override
-  void dispose() {
-    _client.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final profile = _profile;
     return Scaffold(
@@ -182,21 +171,13 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           if (profile == null) ...[
-            if (SpotifyOAuth.configuredClient.isEmpty) ...[
-              TextField(
-                  controller: _client,
-                  autocorrect: false,
-                  decoration:
-                      const InputDecoration(labelText: 'Spotify Client ID')),
-              const SizedBox(height: 8),
-              SelectableText(
-                  'Register this redirect in your Spotify app\n$_redirect'),
-              const SizedBox(height: 12),
-            ],
-            FilledButton(
+            if (!SpotifyOAuth.isConfigured)
+              const Text(SpotifyOAuth.unavailableMessage)
+            else
+              FilledButton(
                 onPressed: _connecting ? null : _connect,
-                child:
-                    Text(_connecting ? 'Connecting…' : 'Sign in with Spotify')),
+                child: Text(_connecting ? 'Connecting…' : 'Sign in with Spotify'),
+              ),
           ] else ...[
             ListTile(
                 title: Text(profile.name),

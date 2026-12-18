@@ -15,6 +15,10 @@ class SpotifyOAuth {
 
   static bool validClient(String clientId) => _clientPattern.hasMatch(clientId);
 
+  static bool get isConfigured => validClient(configuredClient.trim());
+  static const unavailableMessage =
+      'Spotify sign-in is not available in this build yet.';
+
   static String nonce() {
     final random = Random.secure();
     return base64Url
