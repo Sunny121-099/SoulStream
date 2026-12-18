@@ -9,11 +9,12 @@ class CloudyNightScene extends StatelessWidget {
   const CloudyNightScene(
       {super.key, required this.phase, required this.topInset,
       this.cloudDrift = const AlwaysStoppedAnimation(0.0),
-      this.sky = LakeSky.preview, this.referenceMoon = false});
+      this.sky = LakeSky.preview, this.referenceMoon = false, this.haze = 0});
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
   final bool referenceMoon;
+  final double haze;
   final double topInset;
 
   @override
@@ -28,7 +29,7 @@ class CloudyNightScene extends StatelessWidget {
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned.fill(
               child: CustomPaint(painter: _Lake(phase, cloudDrift, sky,
-                referenceMoon, topInset, size)),
+                referenceMoon, haze, topInset, size)),
             ),
             Positioned(
               left: w * .803 - size / 2,
@@ -70,11 +71,12 @@ class CloudyNightScene extends StatelessWidget {
 
 class _Lake extends CustomPainter {
   _Lake(this.phase, this.cloudDrift, this.sky, this.referenceMoon,
-      this.inset, this.logoSize) : super(repaint: Listenable.merge([phase, cloudDrift]));
+      this.haze, this.inset, this.logoSize) : super(repaint: Listenable.merge([phase, cloudDrift]));
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
   final bool referenceMoon;
+  final double haze;
   final double inset;
   final double logoSize;
 
@@ -111,6 +113,7 @@ class _Lake extends CustomPainter {
     final warmth = sky.twilight;
     final ambient = sky.ambient;
     final starsAndFireflies = sky.nightVisibility;
+    final directLight = lakeDirectLight(haze);
     final horizon = inset + .608 * h;
     final radius = math.min(.043 * w, .117 * h);
     final ink = Paint();
@@ -137,6 +140,9 @@ class _Lake extends CustomPainter {
     const daySky = [
       Color(0xff3897da), Color(0xff6fc6ec), Color(0xffa2e0f3), Color(0xffecf6df),
     ];
+    const overcastSky = [
+      Color(0xff7199b5), Color(0xff9abacf), Color(0xffc6dbe6), Color(0xffe7eee9),
+    ];
     const dawn = [
       Color(0xff4a719f), Color(0xff8898c2), Color(0xffefd3d0), Color(0xffffe1ad),
     ];
@@ -145,7 +151,8 @@ class _Lake extends CustomPainter {
     ];
     fill(Rect.fromLTRB(0, 0, w, horizon + 1), [
       for (var i = 0; i < nightSky.length; i++)
-        Color.lerp(illuminated(nightSky[i], daySky[i]),
+        Color.lerp(illuminated(nightSky[i],
+          Color.lerp(daySky[i], overcastSky[i], haze)!),
           Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth)!,
     ]);
     if (starsAndFireflies > .01) {
@@ -160,19 +167,28 @@ class _Lake extends CustomPainter {
       final glow = warm
           ? const [Color(0xfffff1c6), Color(0x92ffca75), Color(0x36ffd39d), Color(0x00f7ac8e)]
           : const [Color(0xffd9faff), Color(0x7987c9ff), Color(0x252f86df), Color(0x002f86df)];
-      c.drawCircle(point, radius * 6, Paint()..shader = RadialGradient(
-        colors: [for (final color in glow) color.withValues(alpha: color.a * strength)],
+      final diffuseRadius = radius * (6 + 2 * haze);
+      final peak = strength * (.44 + .56 * directLight);
+      c.drawCircle(point, diffuseRadius, Paint()..shader = RadialGradient(
+        colors: [
+          for (final color in glow)
+            Color.lerp(color, const Color(0xffe4f0f5), haze * .6)!
+              .withValues(alpha: color.a * peak),
+        ],
         stops: const [0, .18, .6, 1],
-      ).createShader(Rect.fromCircle(center: point, radius: radius * 6)));
-      c.drawCircle(point, radius, ink..color =
-        (warm ? const Color(0xfffff6d8) : const Color(0xffe5f9ff))
-          .withValues(alpha: strength));
-      if (!warm) {
+      ).createShader(Rect.fromCircle(center: point, radius: diffuseRadius)));
+      final disc = strength * directLight;
+      if (disc > .055) {
+        c.drawCircle(point, radius, ink..color =
+          (warm ? const Color(0xfffff6d8) : const Color(0xffe5f9ff))
+            .withValues(alpha: disc));
+      }
+      if (!warm && disc > .10) {
         for (final p in _points.take(16)) {
           final d = Offset((p.x - .5) * 1.55, (p.y - .5) * 1.55);
           if (d.distance < .78) {
             c.drawCircle(point + d * radius, radius * (.05 + p.z * .13),
-                ink..color = const Color(0x1683a9d6).withValues(alpha: .086 * strength));
+                ink..color = const Color(0x1683a9d6).withValues(alpha: .086 * disc));
           }
         }
       }
@@ -215,9 +231,13 @@ class _Lake extends CustomPainter {
         turns: turns, elapsed: cloudDrift.value);
       if (left >= 1 || left + width <= 0) return;
       cloud(w * left, inset + h * y, w * width, h * depth,
-          surface(rim, const Color(0xfff5fcff), const Color(0xffffe3d7),
+          surface(rim,
+            Color.lerp(const Color(0xfff5fcff), const Color(0xffdceaf2), haze)!,
+            const Color(0xffffe3d7),
             const Color(0xffffba89), .80),
-          surface(base, const Color(0xffb4deed), const Color(0xffa999c4),
+          surface(base,
+            Color.lerp(const Color(0xffb4deed), const Color(0xff9cb3c5), haze)!,
+            const Color(0xffa999c4),
             const Color(0xff7b638d), .65));
     }
     driftingCloud(.04, .145, .48, .21, 1,
@@ -290,7 +310,7 @@ class _Lake extends CustomPainter {
           ? (1 - depth * .61) * (1.7 + p.z * w * (.044 + warmth * .018))
           : 1 + p.z * w * (.027 + day * .015);
       final alpha = reflection
-          ? (.55 + .16 * wave) * (1 - depth * .89) * bodyStrength
+          ? (.55 + .16 * wave) * (1 - depth * .89) * bodyStrength * (.35 + .65 * directLight)
           : .044 + (.13 + .17 * day + .07 * warmth) * p.z;
       final gleam = isSun && reflection ? const Color(0xfffff4c9)
           : Color.lerp(const Color(0xffd6f6ff),
@@ -460,7 +480,7 @@ class _Lake extends CustomPainter {
   @override
   bool shouldRepaint(_Lake old) =>
       old.phase != phase || old.cloudDrift != cloudDrift || old.sky != sky ||
-      old.referenceMoon != referenceMoon || old.inset != inset || old.logoSize != logoSize;
+      old.referenceMoon != referenceMoon || old.haze != haze || old.inset != inset || old.logoSize != logoSize;
 }
 
 class _MascotLimbs extends CustomPainter {

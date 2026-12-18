@@ -51,8 +51,10 @@ jobs:
       - name: Small preview for visual verification
         run: |
           if command -v ffmpeg >/dev/null; then
-            ffmpeg -hide_banner -loglevel error -y -i build/lake-day/SoulStream-Four-Key-Moments.png -vf scale=960:-1 -q:v 5 build/lake-day/preview.jpg
-            base64 -w 0 build/lake-day/preview.jpg | fold -w 3000 | sed 's/^/SOULSTREAM_SKY_JPEG_CHUNK:/'
+            for scene in Four-Key-Moments Clear-and-Cloudy; do
+              ffmpeg -hide_banner -loglevel error -y -i "build/lake-day/SoulStream-$scene.png" -vf scale=960:-1 -q:v 5 "build/lake-day/$scene.jpg"
+              base64 -w 0 "build/lake-day/$scene.jpg" | fold -w 3000 | sed "s/^/SOULSTREAM_SKY_$scene:/"
+            done
           fi
 
       - name: Prepare release signing
@@ -129,7 +131,7 @@ jobs:
           fi
           test "$actual" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           version_code=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")
-          test "$version_code" -gt 268
+          test "$version_code" -gt 272
           printf 'Verified upgrade candidate version code: %s\n' "$version_code"
           printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
 

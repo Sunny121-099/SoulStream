@@ -72,7 +72,7 @@ void main() {
     }
 
     Future<void> render(List<_Moment> points, int columns, String filename,
-        {List<GlobalKey>? keys}) async {
+        {List<GlobalKey>? keys, List<int>? cloudCovers}) async {
       final key = GlobalKey();
       final theme = ThemeData.dark(useMaterial3: true);
       await tester.pumpWidget(MaterialApp(
@@ -98,7 +98,8 @@ void main() {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (keys != null) Text(points[row * columns + column].label),
+                                if (points[row * columns + column].label.isNotEmpty)
+                                  Text(points[row * columns + column].label),
                                 RepaintBoundary(
                                   key: keys?[row * columns + column],
                                   child: SamsungWeatherBanner(
@@ -106,6 +107,7 @@ void main() {
                                     compactHomeHeader: true,
                                     localLakeScene: true,
                                     sceneCoordinates: reference,
+                                    sceneCloudCover: cloudCovers?[row * columns + column],
                                     sceneClock: () => clock(points[row * columns + column]),
                                   ),
                                 ),
@@ -150,6 +152,10 @@ void main() {
     await render([
       for (var hour = 0; hour < 24; hour++) (label: '', hour: hour, minute: 0),
     ], 4, 'SoulStream-24-Hour-Sky');
+    await render(const [
+      (label: 'Clear midday', hour: 11, minute: 30),
+      (label: 'Overcast midday', hour: 11, minute: 30),
+    ], 2, 'SoulStream-Clear-and-Cloudy', cloudCovers: [0, 95]);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -183,6 +183,20 @@ SkyBody _moon(double days, double solarAnomaly, double solarMean,
   return (altitude: body.altitude - parallax, azimuth: body.azimuth);
 }
 
+/// Amount of optical diffusion for the already available weather report.
+double lakeCloudHaze({int? weatherCode, int? cloudCover}) {
+  final coverage = (cloudCover ?? 0).clamp(0, 100) / 100;
+  final minimum = switch (weatherCode ?? 0) {
+    2 => .25,
+    >= 3 => .86,
+    _ => 0.0,
+  };
+  return math.max(minimum, coverage);
+}
+
+double lakeDirectLight(double haze) =>
+    math.pow(1 - haze.clamp(0.0, 1.0), 2.4).toDouble();
+
 /// Tile traversal in banner widths. A full cycle is periodic, and wraps only
 /// after the entire silhouette has left the frame on the right.
 double lakeCloudOffset({

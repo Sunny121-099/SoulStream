@@ -60,6 +60,14 @@ void main() {
     expect(LakeSky.at(DateTime(2026, 3, 20, 18)).phase, LakeDayPhase.dusk);
   });
 
+  test('overcast keeps ambient light but suppresses the hard disc', () {
+    expect(lakeCloudHaze(weatherCode: 0, cloudCover: 0), 0);
+    expect(lakeDirectLight(lakeCloudHaze(weatherCode: 0, cloudCover: 0)), 1);
+    expect(lakeCloudHaze(weatherCode: 2), .25);
+    expect(lakeDirectLight(lakeCloudHaze(weatherCode: 3)), lessThan(.02));
+    expect(lakeDirectLight(lakeCloudHaze(cloudCover: 100)), 0);
+  });
+
   test('cloud travels left to right and wraps only offscreen', () {
     const width = .48;
     double left(double t, [int turns = 1]) =>

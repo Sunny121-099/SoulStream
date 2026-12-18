@@ -113,6 +113,7 @@ class SamsungWeatherBanner extends StatefulWidget {
     this.localLakeScene = false,
     this.sceneClock,
     this.sceneCoordinates,
+    this.sceneCloudCover,
   });
 
   final VoidCallback onSearch;
@@ -123,6 +124,7 @@ class SamsungWeatherBanner extends StatefulWidget {
   /// Deterministic preview inputs; production uses the weather service clock/fix.
   final DateTime Function()? sceneClock;
   final SkyCoordinates? sceneCoordinates;
+  final int? sceneCloudCover;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -380,6 +382,9 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       cloudDrift: reduced ? const AlwaysStoppedAnimation(0.0) : _cloudController,
                       sky: lakeSky,
                       referenceMoon: preview,
+                      haze: preview ? 0 : lakeCloudHaze(
+                        weatherCode: weather?.weatherCode,
+                        cloudCover: widget.sceneCloudCover ?? weather?.cloudCover),
                       topInset: topInset,
                     ),
                   )
