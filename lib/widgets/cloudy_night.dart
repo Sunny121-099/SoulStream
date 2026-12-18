@@ -277,6 +277,13 @@ class _Lake extends CustomPainter {
           ..color = const Color(0xc6040d23)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8));
 
+    // Blend this preview into Home's existing black shelf background.
+    final fadeHeight = math.min(28.0, h * .22);
+    fill(
+      Rect.fromLTRB(0, height - fadeHeight, w, height),
+      const [Color(0x00000000), Colors.black],
+    );
+
     // Reserve contrast for the unchanged weather summary and headline.
     c.drawRect(
         Offset.zero & size,
