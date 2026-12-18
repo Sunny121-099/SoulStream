@@ -220,18 +220,6 @@ class _Lake extends CustomPainter {
       c.drawLine(Offset(x - r, y), Offset(x + r, y + .18 * wave), ink);
     }
     ink.style = PaintingStyle.fill;
-    for (final p in _points.take(33)) {
-      final x = (.24 + .22 * p.x) * w;
-      final y = horizon - p.z * 3 - .9;
-      c.drawCircle(
-          Offset(x, y), .35 + p.y * .44, ink..color = const Color(0xffffdba4));
-      c.drawOval(
-          Rect.fromCenter(
-              center: Offset(x, horizon + 2 + p.y * 3),
-              width: 1.2,
-              height: 2.5 * p.z),
-          ink..color = const Color(0x66ffdba4));
-    }
 
     // Dark shore, moonlit grass shelf and a few reeds in silhouette.
     double bank(double x) =>
@@ -256,8 +244,8 @@ class _Lake extends CustomPainter {
             end: Alignment.bottomCenter,
             colors: [
               Color(0xff4c838d),
-              Color(0xff1e4758),
-              Color(0xff0a1a31),
+              Color(0xff295d6b),
+              Color(0xff10273c),
               Color(0xff050d20)
             ],
           ).createShader(land.getBounds()));
@@ -286,7 +274,7 @@ class _Lake extends CustomPainter {
         Rect.fromCenter(
             center: shade, width: logoSize * .54, height: logoSize * .082),
         Paint()
-          ..color = const Color(0xac040d23)
+          ..color = const Color(0xc6040d23)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8));
 
     // Reserve contrast for the unchanged weather summary and headline.
@@ -294,8 +282,13 @@ class _Lake extends CustomPainter {
         Offset.zero & size,
         Paint()
           ..shader = const LinearGradient(
-            colors: [Color(0xe0040d24), Color(0xb906122c), Color(0x0006122c)],
-            stops: [0, .26, .53],
+            colors: [
+              Color(0xe0040d24),
+              Color(0xc106122c),
+              Color(0x7106122c),
+              Color(0x0006122c)
+            ],
+            stops: [0, .26, .435, .535],
           ).createShader(Offset.zero & size));
   }
 

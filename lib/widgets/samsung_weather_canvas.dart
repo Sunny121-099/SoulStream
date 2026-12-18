@@ -340,23 +340,23 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                   )
                 else
                   Positioned.fill(
-                  child: RepaintBoundary(
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, _) => CustomPaint(
-                        painter: _SamsungSkyPainter(
-                          phase: _controller.value,
-                          effect: effect,
-                          isDay: isDay,
-                          celestialProgress: progress,
-                          cloudCover: weather?.cloudCover ?? 20,
-                          celestialTopInset: widget.compactHomeHeader
-                              ? topInset + 54 : 0,
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, _) => CustomPaint(
+                          painter: _SamsungSkyPainter(
+                            phase: _controller.value,
+                            effect: effect,
+                            isDay: isDay,
+                            celestialProgress: progress,
+                            cloudCover: weather?.cloudCover ?? 20,
+                            celestialTopInset: widget.compactHomeHeader
+                                ? topInset + 54 : 0,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     16,
