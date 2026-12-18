@@ -6,12 +6,12 @@ import 'package:soulstream/widgets/liquid_glass.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('glass is opt-in and opaque when accessibility reduces effects', () {
-    expect(LiquidGlassTreatment.resolve(enabled: false, reducedEffects: false),
+  test('glass selection has an opaque high-contrast alternative', () {
+    expect(LiquidGlassTreatment.resolve(enabled: false, highContrast: false),
         LiquidGlassTreatment.original);
-    expect(LiquidGlassTreatment.resolve(enabled: true, reducedEffects: false),
+    expect(LiquidGlassTreatment.resolve(enabled: true, highContrast: false),
         LiquidGlassTreatment.glass);
-    expect(LiquidGlassTreatment.resolve(enabled: true, reducedEffects: true),
+    expect(LiquidGlassTreatment.resolve(enabled: true, highContrast: true),
         LiquidGlassTreatment.opaque);
   });
 
@@ -19,7 +19,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = AppPreferences.instance;
     await prefs.init();
-    expect(prefs.liquidGlass, isFalse);
+    expect(prefs.liquidGlass, isTrue);
     await prefs.setLiquidGlass(true);
     await prefs.init();
     expect(prefs.liquidGlass, isTrue);

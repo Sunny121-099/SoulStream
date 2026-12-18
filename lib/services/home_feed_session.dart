@@ -39,3 +39,9 @@ class HomeFeedSession<T extends Object> {
     _pending = null;
   }
 }
+
+/// A new order of the same entries isn't a new list worth prompting for.
+bool hasNewRecommendationIds(Iterable<String> visible, Iterable<String> next) {
+  final known = visible.where((id) => id.isNotEmpty).toSet();
+  return next.any((id) => id.isNotEmpty && !known.contains(id));
+}

@@ -47,7 +47,7 @@ class AppPreferences extends ChangeNotifier {
   bool _hideStatusBarInPlayer = false;
   bool get hideStatusBarInPlayer => _hideStatusBarInPlayer;
 
-  bool _liquidGlass = false;
+  bool _liquidGlass = true;
   bool get liquidGlass => _liquidGlass;
 
   String _outputPrecision = 'pcm16';
@@ -117,7 +117,7 @@ class AppPreferences extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideStatusBarInPlayer = prefs.getBool(_hideStatusBarKey) ?? false;
-      _liquidGlass = prefs.getBool(_liquidGlassKey) ?? false;
+      _liquidGlass = prefs.getBool(_liquidGlassKey) ?? true;
 
       _outputPrecision = prefs.getString(_outputPrecisionKey) ?? 'pcm16';
       _preferUsbDac = prefs.getBool(_preferUsbDacKey) ?? false;

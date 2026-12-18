@@ -205,11 +205,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<Song>? _visibleQuickPicks;
   YouTubeHomeShelf? _pendingContext;
   bool _hasPendingContext = false;
-  bool _hasPendingRank = false;
-  DateTime? _lastBackgroundTasteFetch;
+  DateTime _nextAutomaticFeedCheck = DateTime.now().add(_cacheFreshness);
+  bool _checkingForNewFeed = false;
   int _seenAccountSession = 0;
-  bool get _hasNewRecommendations =>
-      _homeFeed.pending != null || _hasPendingContext || _hasPendingRank;
+  bool get _hasNewRecommendations => _homeFeed.pending != null;
 
   static Object _feedKey(_HomeShelves value) {
     List<String> trackIds(Iterable<YouTubeVideoItem> tracks) =>
@@ -226,9 +225,19 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     ]);
   }
 
-  static bool _sameSongs(List<Song> a, List<Song> b) =>
-      listEquals(a.map((song) => song.id).toList(growable: false),
-          b.map((song) => song.id).toList(growable: false));
+  static Iterable<String> _recommendationIds(_HomeShelves feed) sync* {
+    yield* feed.quickPicks.map((track) => track.videoId);
+    yield* feed.personal.map((track) => track.videoId);
+    yield* feed.trendingForYou.map((track) => track.videoId);
+    yield* feed.forgottenFavorites.map((track) => track.videoId);
+    yield* feed.discover.map((pick) => pick.track.videoId);
+    for (final shelf in feed.ytmHome) {
+      yield* shelf.items.map((track) => track.videoId);
+    }
+    for (final mix in feed.songMixes) {
+      yield 'mix:${mix.id}';
+    }
+  }
 
   static bool _sameContext(YouTubeHomeShelf? a, YouTubeHomeShelf? b) {
     if (a == null || b == null) return a == b;
@@ -246,7 +255,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   var _request = 0;
   var _signedIn = false;
   late bool _personalized;
-  bool _hadLocalTaste = false;
 
   bool get _hasLocalTaste =>
       _personalized &&
@@ -284,7 +292,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _signedIn = _auth.isSignedIn;
     _seenAccountSession = _auth.sessionRevision;
     _personalized = _player.personalizedRecommendations;
-    _hadLocalTaste = _hasLocalTaste;
     final cached = _memoryShelves;
     final savedAt = _memorySavedAt;
     final matchesPreferences = _memorySignedIn == _signedIn &&
@@ -313,6 +320,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     });
     unawaited(_loadOfflineFallback());
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      _checkForNewFeed();
       final time = _ListeningTime.now();
       if (time == _time) return;
       setState(() {
@@ -363,7 +371,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _contextShelf = null;
     _pendingContext = null;
     _hasPendingContext = false;
-    _hasPendingRank = false;
     _contextRequest++;
     _homeFeed.clear();
     _visibleQuickPicks = null;
@@ -414,32 +421,28 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (_personalized != sig.$1 && mounted) {
       setState(() {
         _personalized = sig.$1;
-        _hadLocalTaste = _hasLocalTaste;
         _resetFeedForAccountOrPrivacyChange();
         _shelves = _loadInitialShelves(allowCache: false);
       });
       return;
     }
 
-    final current = _lastShelves;
-    final visiblePicks = _visibleQuickPicks;
-    if (mounted && current != null && visiblePicks != null) {
-      final changed = !_sameSongs(
-          visiblePicks, _rankQuickPicks(current, _contextShelf));
-      if (changed != _hasPendingRank) setState(() => _hasPendingRank = changed);
+    // Playback updates taste for the next refresh but can't publish or prompt.
+  }
+
+  void _checkForNewFeed() {
+    final now = DateTime.now();
+    if (!mounted || _refreshing || _checkingForNewFeed ||
+        _lastShelves == null || now.isBefore(_nextAutomaticFeedCheck) ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        !WeatherAtmosphere.instance.onHomeTab) {
+      return;
     }
-    final hasTaste = _hasLocalTaste;
-    final localTasteChanged = hasTaste != _hadLocalTaste ||
-        (hasTaste && artistsChanged);
-    _hadLocalTaste = hasTaste;
-    final last = _lastBackgroundTasteFetch;
-    if (!_signedIn && _personalized && current != null && mounted &&
-        !_refreshing && localTasteChanged &&
-        (last == null || DateTime.now().difference(last) >=
-            const Duration(minutes: 5))) {
-      _lastBackgroundTasteFetch = DateTime.now();
-      unawaited(_fetchShelves());
-    }
+    _checkingForNewFeed = true;
+    _nextAutomaticFeedCheck = now.add(_cacheFreshness);
+    unawaited(_fetchShelves().whenComplete(() {
+      _checkingForNewFeed = false;
+    }));
   }
 
   void _onWeatherChanged() {
@@ -459,6 +462,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       return;
     }
     // Keep the existing snapshot (including mood) while the request runs.
+    _nextAutomaticFeedCheck = DateTime.now().add(_cacheFreshness);
     setState(() => _refreshing = true);
     try {
       final nextShelves = _fetchShelves(userRefresh: true, rotate: rotate);
@@ -490,7 +494,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     if (_hasPendingContext) _contextShelf = _pendingContext;
     _pendingContext = null;
     _hasPendingContext = false;
-    _hasPendingRank = false;
     _visibleQuickPicks = null;
   }
 
@@ -667,8 +670,13 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final now = DateTime.now();
     if (userRefresh) {
       setState(() => _applyVisibleFeed(result, rotate: rotate));
-    } else if (_homeFeed.offer(result)) {
-      setState(() {});
+    } else {
+      final current = _lastShelves;
+      if ((current == null || hasNewRecommendationIds(
+            _recommendationIds(current), _recommendationIds(result))) &&
+          _homeFeed.offer(result)) {
+        setState(() {});
+      }
     }
     if (identical(_lastShelves, result)) {
       _rememberShelves(result, signedIn: signedIn,

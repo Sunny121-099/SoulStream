@@ -1106,84 +1106,95 @@ class _GlassNavDock extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         child: BackdropFilter(
           enabled: glass != LiquidGlassTreatment.opaque,
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
-            decoration: BoxDecoration(
-              color: glass == LiquidGlassTreatment.opaque
-                  ? const Color(0xFF181820)
-                  : const Color(0xC2141418),
-              gradient: glass == LiquidGlassTreatment.glass
-                  ? LiquidGlassTreatment.dockTint
-                  : null,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withValues(
-                alpha: glass == LiquidGlassTreatment.glass ? 0.27 : 0.14,
-              )),
-            ),
-            child: Stack(
-              children: [
-                AnimatedAlign(
-                  alignment: AlignmentDirectional(pillAlignX, 0),
-                  duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
-                  curve: Curves.easeOutExpo,
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / _tabs.length,
-                    heightFactor: 1,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(999),
+          filter: glass == LiquidGlassTreatment.glass
+              ? ImageFilter.blur(sigmaX: 12, sigmaY: 12)
+              : ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Container(
+                height: 60,
+                padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
+                decoration: BoxDecoration(
+                  color: switch (glass) {
+                    LiquidGlassTreatment.glass => null,
+                    LiquidGlassTreatment.opaque => const Color(0xFF181820),
+                    LiquidGlassTreatment.original => const Color(0xC2141418),
+                  },
+                  gradient: glass == LiquidGlassTreatment.glass
+                      ? LiquidGlassTreatment.dockTint
+                      : null,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: Colors.white.withValues(
+                    alpha: glass == LiquidGlassTreatment.original ? 0.14 : 0.26,
+                  )),
+                ),
+                child: Stack(
+                  children: [
+                    AnimatedAlign(
+                      alignment: AlignmentDirectional(pillAlignX, 0),
+                      duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
+                      curve: Curves.easeOutExpo,
+                      child: FractionallySizedBox(
+                        widthFactor: 1 / _tabs.length,
+                        heightFactor: 1,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    for (var index = 0; index < _tabs.length; index++)
-                      Expanded(
-                        child: Semantics(
-                          label: _tabs[index].label,
-                          selected: selectedIndex == index,
-                          button: true,
-                          child: Tooltip(
-                            message: _tabs[index].label,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () {
-                                AppHaptics().tabTap();
-                                onSelected(index);
-                              },
-                              child: Center(
-                                child: AnimatedScale(
-                                  scale: selectedIndex == index ? 1.08 : 0.96,
-                                  duration: AppHaptics().uiDuration,
-                                  curve: Curves.easeOutExpo,
-                                  child: index == 2
-                                      ? RelaxSoulIcon(
-                                          active: selectedIndex == index,
-                                          size: 25,
-                                        )
-                                      : Icon(
-                                          selectedIndex == index
-                                              ? _tabs[index].activeIcon
-                                              : _tabs[index].icon,
-                                          color: selectedIndex == index
-                                              ? Colors.white
-                                              : Colors.white54,
-                                          size: 25,
-                                        ),
+                    Row(
+                      children: [
+                        for (var index = 0; index < _tabs.length; index++)
+                          Expanded(
+                            child: Semantics(
+                              label: _tabs[index].label,
+                              selected: selectedIndex == index,
+                              button: true,
+                              child: Tooltip(
+                                message: _tabs[index].label,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () {
+                                    AppHaptics().tabTap();
+                                    onSelected(index);
+                                  },
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: selectedIndex == index ? 1.08 : 0.96,
+                                      duration: AppHaptics().uiDuration,
+                                      curve: Curves.easeOutExpo,
+                                      child: index == 2
+                                          ? RelaxSoulIcon(
+                                              active: selectedIndex == index,
+                                              size: 25,
+                                            )
+                                          : Icon(
+                                              selectedIndex == index
+                                                  ? _tabs[index].activeIcon
+                                                  : _tabs[index].icon,
+                                              color: selectedIndex == index
+                                                  ? Colors.white
+                                                  : Colors.white54,
+                                              size: 25,
+                                            ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                      ],
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              if (glass == LiquidGlassTreatment.glass)
+                const Positioned.fill(child: LiquidGlassRim(radius: 999)),
+            ],
           ),
         ),
       ),

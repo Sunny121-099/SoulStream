@@ -21,6 +21,7 @@ import '../services/youtube_history_sync.dart';
 import '../widgets/app_update_tile.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import 'local_admin_screen.dart';
 import 'spotify_account_stub.dart'
@@ -2247,13 +2248,8 @@ Widget _sectionHeader(String title) {
 }
 
 Widget _settingsCard(List<Widget> controls) {
-  return Material(
-    color: const Color(0xFF141418),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(20),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-    ),
-    clipBehavior: Clip.antiAlias,
+  return ListenableBuilder(
+    listenable: AppPreferences.instance,
     child: Column(
       children: [
         for (var index = 0; index < controls.length; index++) ...[
@@ -2263,6 +2259,37 @@ Widget _settingsCard(List<Widget> controls) {
         ],
       ],
     ),
+    builder: (context, child) {
+      final glass = LiquidGlassTreatment.of(context);
+      const radius = BorderRadius.all(Radius.circular(20));
+      if (glass == LiquidGlassTreatment.glass) {
+        return ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              const Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(gradient: LiquidGlassTreatment.cardTint),
+                ),
+              ),
+              Material(color: Colors.transparent, child: child),
+              const Positioned.fill(child: LiquidGlassRim(radius: 20)),
+            ],
+          ),
+        );
+      }
+      return Material(
+        color: const Color(0xFF141418),
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: Colors.white.withValues(alpha:
+              glass == LiquidGlassTreatment.opaque ? 0.22 : 0.08)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
+    },
   );
 }
 

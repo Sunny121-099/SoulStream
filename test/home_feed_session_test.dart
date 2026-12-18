@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/services/home_feed_session.dart';
 
 void main() {
+  test('play ranking and repeated IDs do not count as new content', () {
+    expect(hasNewRecommendationIds(['a', 'b'], ['b', 'a', 'a', '']), isFalse);
+    expect(hasNewRecommendationIds(['a', 'b'], ['b', 'c']), isTrue);
+    expect(hasNewRecommendationIds(['a'], []), isFalse);
+  });
+
   test('first result is shown and newer results wait for manual refresh', () {
     final session = HomeFeedSession<List<String>>((songs) => songs.join(','));
     expect(session.offer(['a', 'b']), isTrue);

@@ -229,13 +229,13 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final glass = LiquidGlassTreatment.of(context);
                 final miniTopTint = switch (glass) {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
-                    const Color(0x30DDEAFF), miniTopColor.withValues(alpha: 0.70),
+                    const Color(0x46DDEAFF), miniTopColor.withValues(alpha: 0.53),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
                   LiquidGlassTreatment.original => miniTopColor,
                 };
                 final miniBottomTint = switch (glass) {
-                  LiquidGlassTreatment.glass => miniBottomColor.withValues(alpha: 0.72),
+                  LiquidGlassTreatment.glass => miniBottomColor.withValues(alpha: 0.63),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
                   LiquidGlassTreatment.original => miniBottomColor,
                 };
@@ -475,6 +475,14 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                     ),
                                   ),
                                 ),
+
+                                if (glass == LiquidGlassTreatment.glass && opaqueT < 1)
+                                  Positioned.fill(
+                                    child: LiquidGlassRim(
+                                      radius: radius,
+                                      strength: 1 - opaqueT,
+                                    ),
+                                  ),
 
                                 // Mini frost rim sibling
                                 Positioned.fill(
