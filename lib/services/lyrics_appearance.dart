@@ -7,7 +7,7 @@ enum LyricsStyle {
   focus('Focus'),
   karaoke('Karaoke'),
   minimal('Minimal'),
-  bitChord('BitChord-inspired'),
+  bitChord('Apple Music Style'),
   spotlight('Spotlight'),
   underline('Underline'),
   stacked('Stacked');
