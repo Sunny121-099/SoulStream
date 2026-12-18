@@ -10,11 +10,11 @@ class SpotifyCookieService {
   static const _expiryKey = 'spotify_web_token_expiry';
 
   /// Extracts `sp_dc` from Android WebView CookieManager after login
-  static Future<String?> extractFromWebView() async {
+  static Future<String?> extractFromWebView({bool clearToken = true}) async {
     try {
       final String? spDc = await _channel.invokeMethod('getSpDcCookie');
       if (spDc != null && spDc.isNotEmpty) {
-        await saveSpDc(spDc);
+        await saveSpDc(spDc, clearToken: clearToken);
         return spDc;
       }
     } catch (_) {}
@@ -22,7 +22,10 @@ class SpotifyCookieService {
   }
 
   /// Cleans and stores a manually pasted or extracted `sp_dc` value
-  static Future<void> saveSpDc(String rawInput) async {
+  static Future<void> saveSpDc(
+    String rawInput, {
+    bool clearToken = true,
+  }) async {
     final cleaned = rawInput
         .trim()
         .replaceFirst(RegExp(r'^sp_dc='), '')
@@ -32,9 +35,27 @@ class SpotifyCookieService {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKey, cleaned);
-    // Clear cached bearer token so next call fetches a fresh one
-    await prefs.remove(_accessTokenKey);
-    await prefs.remove(_expiryKey);
+    if (clearToken) {
+      // Clear cached bearer token so next call fetches a fresh one
+      await prefs.remove(_accessTokenKey);
+      await prefs.remove(_expiryKey);
+    }
+  }
+
+  /// Saves a live Spotify Web Player Bearer token captured from the WebView.
+  static Future<void> saveAccessToken(String token, {int? expiryMs}) async {
+    final cleaned = token
+        .trim()
+        .replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '')
+        .trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final expiry =
+        expiryMs ?? (DateTime.now().millisecondsSinceEpoch + 55 * 60 * 1000);
+    await prefs.setString(_accessTokenKey, cleaned);
+    await prefs.setInt(_expiryKey, expiry);
   }
 
   static Future<String?> getSavedSpDc() async {
@@ -60,12 +81,15 @@ class SpotifyCookieService {
     final expiryMs = prefs.getInt(_expiryKey) ?? 0;
 
     if (cachedToken != null &&
+        cachedToken.isNotEmpty &&
         DateTime.now().millisecondsSinceEpoch < expiryMs - 60000) {
       return cachedToken;
     }
 
     final spDc = await getSavedSpDc();
-    if (spDc == null) return null;
+    if (spDc == null) {
+      return null;
+    }
 
     try {
       final response = await http.get(
@@ -99,7 +123,9 @@ class SpotifyCookieService {
   /// Fetches the connected Spotify user's display name using the derived bearer token
   static Future<String?> fetchUserProfileName() async {
     final token = await getValidAccessToken();
-    if (token == null) return null;
+    if (token == null) {
+      return null;
+    }
 
     try {
       final res = await http.get(
@@ -119,7 +145,9 @@ class SpotifyCookieService {
   /// Fetch user's Spotify playlists using the derived bearer token
   static Future<List<Map<String, dynamic>>> fetchUserPlaylists() async {
     final token = await getValidAccessToken();
-    if (token == null) return [];
+    if (token == null) {
+      return [];
+    }
 
     try {
       final res = await http.get(
