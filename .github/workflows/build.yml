@@ -43,7 +43,7 @@ jobs:
 
       - name: Prepare release signing
         id: signing
-        if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
@@ -63,10 +63,22 @@ jobs:
           printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
           printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
           printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+      
+      - name: Prepare preview signing
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        run: |
+          umask 077
+          keyfile="$RUNNER_TEMP/soulstream-preview.p12"
+          base64 --decode android/app/preview-signing.p12.b64 > "$keyfile"
+          printf 'SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
+          printf 'SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PASSWORD=soulstream-preview\n' >> "$GITHUB_ENV"
+          printf 'SOULSTREAM_PREVIEW_ANDROID_KEY_ALIAS=soulstream-preview\n' >> "$GITHUB_ENV"
+          printf 'SOULSTREAM_PREVIEW_ANDROID_KEY_PASSWORD=soulstream-preview\n' >> "$GITHUB_ENV"
+   
 
       - name: Build APK
         env:
-          SOULSTREAM_PREVIEW: ${{ github.event_name == 'pull_request' }}
+          SOULSTREAM_PREVIEW: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
           SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
@@ -88,19 +100,17 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
-          expected=com.soulstream.app
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            expected+=".preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
-          fi
           actual_id="$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")"
           actual_vc="$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")"
           echo "actual_id=$actual_id actual_vc=$actual_vc"
-          test "$actual_id" = "$expected"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != "refs/heads/main" ) ]]; then
+            test "$actual_id" = "com.soulstream.app.preview"
+            test "$actual_vc" = "$GITHUB_RUN_NUMBER"
+            grep -q "d38c3f02627494d274f02556e6c080f1bacce542804cd8f80ad4640aa1e63252" "$RUNNER_TEMP/apksigner.txt"
+            ! grep -q "960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4" "$RUNNER_TEMP/apksigner.txt"
+            printf 'Verified stable Preview APK: id=%s versionCode=%s sha256=%s\n' "$actual_id" "$actual_vc" "d38c3f02627494d274f02556e6c080f1bacce542804cd8f80ad4640aa1e63252"
+          else
             test "$actual_id" = "com.soulstream.app"
-            grep -q "960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4" "$RUNNER_TEMP/apksigner.txt"
-            test "$actual_vc" -gt 256
-            echo "Verified regular update APK: id=$actual_id versionCode=$actual_vc sha256=960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4"
           fi
 
       - name: Upload APK
@@ -141,7 +151,7 @@ jobs:
             sleep 3
           done
           adb install build/app/outputs/flutter-apk/app-release.apk
-          pkg="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          pkg="com.soulstream.app.preview"
           adb shell pm path "$pkg" | grep '^package:'
           bash android/checks/run-continuity.sh
           bash android/checks/run-buffer-check.sh "$pkg"
