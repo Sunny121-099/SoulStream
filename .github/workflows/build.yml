@@ -43,7 +43,7 @@ jobs:
 
       - name: Prepare release signing
         id: signing
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         env:
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
@@ -51,6 +51,10 @@ jobs:
           SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
         run: |
           if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              printf '%s\n' '::error::Release signing secrets are required for workflow_dispatch builds.'
+              exit 1
+            fi
             printf '%s\n' '::warning::Release signing is unconfigured. The APK will be available as a build artifact.'
             exit 0
           fi
@@ -83,12 +87,21 @@ jobs:
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/apksigner.txt"
           expected=com.soulstream.app
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             expected+=".preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
           fi
-          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")" = "$expected"
+          actual_id="$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")"
+          actual_vc="$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")"
+          echo "actual_id=$actual_id actual_vc=$actual_vc"
+          test "$actual_id" = "$expected"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$actual_id" = "com.soulstream.app"
+            grep -q "960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4" "$RUNNER_TEMP/apksigner.txt"
+            test "$actual_vc" -gt 256
+            echo "Verified regular update APK: id=$actual_id versionCode=$actual_vc sha256=960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4"
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
