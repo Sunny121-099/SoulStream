@@ -271,7 +271,7 @@ class _Lake extends CustomPainter {
       final depth = reflection ? i / 45 : p.y;
       final wave = math.sin(4 * t - 22 * depth + p.x * 4);
       final x = reflection
-          ? (light?.dx ?? .556 * w) + ((p.x - .5) * (.062 + .14 * depth) + wave * .009) * w
+          ? light.dx + ((p.x - .5) * (.062 + .14 * depth) + wave * .009) * w
           : w * p.x + 3 * wave;
       final y = horizon + 1 + (height - horizon) * depth + wave * .48;
       final r = reflection

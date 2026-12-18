@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
@@ -13,9 +14,28 @@ void main() {
     tester.view.physicalSize = const Size(1280, 1200);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      final root = Platform.environment['FLUTTER_ROOT'];
+      if (root == null) return;
+      final assets = '$root/bin/cache/artifacts/material_fonts';
+      for (final family in ['Roboto', 'MaterialIcons']) {
+        final loader = FontLoader(family);
+        final names = family == 'Roboto' ? ['Roboto-Regular.ttf', 'Roboto-Bold.ttf',
+          'Roboto-Thin.ttf', 'Roboto-Black.ttf'] : ['MaterialIcons-Regular.otf'];
+        for (final name in names) {
+          final file = File('$assets/$name');
+          if (file.existsSync()) {
+            loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+          }
+        }
+        await loader.load();
+      }
+    });
     final key = GlobalKey();
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData.dark(useMaterial3: true),
+      theme: ThemeData.dark(useMaterial3: true).copyWith(
+        textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Roboto'),
+      ),
       home: MediaQuery(
         data: const MediaQueryData(size: Size(1280, 1200), disableAnimations: true),
         child: Scaffold(body: SingleChildScrollView(
