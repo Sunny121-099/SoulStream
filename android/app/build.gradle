@@ -5,6 +5,7 @@ plugins {
 }
 
 def releaseKeystorePath = System.getenv("SOULSTREAM_ANDROID_KEYSTORE_PATH")
+def previewKeystorePath = System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PATH")
 def isPreview = System.getenv("SOULSTREAM_PREVIEW") == "true"
 
 android {
@@ -50,6 +51,14 @@ android {
                 keyPassword System.getenv("SOULSTREAM_ANDROID_KEY_PASSWORD")
             }
         }
+if (previewKeystorePath) {
+    preview {
+        storeFile file(previewKeystorePath)
+        storePassword System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEYSTORE_PASSWORD")
+        keyAlias System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEY_ALIAS")
+        keyPassword System.getenv("SOULSTREAM_PREVIEW_ANDROID_KEY_PASSWORD")
+    }
+}
     }
 
     buildTypes {
@@ -61,15 +70,15 @@ android {
             shrinkResources false
         }
         release {
-            if (isPreview) {
-                // Each hosted runner signs with its own temporary debug key.
-                def attempt = System.getenv("GITHUB_RUN_ATTEMPT") ?: "1"
-                applicationIdSuffix = ".preview.b${flutter.versionCode}a${attempt}"
-                manifestPlaceholders["soulstreamLabel"] = "SoulStream Preview ${flutter.versionCode}".toString()
-            }
-            minifyEnabled false
-            shrinkResources false
-            signingConfig = releaseKeystorePath ? signingConfigs.release : signingConfigs.debug
+        if (isPreview) {
+    applicationIdSuffix = ".preview"
+    manifestPlaceholders["soulstreamLabel"] = "SoulStream Preview"
+    signingConfig = previewKeystorePath ? signingConfigs.preview : signingConfigs.debug
+} else {
+    signingConfig = releaseKeystorePath ? signingConfigs.release : signingConfigs.debug
+}
+minifyEnabled false
+shrinkResources false
         }
     }
 }
