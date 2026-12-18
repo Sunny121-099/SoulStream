@@ -14,7 +14,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
       Directory('build/night').createSync(recursive: true);
-      final path = '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts/';
+      final path =
+          '${Platform.environment['FLUTTER_ROOT']!}/bin/cache/artifacts/material_fonts/';
       for (final family in ['Roboto', 'MaterialIcons']) {
         final loader = FontLoader(family);
         for (final file in family == 'Roboto'
@@ -40,18 +41,22 @@ void main() {
             data: MediaQueryData(
                 size: Size(390, 844), padding: EdgeInsets.only(top: 28)),
             child: Scaffold(
-                body: Align(
-                    alignment: Alignment.topLeft,
-                    child: SizedBox(
-                        width: 390,
-                        child: RepaintBoundary(
-                            key: key,
-                            child: SamsungWeatherBanner(
-                                onSearch: () {},
-                                compactHomeHeader: true,
-                                cloudyNightPreview: true))))))));
+                body: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                RepaintBoundary(
+                  key: key,
+                  child: SamsungWeatherBanner(
+                    onSearch: () {},
+                    compactHomeHeader: true,
+                    cloudyNightPreview: true,
+                  ),
+                ),
+              ],
+            )))));
     await tester.pump();
     final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    expect(box.size.height, inInclusiveRange(130, 210));
     // Exactly one 24-second loop at 25 fps. Leave out the repeated last frame.
     for (int i = 0; i < 600; i++) {
       if (i > 0) await tester.pump(const Duration(milliseconds: 40));
