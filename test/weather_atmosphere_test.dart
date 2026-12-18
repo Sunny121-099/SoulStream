@@ -340,7 +340,7 @@ void main() {
     testWidgets('Home places Quick Picks above the mood shortcut',
         (tester) async {
       SharedPreferences.setMockInitialValues({
-        'home_shelves_cache_v4': jsonEncode({
+        'home_shelves_cache_v5': jsonEncode({
           'signedIn': false,
           'savedAt': DateTime.now().millisecondsSinceEpoch,
           'quickPicks': [
