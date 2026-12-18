@@ -326,6 +326,9 @@ void main() {
         of: tileFinder,
         matching: find.byType(Switch),
       );
+      // Extra Appearance options can move the target below the viewport.
+      await Scrollable.ensureVisible(tester.element(switchFinder), alignment: .5);
+      await tester.pumpAndSettle();
       await tester.tap(switchFinder);
       await tester.pumpAndSettle();
 
