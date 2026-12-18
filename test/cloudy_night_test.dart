@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:soulstream/models/lake_sky.dart';
 import 'package:soulstream/services/app_haptics.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/widgets/cloudy_night.dart';
@@ -21,6 +22,8 @@ void main() {
       {ScrollController? scroll,
       bool reduced = false,
       bool overlay = false,
+      bool live = false,
+      DateTime Function()? sceneClock,
       VoidCallback? search}) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -31,7 +34,9 @@ void main() {
       SamsungWeatherBanner(
           onSearch: search ?? () {},
           compactHomeHeader: true,
-          cloudyNightPreview: true),
+          cloudyNightPreview: !live,
+          localLakeScene: live,
+          sceneClock: sceneClock),
       const SizedBox(height: 1600),
     ]));
     await tester.pumpWidget(MaterialApp(
@@ -45,6 +50,20 @@ void main() {
 
   Animation<double> clock(WidgetTester tester) =>
       tester.widget<CloudyNightScene>(find.byType(CloudyNightScene)).phase;
+
+  testWidgets('Home lake uses the local clock without inventing weather or bodies',
+      (tester) async {
+    atmosphere.setPreset(WeatherScenePreset.live);
+    await show(tester, live: true, reduced: true,
+      sceneClock: () => DateTime(2026, 3, 20, 12));
+    final day = tester.widget<CloudyNightScene>(find.byType(CloudyNightScene));
+    expect(day.sky.phase, LakeDayPhase.day);
+    expect(day.sky.sun, isNull);
+    expect(day.cloudDrift, isA<AlwaysStoppedAnimation<double>>());
+    expect(find.text('12:00'), findsOneWidget);
+    expect(find.text('Cloudy night'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('Preview is local to the header, including during a live storm',
       (tester) async {
@@ -90,15 +109,19 @@ void main() {
     addTearDown(scroll.dispose);
     await show(tester, scroll: scroll);
     final animation = clock(tester);
+    final clouds = tester.widget<CloudyNightScene>(find.byType(CloudyNightScene)).cloudDrift;
     await tester.pump(const Duration(seconds: 6));
+    expect(clouds.value, closeTo(.01, .001));
     expect(animation.value, closeTo(.25, .001));
     await tester.pump(const Duration(seconds: 18));
     expect(animation.value, closeTo(0, .001));
     scroll.jumpTo(190);
     await tester.pump();
     final hidden = animation.value;
+    final hiddenClouds = clouds.value;
     await tester.pump(const Duration(seconds: 4));
     expect(animation.value, hidden);
+    expect(clouds.value, hiddenClouds);
     scroll.jumpTo(0);
     await tester.pump();
     await tester.pump();

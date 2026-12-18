@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/weather_mood.dart';
+import '../models/lake_sky.dart';
 import 'weather_service.dart';
 
 enum WeatherScenePreset {
@@ -72,6 +73,9 @@ class WeatherAtmosphere extends ChangeNotifier {
   WeatherScenePreset get preset => _preset;
   bool get locationActive => _locationActive;
   bool get loading => _loading;
+  SkyCoordinates? get sceneCoordinates =>
+      _locationActive && _preset == WeatherScenePreset.live
+          ? _service.sceneCoordinates : null;
   bool get onHomeTab => surfaceFullNotifier.value;
   double get effectIntensity => _effectIntensity;
   bool get shimmerEnabled => _shimmerEnabled;
@@ -199,6 +203,7 @@ class WeatherAtmosphere extends ChangeNotifier {
         final serviceEnabled = await Geolocator.isLocationServiceEnabled();
         if (!serviceEnabled) {
           _locationActive = false;
+          _service.clearSceneCoordinates();
           _liveWeather = null;
           return;
         }
@@ -210,6 +215,7 @@ class WeatherAtmosphere extends ChangeNotifier {
             permission == LocationPermission.always;
         _locationActive = allowed;
         if (!allowed) {
+          _service.clearSceneCoordinates();
           _liveWeather = null;
           return;
         }

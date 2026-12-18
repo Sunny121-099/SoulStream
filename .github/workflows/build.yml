@@ -1,4 +1,4 @@
-name: Verify AutoPlay, progress, update and spatial glass (no release)
+name: Verify local 24-hour Home sky (no release)
 
 permissions:
   contents: read
@@ -6,11 +6,11 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/seeded-autoplay-progressive-blur' ]
+    branches: [ 'verify/local-24-hour-sky' ]
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/verify/seeded-autoplay-progressive-blur'
+    if: github.ref == 'refs/heads/verify/local-24-hour-sky'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -35,6 +35,16 @@ jobs:
 
       - name: Run Tests
         run: flutter test
+
+      - name: Render the 24-hour reference sheet
+        run: flutter test --no-pub tool/render_lake_day_test.dart
+
+      - name: Upload sky reference sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-24-Hour-Sky-Reference
+          path: build/lake-day/SoulStream-24-Hour-Sky.png
+          if-no-files-found: error
 
       - name: Prepare release signing
         id: signing
@@ -110,13 +120,13 @@ jobs:
           fi
           test "$actual" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           version_code=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")
-          test "$version_code" -gt 254
+          test "$version_code" -gt 256
           printf 'Verified upgrade candidate version code: %s\n' "$version_code"
           printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-AutoPlay-Progress-Update-Glass
+          name: SoulStream-Local-24-Hour-Sky
           path: build/app/outputs/flutter-apk/app-release.apk
 

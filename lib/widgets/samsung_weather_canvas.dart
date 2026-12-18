@@ -8,6 +8,7 @@ import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
 import 'cloudy_night.dart';
+import '../models/lake_sky.dart';
 
 /// Shared sky palette builder tuned to Samsung Weather time & conditions.
 List<Color> weatherSkyColors(WeatherEffectType effect, DateTime clock) {
@@ -101,20 +102,30 @@ class SamsungWeatherBanner extends StatefulWidget {
     this.onTapForecast,
     this.compactHomeHeader = false,
     this.cloudyNightPreview = false,
+    this.localLakeScene = false,
+    this.sceneClock,
+    this.sceneCoordinates,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
   final bool compactHomeHeader;
   final bool cloudyNightPreview;
+  final bool localLakeScene;
+  @visibleForTesting
+  final DateTime Function()? sceneClock;
+  @visibleForTesting
+  final SkyCoordinates? sceneCoordinates;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
 }
 
 class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  late final AnimationController _cloudController;
+  bool get _lakeScene => widget.cloudyNightPreview || widget.localLakeScene;
 
   @override
   void initState() {
@@ -123,6 +134,8 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
       vsync: this,
       duration: const Duration(seconds: 24),
     );
+    _cloudController = AnimationController(vsync: this,
+      duration: const Duration(minutes: 10));
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -149,7 +162,9 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     _active = state == AppLifecycleState.resumed;
     if (!_active) {
       _controller.stop();
+      _cloudController.stop();
     } else {
+      if (widget.localLakeScene && mounted) setState(() {});
       _scheduleVisibility();
     }
   }
@@ -167,10 +182,16 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
         final rect = box.localToGlobal(Offset.zero) & box.size;
         if (rect.overlaps(viewport)) bounds = rect.intersect(viewport);
       }
-      if (widget.cloudyNightPreview) _cutout?.value = bounds;
+      if (_lakeScene) _cutout?.value = bounds;
       final animate = bounds != null && _active && _canMove;
       if (animate && !_controller.isAnimating) _controller.repeat();
       if (!animate && _controller.isAnimating) _controller.stop();
+      if (animate && _lakeScene && !_cloudController.isAnimating) {
+        _cloudController.repeat();
+      }
+      if ((!animate || !_lakeScene) && _cloudController.isAnimating) {
+        _cloudController.stop();
+      }
     });
   }
 
@@ -178,8 +199,9 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
   void dispose() {
     _scroll?.removeListener(_scheduleVisibility);
     WidgetsBinding.instance.removeObserver(this);
-    if (widget.cloudyNightPreview) _cutout?.value = null;
+    if (_lakeScene) _cutout?.value = null;
     _controller.dispose();
+    _cloudController.dispose();
     super.dispose();
   }
 
@@ -199,21 +221,28 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
       listenable: Listenable.merge([
         if (!preview) atmosphere,
         if (!preview) RecommendationCopy.instance,
-        if (preview) atmosphere.surfaceFullNotifier,
-        if (preview) atmosphere.pauseOverlayNotifier,
+        if (_lakeScene) atmosphere.surfaceFullNotifier,
+        if (_lakeScene) atmosphere.pauseOverlayNotifier,
         AppHaptics(),
       ]),
       builder: (context, _) {
         final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
         _onHome = TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true) &&
-            (!preview || (atmosphere.onHomeTab && !atmosphere.pauseOverlayNotifier.value));
+            (!_lakeScene || (atmosphere.onHomeTab && !atmosphere.pauseOverlayNotifier.value));
         _canMove = !reduced;
         _scheduleVisibility();
-        final clock = preview ? DateTime(2026, 1, 1, 22) : atmosphere.effectiveClock();
-        final weather = preview ? _cloudy : atmosphere.effectiveWeather();
-        final effect = preview ? WeatherEffectType.partlyCloudy : atmosphere.activeEffect();
-        final isDay = !preview && atmosphere.isDaytime();
-        final progress = preview ? 0.4 : atmosphere.celestialProgress();
+        final realNow = widget.sceneClock?.call();
+        final clock = preview ? DateTime(2026, 1, 1, 22) : atmosphere.effectiveClock(realNow);
+        final weather = preview ? _cloudy : atmosphere.effectiveWeather(realNow);
+        final effect = preview ? WeatherEffectType.partlyCloudy : atmosphere.activeEffect(realNow);
+        final lakeSky = preview ? LakeSky.preview : _lakeScene ? LakeSky.at(
+          clock,
+          coordinates: widget.sceneCoordinates ?? atmosphere.sceneCoordinates,
+          sunrise: weather?.sunrise,
+          sunset: weather?.sunset,
+        ) : null;
+        final isDay = !preview && atmosphere.isDaytime(realNow);
+        final progress = preview ? 0.4 : atmosphere.celestialProgress(realNow);
         final sky = weatherSkyColors(effect, clock);
         final topInset = MediaQuery.paddingOf(context).top;
         final isHot = effect == WeatherEffectType.hotSun;
@@ -331,10 +360,13 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       ),
                     ),
                   ),
-                if (preview)
+                if (lakeSky != null)
                   Positioned.fill(
                     child: CloudyNightScene(
                       phase: reduced ? const AlwaysStoppedAnimation(0.0) : _controller,
+                      cloudDrift: reduced ? const AlwaysStoppedAnimation(0.0) : _cloudController,
+                      sky: lakeSky,
+                      referenceMoon: preview,
                       topInset: topInset,
                     ),
                   )
