@@ -532,6 +532,7 @@ void main() {
       'lyrics_sources_enabled_v1': ['lrclib'],
     });
     await LyricsSourcesConfig.instance.init();
+    await AppPreferences.instance.init();
     final player = PlayerManager();
     var lookups = 0;
     var switches = 0;
@@ -543,28 +544,48 @@ void main() {
       }
       return null;
     });
+    http.Client lyricClient() => MockClient((req) async {
+      if (req.url.host != 'lrclib.net') return http.Response('', 404);
+      lookups++;
+      if (lookups == 1) return http.Response('', 503);
+      return http.Response(jsonEncode({
+        'trackName':queuedSong.title, 'artistName':queuedSong.artist,
+        'duration':12, 'syncedLyrics':'[00:00]Opening\n[00:02]अर्ज़ किया है\n[00:06]Next line\n[00:09]End',
+      }), 200);
+    });
     await tester.runAsync(() => http.runWithClient(() async {
       await player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
       await player.pausePlayback();
       await player.seek(const Duration(seconds: 3));
-    }, () => MockClient((req) async {
-      if (req.url.host != 'lrclib.net') return http.Response('', 404);
-      lookups++;
-      return http.Response(jsonEncode({
-        'trackName':queuedSong.title, 'artistName':queuedSong.artist,
-        'duration':12, 'syncedLyrics':'[00:00]Opening\n[00:02]Current\n[00:06]Next line\n[00:09]End',
-      }), 200);
-    })));
+    }, lyricClient));
     final panel = ValueNotifier(true);
     addTearDown(() async {
       panel.dispose();
       SharedPreferences.setMockInitialValues({});
       await LyricsSourcesConfig.instance.init();
+      await AppPreferences.instance.init();
     });
     await tester.pumpWidget(MaterialApp(home: PlayerScreen(lyricsNotifier: panel)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     final loads = mediaLoads;
+    expect(find.text('Retry lyrics'), findsOneWidget);
+    await tester.runAsync(() => http.runWithClient(player.retryCurrentLyrics, lyricClient));
+    await tester.pump();
+    expect(find.text('Retry lyrics'), findsNothing);
+    expect(find.text('arz kiya hai', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('Lyrics script'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Original'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('अर्ज़ किया है', findRichText: true), findsOneWidget);
+    final scriptPrefs = await SharedPreferences.getInstance();
+    expect(scriptPrefs.getBool('lyrics_hinglish_v1'), isFalse);
+    expect(player.positionListenable.value, const Duration(seconds: 3));
+    expect(mediaLoads, loads);
+    expect(lookups, 2);
     expect(find.byTooltip('Lyrics'), findsOneWidget);
     expect(find.byTooltip('Queue'), findsOneWidget);
     expect(find.byTooltip('Audio output'), findsNothing);
@@ -591,7 +612,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 380));
       expect(LyricsAppearance.instance.value, style);
-      expect(find.text('Current', findRichText: true), findsOneWidget);
+      expect(find.text('अर्ज़ किया है', findRichText: true), findsOneWidget);
       expect(find.text('Next line'), findsOneWidget);
       if (style == LyricsStyle.stacked) {
         expect(find.text('Opening'), findsNothing);
@@ -601,7 +622,7 @@ void main() {
       expect(player.audioPlayer.playing, isFalse);
       expect(player.currentSong, same(queuedSong));
       expect(mediaLoads, loads);
-      expect(lookups, 1);
+      expect(lookups, 2);
       expect(switches, 0);
     }
     await tester.tap(find.byTooltip('Queue'));

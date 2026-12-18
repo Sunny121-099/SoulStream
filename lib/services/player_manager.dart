@@ -2247,7 +2247,21 @@ class PlayerManager extends ChangeNotifier {
     }));
   }
 
-  Future<void> _loadLyrics(Song song) async {
+  bool get canRetryCurrentLyrics {
+    final song = _currentSong;
+    return song != null && !song.isLiveRadio && !song.isAsset &&
+        !_isLoadingLyrics && _lyrics.isEmpty;
+  }
+
+  Future<void> retryCurrentLyrics() async {
+    final song = _currentSong;
+    if (song == null || !canRetryCurrentLyrics) return;
+    _isLoadingLyrics = true;
+    notifyListeners();
+    await _loadLyrics(song, refresh: true);
+  }
+
+  Future<void> _loadLyrics(Song song, {bool refresh = false}) async {
     final request = ++_lyricsRequest;
     if (song.isLiveRadio || song.isAsset) {
       _lyricsService.cancel();
@@ -2260,6 +2274,7 @@ class PlayerManager extends ChangeNotifier {
       duration: _duration > Duration.zero ? _duration : song.duration,
       videoId: song.youtubeVideoId,
       rankByRecording: true,
+      refresh: refresh,
     );
     if (request != _lyricsRequest || !identical(_currentSong, song)) return;
     _lyrics = fetched;

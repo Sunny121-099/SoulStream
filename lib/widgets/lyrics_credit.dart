@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/app_preferences.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 
@@ -64,6 +65,32 @@ class LyricsCredit extends StatelessWidget {
     if (style != null) await appearance.setStyle(style);
   }
 
+  Future<void> _chooseScript(BuildContext context) async {
+    final preferences = AppPreferences.instance;
+    final hinglish = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: const Text('Lyrics script'),
+        children: [
+          for (final option in [false, true])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialog).pop(option),
+              child: Row(
+                children: [
+                  Icon(option == preferences.hinglishLyrics
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(option ? 'Hinglish (Latin letters)' : 'Original')),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (hinglish != null) await preferences.setHinglishLyrics(hinglish);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!showStyle && !result.needsCredit) return const SizedBox.shrink();
@@ -76,7 +103,12 @@ class LyricsCredit extends StatelessWidget {
             Flexible(child: _link(result.credit, result.authorLink)),
         ],
         if (showStyle) ...[
-          const Spacer(),
+          if (!result.needsCredit) const Spacer(),
+          TextButton(
+            onPressed: () => _chooseScript(context),
+            style: TextButton.styleFrom(foregroundColor: Colors.white70),
+            child: const Text('Lyrics script', style: TextStyle(fontSize: 13)),
+          ),
           TextButton.icon(
             onPressed: () => _chooseStyle(context),
             icon: const Icon(Icons.text_fields_rounded, size: 18),

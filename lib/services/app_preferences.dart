@@ -8,6 +8,7 @@ class AppPreferences extends ChangeNotifier {
   static const _hideStatusBarKey = 'hide_status_bar_in_player_v1';
   static const _liquidGlassKey = 'appearance_liquid_glass_v1';
 
+  static const _hinglishLyricsKey = 'lyrics_hinglish_v1';
   static const _fullScreenCoverArtKey = 'appearance_full_screen_cover_v1';
   static const _fullScreenPageArtworkKey = 'appearance_full_screen_page_artwork_v1';
 
@@ -52,6 +53,9 @@ class AppPreferences extends ChangeNotifier {
 
   bool _liquidGlass = true;
   bool get liquidGlass => _liquidGlass;
+
+  bool _hinglishLyrics = true;
+  bool get hinglishLyrics => _hinglishLyrics;
 
   bool _fullScreenCoverArt = true;
   bool get fullScreenCoverArt => _fullScreenCoverArt;
@@ -127,6 +131,7 @@ class AppPreferences extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _hideStatusBarInPlayer = prefs.getBool(_hideStatusBarKey) ?? false;
       _liquidGlass = prefs.getBool(_liquidGlassKey) ?? true;
+      _hinglishLyrics = prefs.getBool(_hinglishLyricsKey) ?? true;
       _fullScreenCoverArt = prefs.getBool(_fullScreenCoverArtKey) ?? true;
       _fullScreenPageArtwork = prefs.getBool(_fullScreenPageArtworkKey) ?? false;
 
@@ -210,6 +215,12 @@ class AppPreferences extends ChangeNotifier {
   Future<void> setLiquidGlass(bool value) =>
       _setAudio(_liquidGlassKey, _liquidGlass, value,
           (v) => _liquidGlass = v, (prefs, v) => prefs.setBool(_liquidGlassKey, v));
+
+  Future<void> setHinglishLyrics(bool value) => _setAudio(
+        _hinglishLyricsKey, _hinglishLyrics, value,
+        (v) => _hinglishLyrics = v,
+        (prefs, v) => prefs.setBool(_hinglishLyricsKey, v),
+      );
 
   Future<void> setFullScreenCoverArt(bool value) => _setAudio(
         _fullScreenCoverArtKey, _fullScreenCoverArt, value,

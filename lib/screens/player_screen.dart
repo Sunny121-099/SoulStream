@@ -16,6 +16,7 @@ import '../services/app_haptics.dart';
 import '../services/app_preferences.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
+import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
@@ -27,6 +28,7 @@ import '../widgets/track_slider.dart';
 import '../widgets/timed_lyric_text.dart';
 import '../widgets/lyrics_credit.dart';
 import '../widgets/player_cover.dart';
+import '../widgets/square_cover_motion.dart';
 import '../widgets/queue_player_style.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -927,29 +929,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     final reduce = MediaQuery.disableAnimationsOf(context) ||
                                         !AppHaptics().fluidMotion;
                                     return Center(
-                                      child: TweenAnimationBuilder<double>(
+                                      child: SquareCoverMotion(
                                         key: ValueKey(('square_player_cover', song.id)),
-                                        duration: reduce ? Duration.zero :
-                                            const Duration(milliseconds: 320),
-                                        curve: Curves.easeOutCubic,
-                                        tween: Tween<double>(begin: 1, end: !reduce &&
-                                            isPlaying && !playerManager.isBuffering ? 1.035 : 1),
-                                        builder: (_, scale, child) =>
-                                            Transform.scale(scale: scale, child: child),
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(24),
-                                            boxShadow: [BoxShadow(
-                                              color: accent.withValues(alpha: .28),
-                                              blurRadius: 26,
-                                              offset: const Offset(0, 10),
-                                            )],
-                                          ),
-                                          child: ArtworkThumb(
-                                            key: const ValueKey('square_player_cover_art'),
-                                            song: song, nowPlaying: true,
-                                            size: size, borderRadius: 24, iconSize: size * .32,
-                                          ),
+                                        playing: isPlaying && !playerManager.isBuffering,
+                                        reduceMotion: reduce,
+                                        accent: accent,
+                                        child: ArtworkThumb(
+                                          key: const ValueKey('square_player_cover_art'),
+                                          song: song, nowPlaying: true,
+                                          size: size, borderRadius: 24, iconSize: size * .32,
                                         ),
                                       ),
                                     );
@@ -1025,7 +1013,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                       final i = LyricsService.activeLineIndex(lines, position);
                       return InkWell(onTap: () => _panel(false),
                         child: Row(children: [
-                          Expanded(child: PlayerStatusText(i < 0 ? 'Lyrics' : lines[i].text,
+                          Expanded(child: PlayerStatusText(i < 0 ? 'Lyrics' :
+                            AppPreferences.instance.hinglishLyrics
+                                ? HinglishLyrics.line(lines[i]).text : lines[i].text,
                             waveActive: isPlaying && !playerManager.isBuffering,
                             maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
@@ -1268,9 +1258,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (lyrics.isEmpty) {
       return Center(
         key: const ValueKey('lyrics_empty'),
-        child: Text(
-          'Lyrics unavailable',
-          style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 15),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Lyrics unavailable',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 15),
+            ),
+            if (playerManager.canRetryCurrentLyrics)
+              TextButton(
+                onPressed: playerManager.retryCurrentLyrics,
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                child: const Text('Retry lyrics'),
+              ),
+          ],
         ),
       );
     }
@@ -1305,7 +1306,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                 final duration = reduced ? Duration.zero : const Duration(milliseconds: 220);
 
                 Widget row(int index) {
-                  final line = lyrics.syncedLines[index];
+                  final source = lyrics.syncedLines[index];
+                  final line = AppPreferences.instance.hinglishLyrics
+                      ? HinglishLyrics.line(source) : source;
                   final active = index == activeIndex;
                   final distance = (index - activeIndex).abs();
                   final highlight = appearance == LyricsStyle.focus || karaoke
@@ -1399,7 +1402,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       key: const ValueKey('lyrics_plain'),
       padding: const EdgeInsets.all(16),
       child: Text(
-        lyrics.plainLyrics,
+        AppPreferences.instance.hinglishLyrics
+            ? HinglishLyrics.text(lyrics.plainLyrics) : lyrics.plainLyrics,
         textAlign: appearance == LyricsStyle.karaoke ? TextAlign.center : null,
         style: TextStyle(
           color: Colors.white.withValues(alpha: 0.85),
