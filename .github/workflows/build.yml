@@ -1,17 +1,16 @@
-name: Build APK
+name: Verify permanent signing (no release)
 
 permissions:
-  contents: write
+  contents: read
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
-  pull_request:
-    branches: [ main ]
+  push:
+    branches: [ 'verify/permanent-signing' ]
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/verify/permanent-signing'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -39,7 +38,6 @@ jobs:
 
       - name: Prepare release signing
         id: signing
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
@@ -47,8 +45,8 @@ jobs:
           SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
         run: |
           if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s\n' '::warning::Release signing is unconfigured. The APK will be available as a build artifact.'
-            exit 0
+            printf '%s\n' '::error::Signing verification requires all four repository secrets.'
+            exit 1
           fi
           umask 077
           keyfile="$RUNNER_TEMP/soulstream-release.keystore"
@@ -73,19 +71,29 @@ jobs:
           --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
           --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
 
+      - name: Verify signed APK identity
+        shell: bash
+        env:
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
+          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$tools"
+          "$tools" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/soulstream-signer.txt"
+          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/soulstream-signer.txt")
+          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
+            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          test "$actual" != '47c1a33ae22e33ce759b8371c32155f272d44a153ba2aaa15ac6bc550533cf94'
+          package=$("$(dirname "$tools")/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$package" = 'com.soulstream.app'
+          printf 'Verified package: %s\nSigning certificate SHA-256: %s\n' "$package" "$actual"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-Android
+          name: SoulStream-Signing-Verification
           path: build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: SoulStream v1.0.${{ github.run_number }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: build/app/outputs/flutter-apk/app-release.apk
