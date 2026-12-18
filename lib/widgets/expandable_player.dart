@@ -235,8 +235,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniTopColor.withValues(alpha: 0.16),
                     const Color(0xFF18191D).withValues(
-                      alpha: fastGlass ? (progressiveGlass ? .60 : .72)
-                          : (progressiveGlass ? .45 : .59),
+                      alpha: fastGlass ? .69 : .51,
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
@@ -246,8 +245,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniBottomColor.withValues(alpha: 0.14),
                     const Color(0xFF141518).withValues(
-                      alpha: fastGlass ? (progressiveGlass ? .83 : .75)
-                          : (progressiveGlass ? .73 : .62),
+                      alpha: fastGlass ? .78 : .68,
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
@@ -333,13 +331,12 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   key: const ValueKey('mini_frost_bg'),
                                   child: Offstage(
                                     offstage: t >= 0.02,
-                                    child: BackdropFilter(
-                                      enabled: LiquidGlassTreatment.backdropEnabled(
-                                        glass, performance: fastGlass,
-                                      ),
-                                      filter: glass == LiquidGlassTreatment.glass
-                                          ? ImageFilter.blur(sigmaX: 7, sigmaY: 7)
-                                          : ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                                    child: LiquidGlassBackdrop(
+                                      treatment: glass,
+                                      progressive: progressiveGlass,
+                                      performance: fastGlass,
+                                      sigma: 7,
+                                      originalSigma: 14,
                                       child: const SizedBox.expand(),
                                     ),
                                   ),
