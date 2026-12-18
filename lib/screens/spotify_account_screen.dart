@@ -99,7 +99,8 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
       _playlists = playlists;
       _loading = false;
       _notice = profileName == null
-          ? 'Could not verify your Spotify session. Try refreshing or signing in again.'
+          ? (SpotifyCookieService.lastError ??
+              'Could not verify your Spotify session. Try refreshing or signing in again.')
           : null;
     });
   }
