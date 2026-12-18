@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../screens/player_screen.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'samsung_weather_canvas.dart';
+import 'liquid_glass.dart';
 import 'soulstream_logo.dart';
 import 'player_cover.dart';
 import 'sweet_buttons.dart';
@@ -113,7 +115,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
       return const SizedBox.shrink();
     }
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.playerManager, DownloadService()]),
+      listenable: Listenable.merge([
+        widget.playerManager, DownloadService(), AppPreferences.instance,
+      ]),
       builder: (context, _) {
         final song = widget.playerManager.currentSong;
         if (song == null) {
@@ -222,11 +226,22 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final height = lerpDouble(miniHeight, screenH, t)!;
                 final radius = lerpDouble(35.0, 0.0, radiusT)!;
 
-                final surfaceTop = Color.lerp(miniTopColor, fullTopTint, opaqueT)!;
-                final surfaceMid =
-                    Color.lerp(miniBottomColor, fullMidTint, opaqueT)!;
-                final surfaceBottom =
-                    Color.lerp(miniBottomColor, fullBottomTint, opaqueT)!;
+                final glass = LiquidGlassTreatment.of(context);
+                final miniTopTint = switch (glass) {
+                  LiquidGlassTreatment.glass => Color.alphaBlend(
+                    const Color(0x30DDEAFF), miniTopColor.withValues(alpha: 0.70),
+                  ),
+                  LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
+                  LiquidGlassTreatment.original => miniTopColor,
+                };
+                final miniBottomTint = switch (glass) {
+                  LiquidGlassTreatment.glass => miniBottomColor.withValues(alpha: 0.72),
+                  LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
+                  LiquidGlassTreatment.original => miniBottomColor,
+                };
+                final surfaceTop = Color.lerp(miniTopTint, fullTopTint, opaqueT)!;
+                final surfaceMid = Color.lerp(miniBottomTint, fullMidTint, opaqueT)!;
+                final surfaceBottom = Color.lerp(miniBottomTint, fullBottomTint, opaqueT)!;
 
                 final artLeft = lerpDouble(13.0, 0.0, artCurve)!;
                 final artTop = lerpDouble(13.0, 0.0, artCurve)!;
@@ -242,7 +257,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final fullOpacity = ((t - 0.22) / 0.48).clamp(0.0, 1.0);
                 final fullScale = lerpDouble(0.95, 1.0, artCurve)!;
                 final fullShiftY = (1.0 - artCurve) * 20.0;
-                final borderAlpha = 0.14 * (1.0 - opaqueT);
+                final borderAlpha = (glass == LiquidGlassTreatment.glass
+                    ? 0.27 : 0.14) * (1.0 - opaqueT);
                 final shadowAlpha = 0.45 * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
 
@@ -304,6 +320,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   child: Offstage(
                                     offstage: t >= 0.02,
                                     child: BackdropFilter(
+                                      enabled: glass != LiquidGlassTreatment.opaque,
                                       filter: ImageFilter.blur(
                                           sigmaX: 14, sigmaY: 14),
                                       child: const SizedBox.expand(),

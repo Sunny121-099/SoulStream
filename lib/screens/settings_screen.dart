@@ -1532,11 +1532,24 @@ class _AppearanceSettingsPage extends StatelessWidget {
     final atmosphere = WeatherAtmosphere.instance;
     final player = PlayerManager();
 
+    final prefs = AppPreferences.instance;
     return _SettingsSubPageScaffold(
       title: 'Appearance',
-      listenable: Listenable.merge([atmosphere, player, AppHaptics(), LyricsSourcesConfig.instance]),
+      listenable: Listenable.merge([
+        atmosphere, player, AppHaptics(), LyricsSourcesConfig.instance, prefs,
+      ]),
       childrenBuilder: (context) => [
         _settingsCard([
+          SwitchListTile(
+            secondary: const Icon(Icons.layers_outlined, color: Colors.white),
+            title: const Text('Liquid Glass'),
+            subtitle: const Text('Add an Apple-inspired glass finish to the mini-player and navigation.'),
+            value: prefs.liquidGlass,
+            onChanged: (value) => _runToggleAction(
+              context, () => prefs.setLiquidGlass(value),
+              readError: () => prefs.saveError,
+            ),
+          ),
           ValueListenableBuilder<LyricsStyle>(
             valueListenable: LyricsAppearance.instance,
             builder: (context, style, _) => ListTile(

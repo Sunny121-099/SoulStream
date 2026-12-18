@@ -25,6 +25,7 @@ import 'services/weather_atmosphere.dart';
 import 'widgets/design_effects.dart';
 import 'widgets/app_update_tile.dart';
 import 'widgets/expandable_player.dart';
+import 'widgets/liquid_glass.dart';
 import 'widgets/samsung_weather_canvas.dart';
 
 class _DepthObserver extends NavigatorObserver {
@@ -1091,21 +1092,35 @@ class _GlassNavDock extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: AppPreferences.instance,
+        builder: (context, _) => _buildDock(context),
+      );
+
+  Widget _buildDock(BuildContext context) {
+    final glass = LiquidGlassTreatment.of(context);
     final shownIndex = previewIndex ?? selectedIndex;
     final pillAlignX = -1.0 + (2.0 * shownIndex / (_tabs.length - 1));
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
         child: BackdropFilter(
+          enabled: glass != LiquidGlassTreatment.opaque,
           filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Container(
             height: 60,
             padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xC2141418),
+              color: glass == LiquidGlassTreatment.opaque
+                  ? const Color(0xFF181820)
+                  : const Color(0xC2141418),
+              gradient: glass == LiquidGlassTreatment.glass
+                  ? LiquidGlassTreatment.dockTint
+                  : null,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+              border: Border.all(color: Colors.white.withValues(
+                alpha: glass == LiquidGlassTreatment.glass ? 0.27 : 0.14,
+              )),
             ),
             child: Stack(
               children: [

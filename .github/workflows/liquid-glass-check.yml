@@ -1,0 +1,19 @@
+name: Check Liquid Glass appearance
+permissions:
+  contents: read
+on:
+  push:
+    branches: [ 'feature/apple-style-liquid-glass' ]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - run: flutter test

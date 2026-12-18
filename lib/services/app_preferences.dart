@@ -6,6 +6,7 @@ class AppPreferences extends ChangeNotifier {
   static final AppPreferences instance = AppPreferences._();
 
   static const _hideStatusBarKey = 'hide_status_bar_in_player_v1';
+  static const _liquidGlassKey = 'appearance_liquid_glass_v1';
 
   // Playback preferences (1-13)
   static const _outputPrecisionKey = 'playback_output_precision_v1';
@@ -45,6 +46,9 @@ class AppPreferences extends ChangeNotifier {
 
   bool _hideStatusBarInPlayer = false;
   bool get hideStatusBarInPlayer => _hideStatusBarInPlayer;
+
+  bool _liquidGlass = false;
+  bool get liquidGlass => _liquidGlass;
 
   String _outputPrecision = 'pcm16';
   String get outputPrecision => _outputPrecision;
@@ -113,6 +117,7 @@ class AppPreferences extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideStatusBarInPlayer = prefs.getBool(_hideStatusBarKey) ?? false;
+      _liquidGlass = prefs.getBool(_liquidGlassKey) ?? false;
 
       _outputPrecision = prefs.getString(_outputPrecisionKey) ?? 'pcm16';
       _preferUsbDac = prefs.getBool(_preferUsbDacKey) ?? false;
@@ -190,6 +195,10 @@ class AppPreferences extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  Future<void> setLiquidGlass(bool value) =>
+      _setAudio(_liquidGlassKey, _liquidGlass, value,
+          (v) => _liquidGlass = v, (prefs, v) => prefs.setBool(_liquidGlassKey, v));
 
   Future<void> setOutputPrecision(String value) async {
     await _setAudio(_outputPrecisionKey, _outputPrecision, value,
