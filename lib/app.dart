@@ -1099,15 +1099,18 @@ class _GlassNavDock extends StatelessWidget {
 
   Widget _buildDock(BuildContext context) {
     final glass = LiquidGlassTreatment.of(context);
+    final prefs = AppPreferences.instance;
     final shownIndex = previewIndex ?? selectedIndex;
     final pillAlignX = -1.0 + (2.0 * shownIndex / (_tabs.length - 1));
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
         child: BackdropFilter(
-          enabled: glass != LiquidGlassTreatment.opaque,
+          enabled: LiquidGlassTreatment.backdropEnabled(
+            glass, performance: prefs.glassPerformance,
+          ),
           filter: glass == LiquidGlassTreatment.glass
-              ? ImageFilter.blur(sigmaX: 12, sigmaY: 12)
+              ? ImageFilter.blur(sigmaX: 6, sigmaY: 6)
               : ImageFilter.blur(sigmaX: 10, sigmaY: 10),
           child: Stack(
             fit: StackFit.passthrough,
@@ -1122,11 +1125,18 @@ class _GlassNavDock extends StatelessWidget {
                     LiquidGlassTreatment.original => const Color(0xC2141418),
                   },
                   gradient: glass == LiquidGlassTreatment.glass
-                      ? LiquidGlassTreatment.dockTint
+                      ? LiquidGlassTreatment.dockSurface(
+                          progressive: prefs.glassProgressiveBlur,
+                          performance: prefs.glassPerformance,
+                        )
                       : null,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: Colors.white.withValues(
-                    alpha: glass == LiquidGlassTreatment.original ? 0.14 : 0.26,
+                    alpha: switch (glass) {
+                      LiquidGlassTreatment.original => 0.14,
+                      LiquidGlassTreatment.opaque => 0.26,
+                      LiquidGlassTreatment.glass => 0.08,
+                    },
                   )),
                 ),
                 child: Stack(

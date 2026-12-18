@@ -1552,6 +1552,28 @@ class _AppearanceSettingsPage extends StatelessWidget {
               readError: () => prefs.saveError,
             ),
           ),
+          if (prefs.liquidGlass) ...[
+            SwitchListTile(
+              secondary: const Icon(Icons.speed_rounded, color: Colors.white),
+              title: const Text('Better performance for glass'),
+              subtitle: const Text('Keep the glass tint and rim without live background blur.'),
+              value: prefs.glassPerformance,
+              onChanged: (value) => _runToggleAction(
+                context, () => prefs.setGlassPerformance(value),
+                readError: () => prefs.saveError,
+              ),
+            ),
+            SwitchListTile(
+              secondary: const Icon(Icons.gradient_rounded, color: Colors.white),
+              title: const Text('Progressive blur'),
+              subtitle: const Text('Fade the frosted transition into the page.'),
+              value: prefs.glassProgressiveBlur,
+              onChanged: (value) => _runToggleAction(
+                context, () => prefs.setGlassProgressiveBlur(value),
+                readError: () => prefs.saveError,
+              ),
+            ),
+          ],
           SwitchListTile(
             secondary: const Icon(Icons.crop_free_rounded, color: Colors.white),
             title: const Text('Full-screen cover art'),

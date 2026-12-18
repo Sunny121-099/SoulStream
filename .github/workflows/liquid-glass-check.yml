@@ -3,7 +3,7 @@ permissions:
   contents: read
 on:
   push:
-    branches: [ 'feature/apple-style-liquid-glass' ]
+    branches: [ 'verify/clear-liquid-glass' ]
 jobs:
   test:
     runs-on: ubuntu-latest
