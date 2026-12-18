@@ -23,19 +23,32 @@ class _SpotifyWebViewSignInScreenState
     extends State<SpotifyWebViewSignInScreen> {
   static const String _defaultLoginUrl =
       'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F';
-  static const String _mobileUserAgent =
-      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  static const String _desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
   static const String _interceptorJs = r'''
 (function() {
-  function postToken(raw, expiry) {
+  function saveClientToken(raw) {
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      window.__soulstreamClientToken = raw.trim();
+    }
+  }
+
+  function postToken(raw, expiry, clientToken) {
     try {
+      if (clientToken) {
+        saveClientToken(clientToken);
+      }
       if (!window.SoulStreamSpotify || typeof raw !== 'string') return;
       var cleaned = raw.replace(/^Bearer\s+/i, '').trim();
       if (cleaned.length > 20) {
         var payload = { token: cleaned };
         if (typeof expiry === 'number' && expiry > 0) {
           payload.expiry = expiry;
+        }
+        var ct = clientToken || window.__soulstreamClientToken;
+        if (typeof ct === 'string' && ct.trim().length > 0) {
+          payload.clientToken = ct.trim();
         }
         window.SoulStreamSpotify.postMessage(JSON.stringify(payload));
       }
@@ -44,28 +57,44 @@ class _SpotifyWebViewSignInScreenState
 
   function checkAuthValue(val) {
     if (typeof val === 'string' && /^Bearer\s+/i.test(val)) {
-      postToken(val, null);
+      postToken(val, null, window.__soulstreamClientToken);
     }
   }
 
   function checkHeaders(h) {
     if (!h) return;
     try {
+      var authVal = null;
+      var ctVal = null;
       if (typeof Headers !== 'undefined' && h instanceof Headers) {
-        checkAuthValue(h.get('authorization') || h.get('Authorization'));
+        authVal = h.get('authorization') || h.get('Authorization');
+        ctVal = h.get('client-token') || h.get('Client-Token');
       } else if (Array.isArray(h)) {
         for (var i = 0; i < h.length; i++) {
-          if (h[i] && String(h[i][0]).toLowerCase() === 'authorization') {
-            checkAuthValue(h[i][1]);
+          if (!h[i]) continue;
+          var key = String(h[i][0]).toLowerCase();
+          if (key === 'authorization') {
+            authVal = h[i][1];
+          } else if (key === 'client-token') {
+            ctVal = h[i][1];
           }
         }
       } else if (typeof h === 'object') {
         var keys = Object.keys(h);
         for (var j = 0; j < keys.length; j++) {
-          if (keys[j].toLowerCase() === 'authorization') {
-            checkAuthValue(h[keys[j]]);
+          var k = keys[j].toLowerCase();
+          if (k === 'authorization') {
+            authVal = h[keys[j]];
+          } else if (k === 'client-token') {
+            ctVal = h[keys[j]];
           }
         }
+      }
+      if (ctVal) {
+        saveClientToken(ctVal);
+      }
+      if (authVal) {
+        checkAuthValue(authVal);
       }
     } catch (_) {}
   }
@@ -76,7 +105,11 @@ class _SpotifyWebViewSignInScreenState
       if (el && el.textContent) {
         var data = JSON.parse(el.textContent);
         if (data && data.isAnonymous === false && data.accessToken) {
-          postToken(data.accessToken, data.accessTokenExpirationTimestampMs);
+          postToken(
+            data.accessToken,
+            data.accessTokenExpirationTimestampMs,
+            window.__soulstreamClientToken
+          );
         }
       }
     } catch (_) {}
@@ -116,7 +149,8 @@ class _SpotifyWebViewSignInScreenState
                   if (data && data.isAnonymous === false && data.accessToken) {
                     postToken(
                       data.accessToken,
-                      data.accessTokenExpirationTimestampMs
+                      data.accessTokenExpirationTimestampMs,
+                      window.__soulstreamClientToken
                     );
                   }
                 }).catch(function() {});
@@ -132,7 +166,10 @@ class _SpotifyWebViewSignInScreenState
       var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
       XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
         try {
-          if (name && String(name).toLowerCase() === 'authorization') {
+          var lower = name ? String(name).toLowerCase() : '';
+          if (lower === 'client-token') {
+            saveClientToken(value);
+          } else if (lower === 'authorization') {
             checkAuthValue(value);
           }
         } catch (_) {}
@@ -158,7 +195,7 @@ class _SpotifyWebViewSignInScreenState
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(_mobileUserAgent)
+      ..setUserAgent(_desktopUserAgent)
       ..addJavaScriptChannel(
         'SoulStreamSpotify',
         onMessageReceived: _handleTokenMessage,
@@ -205,10 +242,15 @@ class _SpotifyWebViewSignInScreenState
       final int? expiryMs = rawExpiry is int
           ? rawExpiry
           : (rawExpiry is num ? rawExpiry.toInt() : null);
+      final clientToken = (decoded['clientToken'] as String?)?.trim();
 
       _done = true;
       await SpotifyCookieService.extractFromWebView(clearToken: false);
-      await SpotifyCookieService.saveAccessToken(token, expiryMs: expiryMs);
+      await SpotifyCookieService.saveAccessToken(
+        token,
+        expiryMs: expiryMs,
+        clientToken: clientToken,
+      );
       if (mounted) {
         Navigator.pop(context, true);
       }
@@ -246,22 +288,23 @@ class _SpotifyWebViewSignInScreenState
     if (_onOpenSpotify) {
       await _injectInterceptor();
     }
-    final spDc = await SpotifyCookieService.extractFromWebView(
-      clearToken: false,
-    );
+    await SpotifyCookieService.extractFromWebView(clearToken: false);
+    final token = await SpotifyCookieService.getValidAccessToken();
     if (!mounted) {
       return;
     }
     if (_done) {
       return;
     }
-    if (spDc != null) {
+    if (token != null && token.isNotEmpty) {
       _done = true;
       Navigator.pop(context, true);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Finish signing in to Spotify first.'),
+          content: Text(
+            'Waiting for Spotify Web Player session… wait a moment on open.spotify.com.',
+          ),
         ),
       );
     }
