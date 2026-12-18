@@ -135,7 +135,7 @@ class MainActivity : AudioServiceActivity() {
                 when (call.method) {
                     "getSpDcCookie" -> {
                         cookieManager.flush()
-                        val cookies = cookieManager.getCookie("https://spotify.com") ?: ""
+                        val cookies = listOf("https://open.spotify.com", "https://spotify.com", "https://accounts.spotify.com").joinToString(";") { cookieManager.getCookie(it) ?: "" }
                         val spDc = cookies.split(";")
                             .map { it.trim() }
                             .firstOrNull { it.startsWith("sp_dc=") }
