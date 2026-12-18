@@ -1105,13 +1105,12 @@ class _GlassNavDock extends StatelessWidget {
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
-        child: BackdropFilter(
-          enabled: LiquidGlassTreatment.backdropEnabled(
-            glass, performance: prefs.glassPerformance,
-          ),
-          filter: glass == LiquidGlassTreatment.glass
-              ? ImageFilter.blur(sigmaX: 6, sigmaY: 6)
-              : ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: LiquidGlassBackdrop(
+          treatment: glass,
+          performance: prefs.glassPerformance,
+          progressive: prefs.glassProgressiveBlur,
+          sigma: 6,
+          originalSigma: 10,
           child: Stack(
             fit: StackFit.passthrough,
             children: [
@@ -1126,7 +1125,6 @@ class _GlassNavDock extends StatelessWidget {
                   },
                   gradient: glass == LiquidGlassTreatment.glass
                       ? LiquidGlassTreatment.dockSurface(
-                          progressive: prefs.glassProgressiveBlur,
                           performance: prefs.glassPerformance,
                         )
                       : null,
