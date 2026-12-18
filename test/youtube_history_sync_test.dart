@@ -2,6 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/services/youtube_history_sync.dart';
 
 void main() {
+  test('only the documented success status can confirm a history request', () {
+    expect(YouTubeHistorySync.phaseForResponse(204), HistorySyncPhase.accepted);
+    for (final status in [200, 302, 400, 401, 403, 429, 500]) {
+      expect(YouTubeHistorySync.phaseForResponse(status), HistorySyncPhase.rejected);
+    }
+  });
+
   test('reports once after 30 seconds of observed playback', () {
     final gate = YouTubeListenGate();
     bool tick(int s) => gate.sample(key: 1, elapsed: Duration(seconds: s),

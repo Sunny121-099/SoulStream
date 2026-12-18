@@ -28,6 +28,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
   String _accountName = '';
   String _givenName = '';
   int _sessionChange = 0;
+  int _historyConsentRevision = 0;
   String _historySession = '';
   String _historyConsent = '';
   Future<void>? _loadFuture;
@@ -36,6 +37,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
   String get accountName => _accountName;
   String get cookie => _cookie;
   int get sessionRevision => _sessionChange;
+  int get historyConsentRevision => _historyConsentRevision;
   bool get historySyncEnabled => isSignedIn &&
       _historySession.isNotEmpty && _historyConsent == _historySession;
 
@@ -46,14 +48,21 @@ class YouTubeMusicAuth extends ChangeNotifier {
   Future<void> setHistorySyncEnabled(bool enabled) async {
     if (enabled && !isSignedIn) return;
     final revision = _sessionChange;
+    final consentRevision = ++_historyConsentRevision;
     final session = _historySession;
+    if (!enabled) {
+      _historyConsent = '';
+      notifyListeners();
+    }
     final prefs = await SharedPreferences.getInstance();
-    if (revision != _sessionChange) return;
+    if (revision != _sessionChange ||
+        consentRevision != _historyConsentRevision) return;
     final saved = enabled
         ? await prefs.setString(_historySyncKey, session)
         : await prefs.remove(_historySyncKey);
     if (!saved) throw StateError('Could not save history sync preference.');
-    if (revision != _sessionChange) return;
+    if (revision != _sessionChange ||
+        consentRevision != _historyConsentRevision) return;
     _historyConsent = enabled ? session : '';
     notifyListeners();
   }

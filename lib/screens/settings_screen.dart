@@ -17,6 +17,7 @@ import '../services/player_manager.dart';
 import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
+import '../services/youtube_history_sync.dart';
 import '../widgets/app_update_tile.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
@@ -2121,6 +2122,24 @@ class _RecommendationsSettingsPage extends StatelessWidget {
                   ? (value) => _runToggleAction(
                         context, () => youtube.setHistorySyncEnabled(value))
                   : null,
+            ),
+          if (youtube.historySyncEnabled)
+            ValueListenableBuilder<HistorySyncReport?>(
+              valueListenable: YouTubeHistorySync.latest,
+              builder: (context, report, _) {
+                final current = report != null &&
+                        report.session == youtube.sessionRevision &&
+                        report.consent == youtube.historyConsentRevision
+                    ? report : null;
+                final message = current?.phase.label ??
+                    'Waiting for 30 seconds of a YouTube Music listen.';
+                final code = current?.statusCode;
+                return ListTile(
+                  leading: const Icon(Icons.sync_rounded),
+                  title: const Text('Last history sync'),
+                  subtitle: Text(code == null ? message : '$message (HTTP $code)'),
+                );
+              },
             ),
           const ListeningContextSettings(),
           const LocalAdminTile(),

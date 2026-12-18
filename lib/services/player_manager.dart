@@ -629,14 +629,15 @@ class PlayerManager extends ChangeNotifier {
             !current.isLiveRadio && player.playing &&
             player.processingState == ProcessingState.ready) {
           final session = auth.sessionRevision;
+          final consent = auth.historyConsentRevision;
           final videoId = current.youtubeVideoId;
           if (_youtubeListenGate.sample(
-            key: (session, _playbackRequest, videoId),
+            key: (session, consent, _playbackRequest, videoId),
             elapsed: _youtubeListenClock.elapsed,
             position: position,
             speed: player.speed,
           )) {
-            unawaited(_youtubeHistorySync.submit(videoId, session));
+            unawaited(_youtubeHistorySync.submit(videoId, session, consent));
           }
         } else {
           _youtubeListenGate.clear();
