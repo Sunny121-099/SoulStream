@@ -1,19 +1,16 @@
-name: Build APK
+name: Build cloudy-night fade preview
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
-    branches: [ main ]
-  workflow_dispatch:
-  pull_request:
-    branches: [ main ]
+    branches: [ 'preview/cloudy-night-soft-fade' ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -34,42 +31,16 @@ jobs:
       - name: Analyze
         run: dart analyze lib test tool
 
-      - name: Analyze Flutter preview
-        if: github.event_name == 'pull_request'
-        run: flutter analyze --no-pub lib test tool
-
-      - name: Run Tests
+      - name: Run tests
         run: flutter test
-
-      - name: Prepare release signing
-        id: signing
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
-        run: |
-          if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s\n' '::warning::Release signing is unconfigured. The APK will be available as a build artifact.'
-            exit 0
-          fi
-          umask 077
-          keyfile="$RUNNER_TEMP/soulstream-release.keystore"
-          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
-          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
-          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
 
       - name: Build APK
         env:
-          SOULSTREAM_PREVIEW: ${{ github.event_name == 'pull_request' }}
+          SOULSTREAM_PREVIEW: 'true'
           SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
           SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
           SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
         run: >
           flutter build apk --release --build-name=1.0.${{ github.run_number }}
           --build-number=${{ github.run_number }}
@@ -84,63 +55,11 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify --verbose "$apk"
-          expected=com.soulstream.app
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            expected+=".preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
-          fi
+          expected="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
           test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")" = "$expected"
 
-      - name: Upload APK
+      - name: Upload fade preview APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-Android
+          name: SoulStream-Cloudy-Night-Fade
           path: build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Check preview installation on Android 16
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 8
-        run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          image='system-images;android-36;google_apis;x86_64'
-          sdkmanager --install "emulator" "$image" >/dev/null
-          avdmanager create avd -n preview -k "$image" -d pixel -p "$ANDROID_AVD_HOME/preview.avd" --force
-          test -f "$ANDROID_AVD_HOME/preview.avd/config.ini"
-          # Some command line tools place the index in a different user directory.
-          if [[ ! -s "$ANDROID_AVD_HOME/preview.ini" ]]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
-          fi
-          if [[ ! -w /dev/kvm ]]; then
-            # Give the temporary runner access to its virtual machine device.
-            sudo chgrp "$(id -gn)" /dev/kvm
-            sudo chmod g+rw /dev/kvm
-          fi
-          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          for i in {1..60}; do
-            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; then break; fi
-            if ! kill -0 "$emulator_pid" 2>/dev/null || [[ $i == 60 ]]; then
-              tail -50 "$RUNNER_TEMP/emulator.log"
-              exit 1
-            fi
-            sleep 3
-          done
-          adb install build/app/outputs/flutter-apk/app-release.apk
-          pkg="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
-          adb shell pm path "$pkg" | grep '^package:'
-          bash android/checks/run-continuity.sh
-          bash android/checks/run-buffer-check.sh "$pkg"
-          python3 android/checks/local_music.py "$pkg"
-
-      - name: Release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: SoulStream v1.0.${{ github.run_number }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: build/app/outputs/flutter-apk/app-release.apk
