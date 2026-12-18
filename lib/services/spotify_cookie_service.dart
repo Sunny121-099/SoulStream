@@ -67,48 +67,72 @@ class SpotifyCookieService {
     final spDc = await getSavedSpDc();
     if (spDc == null) return null;
 
-    final response = await http.get(
-      Uri.parse(
-        'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
-      ),
-      headers: {
-        'Cookie': 'sp_dc=$spDc',
-        'User-Agent':
-            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-        'Accept': 'application/json',
-      },
-    );
+    try {
+      final response = await http.get(
+        Uri.parse(
+          'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
+        ),
+        headers: {
+          'Cookie': 'sp_dc=$spDc',
+          'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+          'Accept': 'application/json',
+        },
+      );
 
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      if (data['isAnonymous'] == false && data['accessToken'] != null) {
-        final token = data['accessToken'] as String;
-        final expiry = data['accessTokenExpirationTimestampMs'] as int? ??
-            (DateTime.now().millisecondsSinceEpoch + 3600 * 1000);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['isAnonymous'] == false && data['accessToken'] != null) {
+          final token = data['accessToken'] as String;
+          final expiry = data['accessTokenExpirationTimestampMs'] as int? ??
+              (DateTime.now().millisecondsSinceEpoch + 3600 * 1000);
 
-        await prefs.setString(_accessTokenKey, token);
-        await prefs.setInt(_expiryKey, expiry);
-        return token;
+          await prefs.setString(_accessTokenKey, token);
+          await prefs.setInt(_expiryKey, expiry);
+          return token;
+        }
       }
-    }
+    } catch (_) {}
     return null;
   }
 
-  /// Example: Fetch user's Spotify playlists using the derived bearer token
+  /// Fetches the connected Spotify user's display name using the derived bearer token
+  static Future<String?> fetchUserProfileName() async {
+    final token = await getValidAccessToken();
+    if (token == null) return null;
+
+    try {
+      final res = await http.get(
+        Uri.parse('https://api.spotify.com/v1/me'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+
+      if (res.statusCode == 200) {
+        final json = jsonDecode(res.body) as Map<String, dynamic>;
+        final displayName = (json['display_name'] as String?)?.trim() ?? '';
+        return displayName.isNotEmpty ? displayName : 'Spotify account';
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Fetch user's Spotify playlists using the derived bearer token
   static Future<List<Map<String, dynamic>>> fetchUserPlaylists() async {
     final token = await getValidAccessToken();
     if (token == null) return [];
 
-    final res = await http.get(
-      Uri.parse('https://api.spotify.com/v1/me/playlists'),
-      headers: {'Authorization': 'Bearer $token'},
-    );
+    try {
+      final res = await http.get(
+        Uri.parse('https://api.spotify.com/v1/me/playlists'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
 
-    if (res.statusCode == 200) {
-      final json = jsonDecode(res.body) as Map<String, dynamic>;
-      final items = (json['items'] as List<dynamic>? ?? []);
-      return items.cast<Map<String, dynamic>>();
-    }
+      if (res.statusCode == 200) {
+        final json = jsonDecode(res.body) as Map<String, dynamic>;
+        final items = (json['items'] as List<dynamic>? ?? []);
+        return items.cast<Map<String, dynamic>>();
+      }
+    } catch (_) {}
     return [];
   }
 }
