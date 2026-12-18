@@ -74,18 +74,38 @@ class RecommendationFilter {
 
   /// Fall back to the music catalog if a radio mix has no eligible new songs.
   static Future<List<YouTubeVideoItem>> autoPlayCandidates({
+    Song? seed,
     required Future<List<YouTubeVideoItem>> Function() mix,
     required Future<List<YouTubeVideoItem>> Function() fallback,
     required bool Function(YouTubeVideoItem) isQueued,
   }) async {
     Future<List<YouTubeVideoItem>> load(
-      Future<List<YouTubeVideoItem>> Function() fetch,
-    ) async {
+      Future<List<YouTubeVideoItem>> Function() fetch, {
+      bool catalogFallback = false,
+    }) async {
       try {
         final seen = <String>{};
-        return filterVideos(await fetch())
+        final eligible = filterVideos(await fetch())
             .where((item) => !isQueued(item) && seen.add(item.videoId))
             .toList(growable: false);
+        if (seed == null) return eligible;
+        final seedLanguage = _languageHint('${seed.title} ${seed.album}');
+        final ranked = <(int, int, YouTubeVideoItem)>[];
+        for (var index = 0; index < eligible.length; index++) {
+          final item = eligible[index];
+          if (item.videoId == seed.youtubeVideoId) continue;
+          final language = _languageHint('${item.title} ${item.album}');
+          if (seedLanguage != null && language != null && seedLanguage != language) {
+            continue;
+          }
+          final affinity = _seedAffinity(seed, item);
+          // Search is not a related-music feed. Do not fill the queue with
+          // loosely matching results when song radio returns no usable picks.
+          if (catalogFallback && affinity == 0) continue;
+          ranked.add((affinity * 2 + (seedLanguage != null && seedLanguage == language ? 1 : 0), index, item));
+        }
+        ranked.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : b.$1.compareTo(a.$1));
+        return ranked.map((entry) => entry.$3).toList(growable: false);
       } catch (_) {
         return const [];
       }
@@ -93,7 +113,49 @@ class RecommendationFilter {
 
     final related = await load(mix);
     if (related.isNotEmpty) return related;
-    return load(fallback);
+    return load(fallback, catalogFallback: true);
+  }
+
+  static int _seedAffinity(Song seed, YouTubeVideoItem item) {
+    final sameArtist = (seed.artistId.isNotEmpty && seed.artistId == item.artistId) ||
+        _artistCredits(seed.artist).intersection(_artistCredits(item.channelTitle)).isNotEmpty;
+    final sameAlbumId = seed.albumId.isNotEmpty && seed.albumId == item.albumId;
+    return (sameArtist ? 2 : 0) + (sameAlbumId ? 3 : 0);
+  }
+
+  static Set<String> _artistCredits(String label) => label.toLowerCase()
+      .split(RegExp(r'\s*(?:[,;&]|\bfeat\.?\s+|\bft\.?\s+)\s*'))
+      .map((name) => name.replaceFirst(RegExp(r'\s*[-–]\s*topic$'), '').trim())
+      .where((name) => name.isNotEmpty &&
+          !const {'unknown', 'unknown artist', 'youtube music', 'various artists'}.contains(name))
+      .toSet();
+
+  static final _explicitLanguage = RegExp(
+    r'\b(bhojpuri|hindi|punjabi|malayalam|tamil|telugu|kannada|bengali|gujarati|marathi|spanish|korean|japanese|english)\b',
+    caseSensitive: false,
+  );
+  static const _scriptHints = <(String, int, int)>[
+    ('punjabi', 0x0a00, 0x0a7f),
+    ('gujarati', 0x0a80, 0x0aff),
+    ('tamil', 0x0b80, 0x0bff),
+    ('telugu', 0x0c00, 0x0c7f),
+    ('kannada', 0x0c80, 0x0cff),
+    ('malayalam', 0x0d00, 0x0d7f),
+    ('korean', 0xac00, 0xd7af),
+  ];
+
+  /// Only honor an unambiguous hint. Latin and Devanagari alone are not
+  /// language identifiers; using them as such would exclude unrelated languages.
+  static String? _languageHint(String metadata) {
+    final named = _explicitLanguage.allMatches(metadata)
+        .map((match) => match.group(1)!.toLowerCase()).toSet();
+    if (named.isNotEmpty) return named.length == 1 ? named.single : null;
+    final codes = metadata.runes.toList(growable: false);
+    final hints = {
+      for (final (language, from, to) in _scriptHints)
+        if (codes.any((code) => code >= from && code <= to)) language,
+    };
+    return hints.length == 1 ? hints.single : null;
   }
 
   static bool isEligibleSong(Song song) {

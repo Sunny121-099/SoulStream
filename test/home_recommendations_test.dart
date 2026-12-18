@@ -130,6 +130,45 @@ void main() {
     expect(picked.single.videoId, 'related');
   });
 
+  test('AutoPlay ranks close credits ahead of unrelated radio rows', () async {
+    final seed = _item('seed', 'Rishi Roy, Dabzee', title: 'NISHANI').toSong();
+    final picks = await RecommendationFilter.autoPlayCandidates(
+      seed: seed,
+      mix: () async => [
+        _item('other', 'Khesari Lal Yadav', title: 'Maai'),
+        _item('closer', 'Dabzee - Topic'),
+      ],
+      fallback: () async => [],
+      isQueued: (_) => false,
+    );
+    expect(picks.map((item) => item.videoId), ['closer', 'other']);
+  });
+
+  test('AutoPlay skips contradictory language and unrelated search fallback', () async {
+    final seed = _item('seed', 'Dabzee', title: 'Nishani (Malayalam)').toSong();
+    final other = _item('other', 'Khesari Lal Yadav', title: 'Maai (Bhojpuri)');
+    final picks = await RecommendationFilter.autoPlayCandidates(
+      seed: seed,
+      mix: () async => [other],
+      fallback: () async => [
+        _item('generic', 'Random channel'),
+        _item('same', 'Dabzee - Topic'),
+      ],
+      isQueued: (_) => false,
+    );
+    expect(picks.single.videoId, 'same');
+
+    final bhojpuriSeed = _item('bhojpuri', 'Khesari Lal Yadav',
+        title: 'Maai (Bhojpuri)').toSong();
+    final sameLanguage = await RecommendationFilter.autoPlayCandidates(
+      seed: bhojpuriSeed,
+      mix: () async => [_item('bhojpuri-related', 'Pawan Singh', title: 'A song (Bhojpuri)')],
+      fallback: () async => [],
+      isQueued: (_) => false,
+    );
+    expect(sameLanguage.single.videoId, 'bhojpuri-related');
+  });
+
   test('Interleaves sources, prioritizes new songs and removes duplicates', () {
     final tracks = homeRecommendations([
       [
@@ -326,7 +365,16 @@ void main() {
     await tester.tap(find.text('Play all'));
     expect(current, songs[18]);
     expect(queue, songs.skip(18).toList());
-    await tester.tap(find.byTooltip('More options for Song 18'));
+    final singleMixSong = find.text('Song 19');
+    await tester.ensureVisible(singleMixSong);
+    await tester.pumpAndSettle();
+    await tester.tap(singleMixSong);
+    expect(current, songs[19]);
+    expect(queue, [songs[19]]);
+    final more = find.byTooltip('More options for Song 18');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
     expect(menu, songs[18]);
     expect(tester.takeException(), isNull);
   });

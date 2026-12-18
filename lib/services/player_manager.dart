@@ -122,12 +122,15 @@ class PlayerManager extends ChangeNotifier {
   bool _recordedCurrentTrack = false;
   bool _extendMix = true;
   bool get autoPlayMix => _extendMix;
+  int _autoPlayGeneration = 0;
   int? _autoPlayLoadingRequest;
   Future<void>? _autoPlayPending;
   int? _autoPlayRetriedRequest;
   int? _autoPlayWaitingAtEnd;
   bool get isFindingAutoPlay => _autoPlayLoadingRequest == _playbackRequest;
   bool get hasUpcomingSongs => _currentIndex + 1 < _queue.length;
+  bool get upcomingIsAutoPlay => hasUpcomingSongs &&
+      _queue.skip(_currentIndex + 1).every(_autoPlayTracks.contains);
   bool get canSkipToNext => _queue.isNotEmpty &&
       (hasUpcomingSongs || (_isShuffling && _queue.length > 1) ||
        _loopMode == LoopModeOption.all);
@@ -145,6 +148,12 @@ class PlayerManager extends ChangeNotifier {
   void setAutoPlayMix(bool enabled) {
     if (_extendMix == enabled) return;
     _extendMix = enabled;
+    // A rapid off/on must start a new request and never revive the old picks.
+    _autoPlayGeneration++;
+    _autoPlayLoadingRequest = null;
+    _autoPlayPending = null;
+    _autoPlayRetriedRequest = null;
+    if (!enabled) _removeAutoPlayTracks();
     final seed = _currentSong;
     if (_extendMix && seed != null && seed.isYouTubeMusic) {
       unawaited(_appendUpNextMix(_playbackRequest, seed));
@@ -162,6 +171,22 @@ class PlayerManager extends ChangeNotifier {
   }
 
   List<Song> _queue = [];
+  final Set<Song> _autoPlayTracks = Set<Song>.identity();
+
+  void _removeAutoPlayTracks() {
+    for (var i = _queue.length - 1; i >= 0; i--) {
+      if (i == _currentIndex || !_autoPlayTracks.contains(_queue[i])) continue;
+      final removed = _queue.removeAt(i);
+      _autoPlayTracks.remove(removed);
+      _playedOrder.removeWhere((item) => identical(item, removed));
+      if (i < _currentIndex) _currentIndex--;
+    }
+    // The playing item is now user-visible playback, not a future suggestion.
+    _autoPlayTracks.clear();
+  }
+
+  Song _manualItem(Song song) =>
+      _autoPlayTracks.contains(song) ? Song.fromJson(song.toJson()) : song;
   List<Song> get queue => List.unmodifiable(_queue);
   PlaybackOrigin? _origin;
   PlaybackOrigin? get origin => _origin;
@@ -968,7 +993,9 @@ class PlayerManager extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _fadeOutOnPause = prefs.getBool(_fadeOutKey) ?? false;
+      if (_autoPlayGeneration == 0) {
         _extendMix = prefs.getBool(_autoPlayPrefKey) ?? true;
+      }
       _skipSilence = prefs.getBool(_skipKey) ?? false;
       _playbackSpeed = (prefs.getDouble(_speedKey) ?? 1.0).clamp(0.5, 2.0);
 
@@ -989,10 +1016,17 @@ class PlayerManager extends ChangeNotifier {
             _position.value = _resumePosition!;
             final savedQueue = data['queue'];
             if (savedQueue is List) {
-              for (final item in savedQueue.whereType<Map<String, dynamic>>()) {
+              final savedAuto = data['autoPlayIndexes'];
+              final autoIndexes = savedAuto is List
+                  ? savedAuto.whereType<int>().toSet()
+                  : <int>{};
+              for (var index = 0; index < savedQueue.length; index++) {
                 try {
-                  final restored = Song.fromJson(item);
-                  if (AiCatalogPolicy.allowsSong(restored)) _queue.add(restored);
+                  final restored = Song.fromJson(savedQueue[index]);
+                  if (AiCatalogPolicy.allowsSong(restored)) {
+                    _queue.add(restored);
+                    if (autoIndexes.contains(index)) _autoPlayTracks.add(restored);
+                  }
                 } catch (_) {}
               }
             }
@@ -1009,11 +1043,16 @@ class PlayerManager extends ChangeNotifier {
                 if (savedQueue is List && index >= 0 && index < savedQueue.length &&
                     savedQueue[index] is Map<String, dynamic>) {
                   final prior = Song.fromJson(savedQueue[index] as Map<String, dynamic>);
-                  if (AiCatalogPolicy.allowsSong(prior)) _playedOrder.add(prior);
+                  if (AiCatalogPolicy.allowsSong(prior)) {
+                    final restoredIndex =
+                        _queue.indexWhere((item) => _matchesSong(item, prior));
+                    if (restoredIndex >= 0) _playedOrder.add(_queue[restoredIndex]);
+                  }
                 }
               }
             }
 
+            if (!_extendMix) _removeAutoPlayTracks();
             notifyListeners();
           }
         } catch (_) {}
@@ -1147,6 +1186,10 @@ class PlayerManager extends ChangeNotifier {
       'duration': _duration.inMilliseconds,
       'queue': _queue.map((track) => track.toJson()).toList(),
       'queueTitle': _queueTitle,
+      'autoPlayIndexes': [
+        for (var index = 0; index < _queue.length; index++)
+          if (_autoPlayTracks.contains(_queue[index])) index,
+      ],
       'playedOrder': _playedOrder.map(_queue.indexOf).where((i) => i >= 0).toList(),
       if (_origin != null) 'origin': _origin!.toJson(),
       'extendMix': _extendMix,
@@ -1369,7 +1412,7 @@ class PlayerManager extends ChangeNotifier {
       return;
     }
     final insertIdx = (_currentIndex + 1).clamp(0, _queue.length);
-    _queue.insert(insertIdx, song);
+    _queue.insert(insertIdx, _manualItem(song));
     unawaited(_savePlayback());
     notifyListeners();
   }
@@ -1380,7 +1423,7 @@ class PlayerManager extends ChangeNotifier {
       playSong(song);
       return;
     }
-    _queue.add(song);
+    _queue.add(_manualItem(song));
     unawaited(_savePlayback());
     notifyListeners();
   }
@@ -1404,7 +1447,7 @@ class PlayerManager extends ChangeNotifier {
     if (index < 0 || index >= _queue.length) return;
     _cancelCrossfade();
     final removedCurrent = index == _currentIndex;
-    _queue.removeAt(index);
+    _autoPlayTracks.remove(_queue.removeAt(index));
     if (index < _currentIndex) {
       _currentIndex--;
     } else if (removedCurrent) {
@@ -1686,7 +1729,10 @@ class PlayerManager extends ChangeNotifier {
       }
       for (final candidate in result.items) {
         if (isSafeAudioVersionMatch(next, candidate)) {
-          _queue[nextIndex] = candidate.toSong();
+          final replacement = candidate.toSong();
+          final wasAutomatic = _autoPlayTracks.remove(_queue[nextIndex]);
+          _queue[nextIndex] = replacement;
+          if (wasAutomatic) _autoPlayTracks.add(replacement);
           if (!_dataSaverMode) {
             unawaited(_youtube.warmPreviewStream(
               candidate.videoId,
@@ -1838,6 +1884,7 @@ class PlayerManager extends ChangeNotifier {
     }
     _playWhenReady = startPlaying;
     if (!sameQueue) {
+      _autoPlayTracks.clear();
       _playedOrder.clear();
    
       _origin = origin ?? (_extendMix ? PlaybackOrigin(OriginType.mix, song.id) : null);
@@ -2170,8 +2217,11 @@ class PlayerManager extends ChangeNotifier {
       return _autoPlayPending ?? Future.value();
     }
     _autoPlayLoadingRequest = request;
-    final pending = _fetchAndAppendUpNext(request, seed).whenComplete(() {
-      if (_autoPlayLoadingRequest != request) return;
+    final generation = _autoPlayGeneration;
+    final pending =
+        _fetchAndAppendUpNext(request, generation, seed).whenComplete(() {
+      if (_autoPlayLoadingRequest != request ||
+          generation != _autoPlayGeneration) return;
       _autoPlayLoadingRequest = null;
       _autoPlayPending = null;
       if (request == _playbackRequest) notifyListeners();
@@ -2189,21 +2239,30 @@ class PlayerManager extends ChangeNotifier {
             (existing.youtubeVideoId == item.videoId || existing.id == item.videoId)));
   }
 
-  Future<void> _fetchAndAppendUpNext(int request, Song seed) async {
-    final artist = seed.artist.split(',').first.trim();
+  Future<void> _fetchAndAppendUpNext(
+      int request, int generation, Song seed) async {
+    bool current() => _extendMix &&
+        request == _playbackRequest &&
+        generation == _autoPlayGeneration;
+    final artist = seed.artist.split(RegExp(r'[,;&]')).first.trim();
     final picks = await RecommendationFilter.autoPlayCandidates(
+      seed: seed,
       mix: () => _youtube.fetchUpNextMix(seed.youtubeVideoId),
       fallback: () async {
-        if (!_extendMix || request != _playbackRequest) return const [];
-        return (await _youtube.searchCatalog(artist.isEmpty ? seed.title : artist)).items;
+        if (!current() || artist.isEmpty || artist == 'YouTube Music') {
+          return const [];
+        }
+        return (await _youtube.searchCatalog(artist)).items;
       },
       isQueued: _isQueuedAutoPlayItem,
     );
-    if (!_extendMix || request != _playbackRequest) return;
+    if (!current()) return;
     var added = false;
     for (final item in picks.take(12)) {
       if (!_isQueuedAutoPlayItem(item)) {
-        _queue.add(item.toSong());
+        final next = item.toSong();
+        _queue.add(next);
+        _autoPlayTracks.add(next);
         added = true;
       }
     }
@@ -2419,6 +2478,7 @@ class PlayerManager extends ChangeNotifier {
       _currentSong = null;
       artwork.select(null);
       _queue = [];
+      _autoPlayTracks.clear();
       _playedOrder.clear();
       _origin = null;
       _currentIndex = -1;

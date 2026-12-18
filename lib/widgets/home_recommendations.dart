@@ -243,8 +243,10 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
           _MixRows(
             key: ValueKey((_mood, widget.refreshCount, mix.length)),
             tracks: mix,
-            onTap: (song) => widget.onPlay(song, mix, title,
-                PlaybackOrigin(OriginType.mix, mix.first.id)),
+            // Tapping one recommendation starts a radio seed. Only Play all
+            // explicitly queues this whole discovery shelf.
+            onTap: (song) => widget.onPlay(song, [song], title,
+                PlaybackOrigin(OriginType.mix, song.id)),
             onMore: widget.onMore,
           ),
         ],

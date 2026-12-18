@@ -396,7 +396,9 @@ class _PlayerScreenState extends State<PlayerScreen>
               const Text('Continue Playing', maxLines: 1,
                 overflow: TextOverflow.ellipsis, style: TextStyle(
                   fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white)),
-              Text(hasUpcoming ? player.queueTitle :
+              Text(hasUpcoming
+                  ? (player.upcomingIsAutoPlay ? 'From AutoPlay' : player.queueTitle)
+                  :
                   player.isFindingAutoPlay && autoPlayAvailable && player.autoPlayMix
                       ? 'Finding similar songs…' : 'Queue is empty',
                 maxLines: 1, overflow: TextOverflow.ellipsis,

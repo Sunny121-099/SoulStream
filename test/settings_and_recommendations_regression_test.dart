@@ -225,17 +225,21 @@ void main() {
         'legacy last_played_song_v1 with extendMix:false without autoplay_mix_enabled_v1 keeps AutoPlay ON',
         () async {
       registerPlatformMocks();
+      Song song(String id) => Song(
+        id: id,
+        title: id,
+        artist: 'SoulStream Artist',
+        album: 'Legacy Album',
+        imageUrl: '',
+        audioUrl: 'https://example.test/$id.mp3',
+        duration: const Duration(minutes: 3),
+      );
       SharedPreferences.setMockInitialValues(<String, Object>{
         'last_played_song_v1': jsonEncode(<String, dynamic>{
-          'song': const Song(
-            id: 'legacy_track_1',
-            title: 'Legacy Track',
-            artist: 'SoulStream Artist',
-            album: 'Legacy Album',
-            imageUrl: '',
-            audioUrl: 'https://example.test/legacy.mp3',
-            duration: Duration(minutes: 3),
-          ).toJson(),
+          'song': song('legacy_track_1').toJson(),
+          'queue': ['legacy_track_1', 'generated', 'manual']
+              .map((id) => song(id).toJson()).toList(),
+          'autoPlayIndexes': [1],
           'extendMix': false,
         }),
       });
@@ -247,6 +251,16 @@ void main() {
       expect(player.autoPlayMix, isTrue);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getBool('autoplay_mix_enabled_v1'), isNull);
+      expect(player.queue.map((song) => song.id),
+          ['legacy_track_1', 'generated', 'manual']);
+      final current = player.currentSong;
+      player.setAutoPlayMix(false);
+      expect(player.currentSong, same(current));
+      expect(player.currentIndex, 0);
+      expect(player.queue.map((song) => song.id), ['legacy_track_1', 'manual']);
+      player.setAutoPlayMix(true);
+      expect(player.queue.map((song) => song.id), ['legacy_track_1', 'manual']);
+      await Future<void>.delayed(Duration.zero);
     });
 
     test('fresh SharedPreferences defaults autoPlayMix to true', () async {
