@@ -41,10 +41,8 @@ class _GlassLensBackdropState extends State<GlassLensBackdrop> {
       if (!mounted) return;
       _clearShader = program.fragmentShader()..setFloat(2, 0);
       _frostedShader = program.fragmentShader()..setFloat(2, 1);
-      final clear = ui.ImageFilter.shader(_clearShader!,
-          filterQuality: ui.FilterQuality.low);
-      final frosted = ui.ImageFilter.shader(_frostedShader!,
-          filterQuality: ui.FilterQuality.low);
+      final clear = ui.ImageFilter.shader(_clearShader!);
+      final frosted = ui.ImageFilter.shader(_frostedShader!);
       setState(() {
         _clearFilter = clear;
         _frostedFilter = frosted;
