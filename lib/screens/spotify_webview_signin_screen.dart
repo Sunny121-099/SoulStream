@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,8 +6,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/spotify_cookie_service.dart';
 
-/// In-app WebView sign-in to Spotify that captures both the `sp_dc` cookie and
-/// Spotify's own live `accessToken` directly from `open.spotify.com`.
+/// In-app WebView sign-in to Spotify that captures the `sp_dc` cookie,
+/// Spotify's own live `accessToken`, and profile/playlist metadata directly
+/// from `open.spotify.com`.
 class SpotifyWebViewSignInScreen extends StatefulWidget {
   const SpotifyWebViewSignInScreen({super.key, this.initialUrl});
 
@@ -34,25 +36,127 @@ class _SpotifyWebViewSignInScreenState
     }
   }
 
+  function postMessagePayload(extra) {
+    try {
+      if (!window.SoulStreamSpotify) return;
+      var payload = {};
+      if (typeof window.__soulstreamToken === 'string' && window.__soulstreamToken.length > 20) {
+        payload.token = window.__soulstreamToken;
+      }
+      if (typeof window.__soulstreamExpiry === 'number' && window.__soulstreamExpiry > 0) {
+        payload.expiry = window.__soulstreamExpiry;
+      }
+      if (typeof window.__soulstreamClientToken === 'string' && window.__soulstreamClientToken.trim().length > 0) {
+        payload.clientToken = window.__soulstreamClientToken.trim();
+      }
+      if (typeof window.__soulstreamProfileName === 'string' && window.__soulstreamProfileName.trim().length > 0) {
+        payload.profileName = window.__soulstreamProfileName.trim();
+      }
+      if (Array.isArray(window.__soulstreamPlaylists) && window.__soulstreamPlaylists.length > 0) {
+        payload.playlists = window.__soulstreamPlaylists;
+      }
+      if (extra && typeof extra === 'object') {
+        var keys = Object.keys(extra);
+        for (var i = 0; i < keys.length; i++) {
+          payload[keys[i]] = extra[keys[i]];
+        }
+      }
+      if (payload.token || payload.profileName || (payload.playlists && payload.playlists.length > 0)) {
+        window.SoulStreamSpotify.postMessage(JSON.stringify(payload));
+      }
+    } catch (_) {}
+  }
+
   function postToken(raw, expiry, clientToken) {
     try {
       if (clientToken) {
         saveClientToken(clientToken);
       }
-      if (!window.SoulStreamSpotify || typeof raw !== 'string') return;
+      if (typeof raw !== 'string') return;
       var cleaned = raw.replace(/^Bearer\s+/i, '').trim();
       if (cleaned.length > 20) {
-        var payload = { token: cleaned };
+        window.__soulstreamToken = cleaned;
         if (typeof expiry === 'number' && expiry > 0) {
-          payload.expiry = expiry;
+          window.__soulstreamExpiry = expiry;
         }
-        var ct = clientToken || window.__soulstreamClientToken;
-        if (typeof ct === 'string' && ct.trim().length > 0) {
-          payload.clientToken = ct.trim();
-        }
-        window.SoulStreamSpotify.postMessage(JSON.stringify(payload));
+        postMessagePayload();
       }
     } catch (_) {}
+  }
+
+  function extractProfileAndPlaylists(data) {
+    if (!data || typeof data !== 'object') return;
+    var changed = false;
+
+    try {
+      var profileName =
+        (data.data && data.data.me && data.data.me.profile && data.data.me.profile.name) ||
+        (data.me && data.me.profile && data.me.profile.name) ||
+        data.display_name ||
+        data.username ||
+        null;
+      if (typeof profileName === 'string' && profileName.trim().length > 0) {
+        var trimmed = profileName.trim();
+        if (window.__soulstreamProfileName !== trimmed) {
+          window.__soulstreamProfileName = trimmed;
+          changed = true;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      var rawItems = [];
+      if (data.data && data.data.me && data.data.me.libraryV3 && Array.isArray(data.data.me.libraryV3.items)) {
+        rawItems = data.data.me.libraryV3.items;
+      } else if (Array.isArray(data.items)) {
+        rawItems = data.items;
+      }
+
+      if (rawItems.length > 0) {
+        var found = Array.isArray(window.__soulstreamPlaylists) ? window.__soulstreamPlaylists.slice() : [];
+        var seen = {};
+        for (var s = 0; s < found.length; s++) {
+          if (found[s] && found[s].uri) seen[found[s].uri] = true;
+        }
+
+        for (var i = 0; i < rawItems.length; i++) {
+          var entry = rawItems[i];
+          if (!entry || typeof entry !== 'object') continue;
+          var itemData = (entry.item && entry.item.data) || (entry.itemV2 && entry.itemV2.data) || entry;
+          var uri = (itemData && itemData.uri) || entry.uri || '';
+          if (typeof uri === 'string' && uri.indexOf('spotify:playlist:') === 0 && !seen[uri]) {
+            var name = (itemData && itemData.name) || entry.name || '';
+            if (typeof name === 'string' && name.trim().length > 0) {
+              var id = uri.replace('spotify:playlist:', '');
+              var imageUrl = '';
+              try {
+                if (itemData.images && Array.isArray(itemData.images.items) && itemData.images.items[0] && Array.isArray(itemData.images.items[0].sources) && itemData.images.items[0].sources[0]) {
+                  imageUrl = itemData.images.items[0].sources[0].url || '';
+                } else if (Array.isArray(itemData.images) && itemData.images[0] && itemData.images[0].url) {
+                  imageUrl = itemData.images[0].url || '';
+                }
+              } catch (_) {}
+              found.push({
+                id: id,
+                uri: uri,
+                name: name.trim(),
+                images: imageUrl ? [{ url: imageUrl }] : []
+              });
+              seen[uri] = true;
+              changed = true;
+            }
+          }
+        }
+
+        if (changed && found.length > 0) {
+          window.__soulstreamPlaylists = found;
+        }
+      }
+    } catch (_) {}
+
+    if (changed) {
+      postMessagePayload();
+    }
   }
 
   function checkAuthValue(val) {
@@ -140,7 +244,9 @@ class _SpotifyWebViewSignInScreenState
         var promise = origFetch.apply(this, arguments);
         if (
           reqUrl.indexOf('/api/token') !== -1 ||
-          reqUrl.indexOf('/get_access_token') !== -1
+          reqUrl.indexOf('/get_access_token') !== -1 ||
+          reqUrl.indexOf('api-partner.spotify.com') !== -1 ||
+          reqUrl.indexOf('open.spotify.com') !== -1
         ) {
           promise.then(function(response) {
             try {
@@ -153,6 +259,7 @@ class _SpotifyWebViewSignInScreenState
                       window.__soulstreamClientToken
                     );
                   }
+                  extractProfileAndPlaylists(data);
                 }).catch(function() {});
               }
             } catch (_) {}
@@ -183,8 +290,10 @@ class _SpotifyWebViewSignInScreenState
 ''';
 
   late final WebViewController _controller;
+  Timer? _finishTimer;
   bool _loading = true;
   bool _done = false;
+  bool _tokenCaptured = false;
   bool _onOpenSpotify = false;
 
   @override
@@ -225,6 +334,23 @@ class _SpotifyWebViewSignInScreenState
       ..loadRequest(startUri);
   }
 
+  @override
+  void dispose() {
+    _finishTimer?.cancel();
+    super.dispose();
+  }
+
+  void _completeSignIn() {
+    if (_done) {
+      return;
+    }
+    _done = true;
+    _finishTimer?.cancel();
+    if (mounted) {
+      Navigator.pop(context, true);
+    }
+  }
+
   Future<void> _handleTokenMessage(JavaScriptMessage message) async {
     if (_done) {
       return;
@@ -234,25 +360,50 @@ class _SpotifyWebViewSignInScreenState
       if (decoded is! Map<String, dynamic>) {
         return;
       }
-      final token = (decoded['token'] as String?)?.trim() ?? '';
-      if (token.length <= 20) {
-        return;
-      }
-      final rawExpiry = decoded['expiry'];
-      final int? expiryMs = rawExpiry is int
-          ? rawExpiry
-          : (rawExpiry is num ? rawExpiry.toInt() : null);
-      final clientToken = (decoded['clientToken'] as String?)?.trim();
 
-      _done = true;
-      await SpotifyCookieService.extractFromWebView(clearToken: false);
-      await SpotifyCookieService.saveAccessToken(
-        token,
-        expiryMs: expiryMs,
-        clientToken: clientToken,
-      );
-      if (mounted) {
-        Navigator.pop(context, true);
+      final profileName = (decoded['profileName'] as String?)?.trim();
+      final hasProfile = profileName != null && profileName.isNotEmpty;
+      if (hasProfile) {
+        await SpotifyCookieService.saveCapturedProfile(profileName);
+      }
+
+      final rawPlaylists = decoded['playlists'];
+      if (rawPlaylists is List) {
+        final playlists = rawPlaylists
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        if (playlists.isNotEmpty) {
+          await SpotifyCookieService.saveCapturedPlaylists(playlists);
+        }
+      }
+
+      final token = (decoded['token'] as String?)?.trim() ?? '';
+      if (token.length > 20) {
+        final rawExpiry = decoded['expiry'];
+        final int? expiryMs = rawExpiry is int
+            ? rawExpiry
+            : (rawExpiry is num ? rawExpiry.toInt() : null);
+        final clientToken = (decoded['clientToken'] as String?)?.trim();
+
+        if (!_tokenCaptured) {
+          _tokenCaptured = true;
+          await SpotifyCookieService.extractFromWebView(clearToken: false);
+          await SpotifyCookieService.saveAccessToken(
+            token,
+            expiryMs: expiryMs,
+            clientToken: clientToken,
+          );
+          _finishTimer?.cancel();
+          _finishTimer = Timer(
+            const Duration(milliseconds: 1500),
+            _completeSignIn,
+          );
+        }
+      }
+
+      if (_tokenCaptured && hasProfile) {
+        _completeSignIn();
       }
     } catch (_) {}
   }
@@ -297,8 +448,7 @@ class _SpotifyWebViewSignInScreenState
       return;
     }
     if (token != null && token.isNotEmpty) {
-      _done = true;
-      Navigator.pop(context, true);
+      _completeSignIn();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
