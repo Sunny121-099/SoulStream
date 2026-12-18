@@ -284,13 +284,12 @@ class _WaveTrack extends CustomPainter {
     final center = size.height / 2;
     final end = size.width * progress.clamp(0.0, 1.0);
     final loaded = size.width * buffered.clamp(0.0, 1.0);
-    const railRadius = thickness / 2;
     final radius =
-        railRadius + 1.45 * Curves.easeOutCubic.transform(press.value);
+        thickness / 2 + 1.45 * Curves.easeOutCubic.transform(press.value);
     final top = center - radius;
     final bottom = center + radius;
     final paint = Paint();
-    void bar(double width, Color color, {double radius = railRadius}) {
+    void bar(double width, Color color) {
       if (width <= 0) return;
       canvas.drawRRect(
         RRect.fromLTRBR(0, center - radius, width, center + radius,
@@ -299,14 +298,14 @@ class _WaveTrack extends CustomPainter {
       );
     }
 
-    // Upcoming and buffered audio remain on a flat, fixed rail. Only the
-    // played portion gets waveform motion or expands on press.
+    // Upcoming and buffered audio get no playback waves. The rail still
+    // swells uniformly as touch feedback when the listener presses it.
     bar(size.width, Colors.white24);
     if (loaded > end) bar(loaded, Colors.white38);
     final phaseAngle = phase.value * 2 * math.pi;
     if (end <= 0) return;
     if (end <= radius * 2) {
-      bar(end, accent, radius: radius);
+      bar(end, accent);
       return;
     }
     final strength =
@@ -338,7 +337,7 @@ class _WaveTrack extends CustomPainter {
       ribbon(56, 1, 10.0, 0, accent.withValues(alpha: .60));
     }
     // The solid core covers the ribbon closures at the playhead.
-    bar(end, accent, radius: radius);
+    bar(end, accent);
   }
 
   @override
