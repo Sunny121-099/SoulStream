@@ -9,6 +9,8 @@ class SpotifyCookieService {
   static const _accessTokenKey = 'spotify_web_access_token';
   static const _clientTokenKey = 'spotify_web_client_token';
   static const _expiryKey = 'spotify_web_token_expiry';
+  static const _profileNameKey = 'spotify_cached_profile_name';
+  static const _playlistsKey = 'spotify_cached_playlists_json';
   static String? lastError;
 
   /// Extracts `sp_dc` from Android WebView CookieManager after login
@@ -69,6 +71,29 @@ class SpotifyCookieService {
     lastError = null;
   }
 
+  /// Saves a captured Spotify profile display name from WebView or API.
+  static Future<void> saveCapturedProfile(String? name) async {
+    final cleaned = name?.trim() ?? '';
+    if (cleaned.isEmpty) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_profileNameKey, cleaned);
+    lastError = null;
+  }
+
+  /// Saves captured Spotify playlists from WebView or API.
+  static Future<void> saveCapturedPlaylists(
+    List<Map<String, dynamic>> playlists,
+  ) async {
+    if (playlists.isEmpty) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_playlistsKey, jsonEncode(playlists));
+    lastError = null;
+  }
+
   static Future<String?> getSavedSpDc() async {
     final prefs = await SharedPreferences.getInstance();
     final val = prefs.getString(_prefKey);
@@ -87,6 +112,8 @@ class SpotifyCookieService {
     await prefs.remove(_accessTokenKey);
     await prefs.remove(_clientTokenKey);
     await prefs.remove(_expiryKey);
+    await prefs.remove(_profileNameKey);
+    await prefs.remove(_playlistsKey);
     lastError = null;
     try {
       await _channel.invokeMethod('clearSpotifyCookies');
@@ -152,6 +179,8 @@ class SpotifyCookieService {
       return null;
     }
 
+    final prefs = await SharedPreferences.getInstance();
+    final cachedName = prefs.getString(_profileNameKey)?.trim() ?? '';
     final clientToken = await getSavedClientToken();
     final headers = <String, String>{
       'Authorization': 'Bearer $token',
@@ -170,14 +199,19 @@ class SpotifyCookieService {
       if (res.statusCode == 200) {
         final json = jsonDecode(res.body) as Map<String, dynamic>;
         final displayName = (json['display_name'] as String?)?.trim() ?? '';
+        if (displayName.isNotEmpty) {
+          await saveCapturedProfile(displayName);
+          return displayName;
+        }
         lastError = null;
-        return displayName.isNotEmpty ? displayName : 'Spotify account';
+        return cachedName.isNotEmpty ? cachedName : 'Spotify account';
       }
-      lastError = 'Spotify API returned HTTP ${res.statusCode}.';
-    } catch (_) {
-      lastError = 'Spotify API request failed.';
-    }
-    return null;
+    } catch (_) {}
+
+    // Fall back to cached profile name (or generic connected label) when
+    // api.spotify.com returns 429 or fails with a valid Web Player token.
+    lastError = null;
+    return cachedName.isNotEmpty ? cachedName : 'Spotify account';
   }
 
   /// Fetch user's Spotify playlists using the derived bearer token
@@ -204,14 +238,28 @@ class SpotifyCookieService {
 
       if (res.statusCode == 200) {
         final json = jsonDecode(res.body) as Map<String, dynamic>;
-        final items = (json['items'] as List<dynamic>? ?? []);
+        final items = (json['items'] as List<dynamic>? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        await saveCapturedPlaylists(items);
         lastError = null;
-        return items.cast<Map<String, dynamic>>();
+        return items;
       }
-      lastError = 'Spotify API returned HTTP ${res.statusCode}.';
-    } catch (_) {
-      lastError = 'Spotify API request failed.';
-    }
+    } catch (_) {}
+
+    // Fall back to cached playlists captured from open.spotify.com
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_playlistsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        lastError = null;
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
     return [];
   }
 }
