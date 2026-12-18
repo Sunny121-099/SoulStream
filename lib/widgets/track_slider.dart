@@ -284,53 +284,36 @@ class _WaveTrack extends CustomPainter {
     final center = size.height / 2;
     final end = size.width * progress.clamp(0.0, 1.0);
     final loaded = size.width * buffered.clamp(0.0, 1.0);
+    const railRadius = thickness / 2;
     final radius =
-        thickness / 2 + 1.45 * Curves.easeOutCubic.transform(press.value);
+        railRadius + 1.45 * Curves.easeOutCubic.transform(press.value);
     final top = center - radius;
     final bottom = center + radius;
     final paint = Paint();
-    void bar(double width, Color color) {
+    void bar(double width, Color color, {double radius = railRadius}) {
       if (width <= 0) return;
       canvas.drawRRect(
-        RRect.fromLTRBR(0, top, width, bottom, Radius.circular(radius)),
+        RRect.fromLTRBR(0, center - radius, width, center + radius,
+            Radius.circular(radius)),
         paint..color = color,
       );
     }
 
+    // Upcoming and buffered audio remain on a flat, fixed rail. Only the
+    // played portion gets waveform motion or expands on press.
     bar(size.width, Colors.white24);
     if (loaded > end) bar(loaded, Colors.white38);
     final phaseAngle = phase.value * 2 * math.pi;
-    final tail = end + radius;
-    if (size.width > tail + radius) {
-      final shadow = Path()..moveTo(tail, top);
-      _edge(shadow, tail, size.width - radius, top, (x) {
-        final t = (x - tail) / (size.width - tail);
-        final envelope = math.sin(math.pi * t);
-        return -5.2 *
-            envelope *
-            envelope *
-            _taper(x - tail) *
-            _taper(size.width - x - radius) *
-            (.6 + .4 * math.sin(x * math.pi / 26 - phaseAngle));
-      });
-      canvas.drawPath(
-          shadow..close(), paint..color = Colors.white.withValues(alpha: .16));
-      canvas.save();
-      canvas.translate(0, center * 2);
-      canvas.scale(1, -1);
-      canvas.drawPath(shadow, paint);
-      canvas.restore();
-    }
     if (end <= 0) return;
     if (end <= radius * 2) {
-      bar(end, accent);
+      bar(end, accent, radius: radius);
       return;
     }
     final strength =
         wave ? .86 + (readPulse?.call() ?? 0).clamp(0.0, 1.0) * .55 : .55;
     final soft = Color.lerp(accent, Colors.white, .42)!;
     final pastel = Color.lerp(accent, const Color(0xFFFFD6DE), .55)!;
-    // Integer cycles per phase keep the ribbons and shadow continuous at wrap.
+    // Integer cycles per phase keep the ribbons continuous at wrap.
     void ribbon(double wavelength, int cycles, double amplitude, double offset,
         Color color) {
       final stop = end - radius;
@@ -355,7 +338,7 @@ class _WaveTrack extends CustomPainter {
       ribbon(56, 1, 10.0, 0, accent.withValues(alpha: .60));
     }
     // The solid core covers the ribbon closures at the playhead.
-    bar(end, accent);
+    bar(end, accent, radius: radius);
   }
 
   @override
