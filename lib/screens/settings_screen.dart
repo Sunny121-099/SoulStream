@@ -2398,13 +2398,13 @@ Widget _navTile({
     leading: CircleAvatar(
       radius: 17,
       backgroundColor: switch (icon) {
-        Icons.play_circle_outline_rounded ||
-        Icons.download_for_offline_outlined ||
-        Icons.tune_rounded => const Color(0xFF225BC6),
-        Icons.palette_outlined ||
-        Icons.vibration_rounded => const Color(0xFF6B42C6),
+        Icons.download_for_offline_outlined => const Color(0xFF225BC6),
+        Icons.play_circle_outline_rounded => const Color(0xFF6B42C6),
+        Icons.tune_rounded => const Color(0xFF08737E),
+        Icons.palette_outlined => const Color(0xFFAC386D),
+        Icons.vibration_rounded => const Color(0xFF9B4832),
         Icons.storage_rounded => const Color(0xFF237957),
-        Icons.recommend_outlined => const Color(0xFF9B4832),
+        Icons.recommend_outlined => const Color(0xFF9A5C12),
         _ => const Color(0xFF4D5976),
       },
       child: Icon(icon, size: 19, color: Colors.white),
