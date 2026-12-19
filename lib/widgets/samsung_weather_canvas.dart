@@ -117,6 +117,7 @@ class SamsungWeatherBanner extends StatefulWidget {
     this.sceneCoordinates,
     this.sceneCloudCover,
     this.sceneWeather,
+    this.homeEdgeColor,
   });
 
   final VoidCallback onSearch;
@@ -129,6 +130,7 @@ class SamsungWeatherBanner extends StatefulWidget {
   final SkyCoordinates? sceneCoordinates;
   final int? sceneCloudCover;
   final WeatherData? sceneWeather;
+  final Color? homeEdgeColor;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
@@ -393,6 +395,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       haze: widget.sceneCloudCover == null ? lakeWeather.haze
                           : lakeCloudHaze(cloudCover: widget.sceneCloudCover),
                       topInset: topInset,
+                      homeEdgeColor: widget.homeEdgeColor,
                     ),
                   )
                 else

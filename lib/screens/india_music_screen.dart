@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
+import '../models/lake_sky.dart';
+import '../models/lake_weather.dart';
 import '../services/app_preferences.dart';
 import '../services/diagnostics.dart';
 import '../services/download_service.dart';
@@ -18,6 +20,7 @@ import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/home_recommendations.dart';
+import '../widgets/home_lake_backdrop.dart';
 import '../widgets/music_shelves.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
@@ -1270,119 +1273,133 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         storySubject: 'your Home mix',
         musicNotes: true,
         onRefresh: () => _refresh(rotate: true, requireMusic: true),
-        child: FutureBuilder(
-          future: _shelves,
-          builder: (context, snapshot) {
-            final shelves = _lastShelves;
-            return Stack(
-              children: [
-                ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: EdgeInsets.zero,
+        child: ListenableBuilder(
+          listenable: WeatherAtmosphere.instance,
+          builder: (context, _) {
+            final atmosphere = WeatherAtmosphere.instance;
+            final instant = DateTime.now();
+            final clock = atmosphere.effectiveClock(instant);
+            final report = atmosphere.effectiveWeather(instant);
+            final palette = HomeLakePalette.fromScene(LakeSky.at(clock,
+              coordinates: atmosphere.sceneCoordinates,
+              sunrise: report?.sunrise,
+              sunset: report?.sunset,
+            ), LakeWeather.forReport(report));
+            Widget section(Widget child) => HomeLakeSection(palette: palette, child: child);
+            return FutureBuilder(
+              future: _shelves,
+              builder: (context, snapshot) {
+                final shelves = _lastShelves;
+                return Stack(
                   children: [
-                    SamsungWeatherBanner(
-                      localLakeScene: true,
-                      onSearch: widget.onSearch,
-                      compactHomeHeader: true,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (!AppPreferences.instance.hideTopPicks &&
-                              shelves != null &&
-                              _hasMusic(shelves))
-                            HomeRecommendations(
-                              key: _recommendations,
-                              picks: _quickPicks(shelves),
-                              refreshCount: _visibleFeedEpoch,
-                              loadMood: _loadMood,
-                              onPlay: (song, queue, title, origin) => _player.playSong(
-                                song, queue: queue, queueTitle: title, origin: origin,
+                    HomeLakeFeedView(
+                      palette: palette,
+                      banner: SamsungWeatherBanner(
+                        localLakeScene: true,
+                        onSearch: widget.onSearch,
+                        compactHomeHeader: true,
+                        sceneClock: () => instant,
+                        homeEdgeColor: palette.edge,
+                      ),
+                      feed: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (!AppPreferences.instance.hideTopPicks &&
+                                  shelves != null &&
+                                  _hasMusic(shelves))
+                                section(HomeRecommendations(
+                                  key: _recommendations,
+                                  picks: _quickPicks(shelves),
+                                  refreshCount: _visibleFeedEpoch,
+                                  loadMood: _loadMood,
+                                  onPlay: (song, queue, title, origin) => _player.playSong(
+                                    song, queue: queue, queueTitle: title, origin: origin,
+                                  ),
+                                  onMore: (song) => SongTile.showMenu(
+                                    context, song: song, playerManager: _player,
+                                  ),
+                                )),
+                              if (!AppPreferences.instance.hideFindYourMood &&
+                                  shelves != null &&
+                                  _hasMusic(shelves))
+                                section(MusicShelves(tracks: _quickPicks(shelves))),
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 18),
+                                child: OutlinedButton.icon(
+                                  onPressed: () => SoulChatScreen.open(context),
+                                  icon: const Icon(Icons.auto_awesome_rounded),
+                                  label: const Text('Find music for your mood'),
+                                ),
                               ),
-                              onMore: (song) => SongTile.showMenu(
-                                context, song: song, playerManager: _player,
-                              ),
-                            ),
-                          if (!AppPreferences.instance.hideFindYourMood &&
-                              shelves != null &&
-                              _hasMusic(shelves))
-                            MusicShelves(tracks: _quickPicks(shelves)),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 18),
-                            child: OutlinedButton.icon(
-                              onPressed: () => SoulChatScreen.open(context),
-                              icon: const Icon(Icons.auto_awesome_rounded),
-                              label: const Text('Find music for your mood'),
-                            ),
+                              if (shelves == null && snapshot.connectionState == ConnectionState.waiting) ...[
+                                if (_offlineLocalSongs.isNotEmpty)
+                                  _offlineSongShelf(context, _offlineLocalSongs),
+                                const HomeSkeletonView(),
+                              ] else if (shelves == null ||
+                                  (shelves.ytmHome.isEmpty &&
+                                      shelves.trendingForYou.isEmpty &&
+                                      shelves.forgottenFavorites.isEmpty &&
+                                      shelves.songMixes.isEmpty &&
+                                      shelves.quickPicks.isEmpty &&
+                                      shelves.personal.isEmpty &&
+                                      shelves.discover.isEmpty)) ...[
+                                if (_offlineLocalSongs.isNotEmpty)
+                                  _offlineSongShelf(context, _offlineLocalSongs),
+                                SoulStreamErrorState(
+                                  compact: _offlineLocalSongs.isNotEmpty,
+                                  message: ErrorHumor.nextFeedLine(),
+                                  onRetry: () => _refresh(rotate: true),
+                                ),
+                              ] else ...[
+                                section(_shelf(context, 'Made for you', shelves.personal,
+                                    featured: shelves.quickPicks.isEmpty)),
+                                if (_contextShelf case final shelf?)
+                                  section(_shelf(context, shelf.title, shelf.items)),
+                                section(_discoverShelf(context, shelves.discover)),
+                                for (var i = 0; i < shelves.ytmHome.length; i++)
+                                  section(_shelf(
+                                    context,
+                                    shelves.ytmHome[i].title,
+                                    shelves.ytmHome[i].items,
+                                    featured: shelves.personal.isEmpty && i == 0,
+                                  )),
+                                section(_shelf(context, 'Trending for you', shelves.trendingForYou)),
+                                if (!AppPreferences.instance.hideRecents)
+                                  section(_shelf(
+                                    context,
+                                    'Forgotten favorites',
+                                    shelves.forgottenFavorites,
+                                  )),
+                                section(_mixShelf(context, 'Mix playlists', shelves.songMixes)),
+                              ],
+                              if (!_auth.isSignedIn)
+                                TextButton.icon(
+                                  onPressed: _openSignIn,
+                                  icon: const Icon(Icons.account_circle_outlined),
+                                  label: const Text('Sign in to YouTube Music'),
+                                ),
+                            ],
                           ),
-                          if (shelves == null && snapshot.connectionState == ConnectionState.waiting) ...[
-                            if (_offlineLocalSongs.isNotEmpty)
-                              _offlineSongShelf(context, _offlineLocalSongs),
-                            const HomeSkeletonView(),
-                          ] else if (shelves == null ||
-                              (shelves.ytmHome.isEmpty &&
-                                  shelves.trendingForYou.isEmpty &&
-                                  shelves.forgottenFavorites.isEmpty &&
-                                  shelves.songMixes.isEmpty &&
-                                  shelves.quickPicks.isEmpty &&
-                                  shelves.personal.isEmpty &&
-                                  shelves.discover.isEmpty)) ...[
-                            if (_offlineLocalSongs.isNotEmpty)
-                              _offlineSongShelf(context, _offlineLocalSongs),
-                            SoulStreamErrorState(
-                              compact: _offlineLocalSongs.isNotEmpty,
-                              message: ErrorHumor.nextFeedLine(),
-                              onRetry: () => _refresh(rotate: true),
-                            ),
-                          ] else ...[
-                            _shelf(context, 'Made for you', shelves.personal,
-                                featured: shelves.quickPicks.isEmpty),
-                            if (_contextShelf case final shelf?)
-                              _shelf(context, shelf.title, shelf.items),
-                            _discoverShelf(context, shelves.discover),
-                            for (var i = 0; i < shelves.ytmHome.length; i++)
-                              _shelf(
-                                context,
-                                shelves.ytmHome[i].title,
-                                shelves.ytmHome[i].items,
-                                featured: shelves.personal.isEmpty && i == 0,
-                              ),
-                            _shelf(context, 'Trending for you', shelves.trendingForYou),
-                            if (!AppPreferences.instance.hideRecents)
-                              _shelf(
-                                context,
-                                'Forgotten favorites',
-                                shelves.forgottenFavorites,
-                              ),
-                            _mixShelf(context, 'Mix playlists', shelves.songMixes),
-                          ],
-                          if (!_auth.isSignedIn)
-                            TextButton.icon(
-                              onPressed: _openSignIn,
-                              icon: const Icon(Icons.account_circle_outlined),
-                              label: const Text('Sign in to YouTube Music'),
-                            ),
-                        ],
-                      ),
+                        ),
                     ),
+                    if (_hasNewRecommendations && !_refreshing)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: MediaQuery.paddingOf(context).bottom + 150,
+                        child: Center(
+                          child: ActionChip(
+                            avatar: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('New recommendations · Refresh'),
+                            onPressed: _applyPendingRecommendations,
+                          ),
+                        ),
+                      ),
                   ],
-                ),
-                if (_hasNewRecommendations && !_refreshing)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: MediaQuery.paddingOf(context).bottom + 150,
-                    child: Center(
-                      child: ActionChip(
-                        avatar: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('New recommendations · Refresh'),
-                        onPressed: _applyPendingRecommendations,
-                      ),
-                    ),
-                  ),
-              ],
+                );
+              },
             );
           },
         ),

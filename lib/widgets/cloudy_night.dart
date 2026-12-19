@@ -13,13 +13,14 @@ class CloudyNightScene extends StatelessWidget {
       {super.key, required this.phase, required this.topInset,
       this.cloudDrift = const AlwaysStoppedAnimation(0.0),
       this.sky = LakeSky.preview, this.referenceMoon = false, this.haze = 0,
-      this.weather = LakeWeather.neutral});
+      this.weather = LakeWeather.neutral, this.homeEdgeColor});
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
   final bool referenceMoon;
   final double haze;
   final LakeWeather weather;
+  final Color? homeEdgeColor;
   final double topInset;
 
   SoulFace get expression => switch (weather.conditions) {
@@ -42,7 +43,7 @@ class CloudyNightScene extends StatelessWidget {
           return Stack(clipBehavior: Clip.hardEdge, children: [
             Positioned.fill(
               child: CustomPaint(painter: _Lake(phase, cloudDrift, sky,
-                referenceMoon, haze, weather, topInset, size)),
+                referenceMoon, haze, weather, topInset, size, homeEdgeColor)),
             ),
             Positioned(
               left: w * .803 - size / 2,
@@ -86,7 +87,7 @@ class CloudyNightScene extends StatelessWidget {
 
 class _Lake extends CustomPainter {
   _Lake(this.phase, this.cloudDrift, this.sky, this.referenceMoon,
-      this.haze, this.weather, this.inset, this.logoSize) : super(repaint: Listenable.merge([phase, cloudDrift]));
+      this.haze, this.weather, this.inset, this.logoSize, this.homeEdgeColor) : super(repaint: Listenable.merge([phase, cloudDrift]));
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
@@ -95,6 +96,7 @@ class _Lake extends CustomPainter {
   final LakeWeather weather;
   final double inset;
   final double logoSize;
+  final Color? homeEdgeColor;
 
   // Fixed points prevent flicker. Time is periodic for every moving layer.
   static final _points = List.generate(168, (i) {
@@ -559,15 +561,16 @@ class _Lake extends CustomPainter {
 
     LakeWeatherDetail.weatherMotion(c, size, inset, weather, phase.value, day);
 
-    // Blend this preview into Home's existing black shelf background.
+    // Preserve the land and blend only its final pixels into the Home feed.
     final fadeHeight = math.min(18.0 - 9 * visibleDay, h * .145);
     final edge = Rect.fromLTRB(0, height - fadeHeight, w, height);
+    final homeTone = homeEdgeColor ?? Colors.black;
     c.drawRect(edge, Paint()..shader = LinearGradient(
       begin: Alignment.topCenter, end: Alignment.bottomCenter,
       colors: [
         Colors.transparent,
-        Colors.black.withValues(alpha: .30 - .18 * visibleDay),
-        Colors.black,
+        homeTone.withValues(alpha: .30 - .18 * visibleDay),
+        homeTone,
       ],
       stops: const [0, .78, 1],
     ).createShader(edge));
@@ -594,6 +597,7 @@ class _Lake extends CustomPainter {
   @override
   bool shouldRepaint(_Lake old) =>
       old.phase != phase || old.cloudDrift != cloudDrift || old.sky != sky ||
-      old.referenceMoon != referenceMoon || old.haze != haze || old.weather != weather || old.inset != inset || old.logoSize != logoSize;
+      old.referenceMoon != referenceMoon || old.haze != haze || old.weather != weather ||
+      old.homeEdgeColor != homeEdgeColor || old.inset != inset || old.logoSize != logoSize;
 }
 
