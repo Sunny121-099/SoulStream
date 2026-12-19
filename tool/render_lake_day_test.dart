@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/weather_mood.dart';
+import 'package:soulstream/models/lake_sky.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
 typedef _Moment = ({String label, int hour, int minute});
@@ -51,14 +52,15 @@ void main() {
     const reference = (latitude: 24.83, longitude: 92.78);
     final sampleKeys = [for (final _ in moments) GlobalKey()];
 
-    Future<_LightSample> sample(GlobalKey key) async {
+    Future<_LightSample> sample(GlobalKey key, {double x0 = .68,
+        double x1 = .91, double y0 = .30, double y1 = .52}) async {
       final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await box.toImage();
       try {
         final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
         var r = 0, g = 0, b = 0, n = 0;
-        for (var y = (image.height * .30).round(); y < image.height * .52; y++) {
-          for (var x = (image.width * .68).round(); x < image.width * .91; x++) {
+        for (var y = (image.height * y0).round(); y < image.height * y1; y++) {
+          for (var x = (image.width * x0).round(); x < image.width * x1; x++) {
             final i = (y * image.width + x) * 4;
             r += rgba.getUint8(i);
             g += rgba.getUint8(i + 1);
@@ -191,6 +193,77 @@ void main() {
       reason: 'Actual overcast art should read brighter than thunderstorm art.');
     expect(luma(weatherColors[2]) - luma(weatherColors[3]), greaterThan(8),
       reason: 'Storm cloud tone should not reuse the exact ordinary-rain brightness.');
+
+    // Compute the visible horizon crossing for the fixture's coordinates and
+    // instant. This is not a global or production hard-coded sunrise time.
+    final dayStart = clock((label: '', hour: 0, minute: 0));
+    DateTime? sunrise;
+    var below = false;
+    for (var minute = 0; minute < 1440; minute++) {
+      final moment = dayStart.add(Duration(minutes: minute));
+      final altitude = LakeSky.at(moment, coordinates: reference).solarAltitude!;
+      if (below && altitude >= -.833) {
+        sunrise = moment;
+        break;
+      }
+      below = altitude < -.833;
+    }
+    expect(sunrise, isNotNull);
+    final sunriseInstant = sunrise!;
+    final offsets = [-10, -5, 0, 5];
+    final dawnKeys = [for (final _ in offsets) GlobalKey()];
+    tester.view.physicalSize = const Size(780, 830);
+    await render([
+      for (final offset in offsets)
+        (
+          label: offset == 0 ? 'Approx. sunrise' : '${offset > 0 ? '+' : ''}$offset minutes',
+          hour: sunriseInstant.add(Duration(minutes: offset)).hour,
+          minute: sunriseInstant.add(Duration(minutes: offset)).minute,
+        ),
+    ], 2, 'SoulStream-Dawn-Minutes', keys: dawnKeys);
+    Future<List<_LightSample>> dawnRegion(double x0, double x1, double y0, double y1) async =>
+        (await tester.runAsync(() async => Future.wait(dawnKeys.map((key) =>
+          sample(key, x0: x0, x1: x1, y0: y0, y1: y1)))))!;
+    double difference(_LightSample a, _LightSample b) =>
+        (a.red - b.red).abs() + (a.green - b.green).abs() + (a.blue - b.blue).abs();
+    final skyReadings = await dawnRegion(.19, .35, .33, .51);
+    final waterReadings = await dawnRegion(.43, .66, .62, .73);
+    final grassReadings = await dawnRegion(.18, .38, .86, .94);
+    expect(difference(skyReadings.first, skyReadings.last), greaterThan(7));
+    expect(difference(waterReadings.first, waterReadings.last), greaterThan(4));
+    expect(difference(grassReadings.first, grassReadings.last), greaterThan(2));
+    for (var i = 1; i < skyReadings.length; i++) {
+      expect(difference(skyReadings[i - 1], skyReadings[i]), greaterThan(.75));
+    }
+
+    // Subset of the actual Home layouts at narrow phone size, without
+    // claiming installation or physical-device verification.
+    final reviewKeys = [for (var i = 0; i < 4; i++) GlobalKey()];
+    final clearReport = WeatherData.fromWmoCode(
+      temperature: 26, code: 0, cityName: '', placeType: WeatherPlaceType.lake);
+    final rainReport = WeatherData.fromWmoCode(
+      temperature: 17, code: 63, cityName: '', cloudCover: 98,
+      windSpeed: 17, placeType: WeatherPlaceType.lake);
+    final stormReport = WeatherData.fromWmoCode(
+      temperature: 19, code: 95, cityName: '', cloudCover: 99,
+      windSpeed: 46, placeType: WeatherPlaceType.lake);
+    await render(const [
+      (label: '11:30 AM · clear', hour: 11, minute: 30),
+      (label: 'Rain', hour: 11, minute: 30),
+      (label: 'Thunderstorm', hour: 11, minute: 30),
+      (label: '8:30 PM · clear', hour: 20, minute: 30),
+    ], 2, 'SoulStream-Foreground-Phone-Review', keys: reviewKeys,
+      reports: [clearReport, rainReport, stormReport, clearReport]);
+    final bank = (await tester.runAsync(() async => Future.wait(reviewKeys.map((key) =>
+      sample(key, x0: .21, x1: .38, y0: .89, y1: .96)))))!;
+    expect(luma(bank.first), greaterThan(26),
+      reason: 'The day bank must be visible in the real compact Home banner.');
+    expect(luma(bank[2]), greaterThan(10),
+      reason: 'Dark storm foreground must still show the shore.');
+    expect(luma(bank[3]), greaterThan(10),
+      reason: 'Night foreground must preserve dim but readable shapes.');
+    await tester.pumpWidget(const SizedBox());
+
 
   });
 }

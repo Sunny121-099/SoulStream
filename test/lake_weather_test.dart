@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/lake_weather.dart';
 import 'package:soulstream/models/weather_mood.dart';
+import 'package:soulstream/services/app_logo_service.dart';
+import 'package:soulstream/widgets/soulstream_logo.dart';
 import 'package:soulstream/widgets/cloudy_night.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 
@@ -47,14 +49,14 @@ void main() {
   testWidgets('Home hero uses the actual weather profile and can hold motion still',
       (tester) async {
     final fixtures = [
-      (report(0), LakeConditions.clear),
-      (report(63), LakeConditions.rain),
-      (report(73, temperature: -2), LakeConditions.snow),
-      (report(0, temperature: 4), LakeConditions.cold),
-      (report(2, wind: 46), LakeConditions.wind),
-      (report(95, wind: 46), LakeConditions.thunder),
+      (report(0), LakeConditions.clear, SoulFace.sunny),
+      (report(63), LakeConditions.rain, SoulFace.sheltered),
+      (report(73, temperature: -2), LakeConditions.snow, SoulFace.chilly),
+      (report(0, temperature: 4), LakeConditions.cold, SoulFace.chilly),
+      (report(2, wind: 46), LakeConditions.wind, SoulFace.squint),
+      (report(95, wind: 46), LakeConditions.thunder, SoulFace.squint),
     ];
-    for (final (weather, expected) in fixtures) {
+    for (final (weather, expected, face) in fixtures) {
       await tester.pumpWidget(MaterialApp(
         home: MediaQuery(
           data: const MediaQueryData(size: Size(400, 800), disableAnimations: true),
@@ -67,6 +69,7 @@ void main() {
       await tester.pump();
       final scene = tester.widget<CloudyNightScene>(find.byType(CloudyNightScene));
       expect(scene.weather.conditions, expected);
+      expect(tester.widget<SoulStreamLogo>(find.byType(SoulStreamLogo)).face, face);
       expect(scene.phase, isA<AlwaysStoppedAnimation<double>>());
       expect(scene.cloudDrift, isA<AlwaysStoppedAnimation<double>>());
       expect(tester.takeException(), isNull);

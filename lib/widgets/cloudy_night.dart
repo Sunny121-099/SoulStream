@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'soulstream_logo.dart';
+import '../services/app_logo_service.dart' show SoulFace;
 import '../models/lake_sky.dart';
 import '../models/lake_weather.dart';
 import 'lake_weather_detail.dart';
@@ -20,6 +21,14 @@ class CloudyNightScene extends StatelessWidget {
   final double haze;
   final LakeWeather weather;
   final double topInset;
+
+  SoulFace get expression => switch (weather.conditions) {
+    LakeConditions.thunder || LakeConditions.wind => SoulFace.squint,
+    LakeConditions.rain => SoulFace.sheltered,
+    LakeConditions.cold || LakeConditions.snow => SoulFace.chilly,
+    LakeConditions.clear when sky.daylight > .32 => SoulFace.sunny,
+    _ => SoulFace.original,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +50,8 @@ class CloudyNightScene extends StatelessWidget {
               child: AnimatedBuilder(
                 animation: phase,
                 child: RepaintBoundary(
-                  child: SoulStreamLogo(size: size, mood: SoulMascotMood.calm),
+                  child: SoulStreamLogo(size: size, mood: SoulMascotMood.calm,
+                    face: expression),
                 ),
                 builder: (_, child) {
                   // Pivot at the hem so the contact point stays on the bank.
@@ -121,6 +131,7 @@ class _Lake extends CustomPainter {
     final starsAndFireflies = sky.nightVisibility * (1 - .92 * haze) *
         (weather.raining || weather.snowing ? .18 : 1);
     final directLight = lakeDirectLight(haze);
+    final visibleDay = day * (weather.thunder ? .07 : weather.raining ? .44 : 1.0);
     final weatherShade = weather.thunder ? .82 : weather.raining ? .51
         : weather.snowing ? .31 : weather.conditions == LakeConditions.wind ? .19 : 0.0;
     final atmosphericTint = weather.thunder ? const Color(0xff202739)
@@ -173,6 +184,21 @@ class _Lake extends CustomPainter {
           atmosphericTint, (weatherShade * (i < 2 ? 1 : .72) * (.35 + .65 * day))
             .clamp(0.0, 1.0))!,
     ]);
+    final dawnDusk = warmth * (1 - weatherShade) * (1 - haze * .56);
+    if (dawnDusk > .01) {
+      // Diffuse first/last light appears before the body clears the skyline.
+      // Both axes are normalized, so this remains a wide horizon glow on phones.
+      final side = .23 + .54 * sky.warmthTone;
+      final distant = Rect.fromCenter(
+        center: Offset(w * side, horizon - h * .083),
+        width: w * .97, height: h * .46,
+      );
+      final warmLight = twilight(const Color(0xffffd7b3), const Color(0xffed9d87));
+      c.drawOval(distant, Paint()..shader = RadialGradient(colors: [
+        warmLight.withValues(alpha: .35 * dawnDusk),
+        warmLight.withValues(alpha: 0),
+      ]).createShader(distant));
+    }
     if (sunPoint != null && day > .08 && directLight > .08) {
       final source = Rect.fromCenter(center: sunPoint, width: w * 1.18, height: h * .93);
       c.drawOval(source, Paint()..shader = RadialGradient(colors: [
@@ -335,6 +361,17 @@ class _Lake extends CustomPainter {
       surface(const Color(0xff0a1634), const Color(0xff23688f),
         const Color(0xff395783), const Color(0xff453957), .46),
     ]);
+    if (dawnDusk > .01) {
+      final reflection = Rect.fromCenter(
+        center: Offset(w * (.23 + .54 * sky.warmthTone), horizon + h * .079),
+        width: w * .89, height: h * .41,
+      );
+      final reflected = twilight(const Color(0xffffdbc1), const Color(0xffdd8a87));
+      c.drawOval(reflection, Paint()..shader = RadialGradient(colors: [
+        reflected.withValues(alpha: .25 * dawnDusk),
+        reflected.withValues(alpha: 0),
+      ]).createShader(reflection));
+    }
     ink
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -395,9 +432,9 @@ class _Lake extends CustomPainter {
                     const Color(0xffabc5d1))
                 : surface(const Color(0xff386d6f), const Color(0xff77a152),
                     const Color(0xff5f827c), const Color(0xff686747), .40),
-              surface(const Color(0xff1c3948), const Color(0xff4c783d),
+              surface(const Color(0xff1c3948), const Color(0xff60934b),
                 const Color(0xff375966), const Color(0xff4b4b45), .30),
-              surface(const Color(0xff0b1727), const Color(0xff294d30),
+              surface(const Color(0xff0b1727), const Color(0xff42673b),
                 const Color(0xff233b4f), const Color(0xff363745), .25),
             ],
           ).createShader(land.getBounds()));
@@ -523,11 +560,17 @@ class _Lake extends CustomPainter {
     LakeWeatherDetail.weatherMotion(c, size, inset, weather, phase.value, day);
 
     // Blend this preview into Home's existing black shelf background.
-    final fadeHeight = math.min(28.0, h * .22);
-    fill(
-      Rect.fromLTRB(0, height - fadeHeight, w, height),
-      const [Color(0x00000000), Colors.black],
-    );
+    final fadeHeight = math.min(18.0 - 9 * visibleDay, h * .145);
+    final edge = Rect.fromLTRB(0, height - fadeHeight, w, height);
+    c.drawRect(edge, Paint()..shader = LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [
+        Colors.transparent,
+        Colors.black.withValues(alpha: .30 - .18 * visibleDay),
+        Colors.black,
+      ],
+      stops: const [0, .78, 1],
+    ).createShader(edge));
 
     // Keep the scrim centered on the readout, not over the full lower left.
     // By the time it reaches the near shore, its opacity has almost faded out.

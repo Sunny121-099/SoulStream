@@ -68,6 +68,35 @@ void main() {
     expect(lakeDirectLight(lakeCloudHaze(cloudCover: 100)), 0);
   });
 
+  test('solar light progresses smoothly across successive dawn minutes', () {
+    const location = (latitude: 24.83, longitude: 92.78);
+    final morning = DateTime.utc(2026, 12, 18);
+    DateTime? rise;
+    var below = false;
+    for (var minute = 0; minute < 1440; minute++) {
+      final clock = morning.add(Duration(minutes: minute));
+      final altitude = LakeSky.at(clock, coordinates: location).solarAltitude!;
+      if (below && altitude >= -.833) {
+        rise = clock;
+        break;
+      }
+      below = altitude < -.833;
+    }
+    expect(rise, isNotNull);
+    final sunrise = rise!;
+    final lights = [
+      for (var difference = -10; difference <= 5; difference++)
+        LakeSky.at(sunrise.add(Duration(minutes: difference)), coordinates: location),
+    ];
+    for (var i = 1; i < lights.length; i++) {
+      expect(lights[i].solarAltitude!, greaterThan(lights[i - 1].solarAltitude!));
+      expect(lights[i].twilight, greaterThan(lights[i - 1].twilight));
+      expect(lights[i].twilight - lights[i - 1].twilight, lessThan(.055));
+      expect(lights[i].ambient, greaterThan(lights[i - 1].ambient));
+    }
+    expect(lights.last.twilight - lights.first.twilight, greaterThan(.08));
+  });
+
   test('cloud travels left to right and wraps only offscreen', () {
     const width = .48;
     double left(double t, [int turns = 1]) =>

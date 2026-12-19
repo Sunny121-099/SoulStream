@@ -100,23 +100,28 @@ class AppLogoService {
   }
 }
 
+/// Optional face detail. The launcher and other app surfaces use the original.
+enum SoulFace { original, sunny, sheltered, squint, chilly }
+
 class SoulStreamLogoIcon extends StatelessWidget {
   final SoulStreamLogoOption option;
   final double size;
   final bool showBackdrop;
+  final SoulFace face;
 
   const SoulStreamLogoIcon({
     super.key,
     required this.option,
     this.size = 64,
     this.showBackdrop = true,
+    this.face = SoulFace.original,
   });
 
   @override
   Widget build(BuildContext context) {
     final mark = CustomPaint(
       size: Size.square(size),
-      painter: _SoulStreamLogoPainter(option, showBackdrop),
+      painter: _SoulStreamLogoPainter(option, showBackdrop, face),
     );
     if (!showBackdrop) return mark;
     return ClipRRect(
@@ -129,7 +134,8 @@ class SoulStreamLogoIcon extends StatelessWidget {
 class _SoulStreamLogoPainter extends CustomPainter {
   final SoulStreamLogoOption option;
   final bool showBackdrop;
-  _SoulStreamLogoPainter(this.option, this.showBackdrop);
+  final SoulFace face;
+  _SoulStreamLogoPainter(this.option, this.showBackdrop, this.face);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -182,9 +188,29 @@ class _SoulStreamLogoPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 12
       ..strokeCap = StrokeCap.round;
-    canvas.drawPath(Path()..moveTo(205, 224)..quadraticBezierTo(221, 204, 237, 224), facePaint);
-    canvas.drawPath(Path()..moveTo(275, 224)..quadraticBezierTo(291, 204, 307, 224), facePaint);
-    canvas.drawPath(Path()..moveTo(236, 250)..quadraticBezierTo(256, 271, 276, 250), facePaint);
+    switch (face) {
+      case SoulFace.original:
+        canvas.drawPath(Path()..moveTo(205, 224)..quadraticBezierTo(221, 204, 237, 224), facePaint);
+        canvas.drawPath(Path()..moveTo(275, 224)..quadraticBezierTo(291, 204, 307, 224), facePaint);
+        canvas.drawPath(Path()..moveTo(236, 250)..quadraticBezierTo(256, 271, 276, 250), facePaint);
+      case SoulFace.sunny:
+        canvas.drawPath(Path()..moveTo(203, 224)..quadraticBezierTo(221, 203, 239, 224), facePaint);
+        canvas.drawPath(Path()..moveTo(273, 224)..quadraticBezierTo(291, 203, 309, 224), facePaint);
+        canvas.drawPath(Path()..moveTo(233, 248)..quadraticBezierTo(256, 277, 279, 248), facePaint);
+      case SoulFace.sheltered:
+        canvas.drawPath(Path()..moveTo(207, 222)..quadraticBezierTo(221, 230, 235, 221), facePaint);
+        canvas.drawPath(Path()..moveTo(277, 221)..quadraticBezierTo(291, 230, 305, 222), facePaint);
+        canvas.drawPath(Path()..moveTo(240, 252)..quadraticBezierTo(256, 263, 272, 252), facePaint);
+      case SoulFace.squint:
+        canvas.drawPath(Path()..moveTo(205, 215)..lineTo(234, 222)..lineTo(214, 230), facePaint);
+        canvas.drawPath(Path()..moveTo(307, 215)..lineTo(278, 222)..lineTo(298, 230), facePaint);
+        canvas.drawPath(Path()..moveTo(241, 252)..quadraticBezierTo(257, 244, 273, 252), facePaint);
+      case SoulFace.chilly:
+        canvas.drawPath(Path()..moveTo(207, 221)..quadraticBezierTo(221, 208, 235, 221), facePaint);
+        canvas.drawPath(Path()..moveTo(277, 221)..quadraticBezierTo(291, 208, 305, 221), facePaint);
+        canvas.drawOval(Rect.fromCenter(center: const Offset(256, 253), width: 16, height: 12),
+          facePaint..strokeWidth = 8);
+    }
 
     final wavePaint = Paint()..color = option.waveColor;
     final w1 = Path()
@@ -205,7 +231,8 @@ class _SoulStreamLogoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SoulStreamLogoPainter oldDelegate) =>
-      oldDelegate.option != option || oldDelegate.showBackdrop != showBackdrop;
+      oldDelegate.option != option || oldDelegate.showBackdrop != showBackdrop ||
+      oldDelegate.face != face;
 }
 
 class AppLogoPickerSection extends StatelessWidget {

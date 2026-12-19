@@ -16,12 +16,14 @@ class SoulStreamLogo extends StatelessWidget {
     this.mood = SoulMascotMood.listening,
     this.phase = 0,
     this.showBackdrop = false,
+    this.face = SoulFace.original,
   });
 
   final double size;
   final SoulMascotMood mood;
   final double phase;
   final bool showBackdrop;
+  final SoulFace face;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +43,7 @@ class SoulStreamLogo extends StatelessWidget {
           option: option,
           size: size,
           showBackdrop: showBackdrop,
+          face: face,
         ),
       ),
     );
