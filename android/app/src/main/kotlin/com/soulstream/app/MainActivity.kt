@@ -31,6 +31,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -56,6 +57,89 @@ class MainActivity : AudioServiceActivity() {
     private val hummingRecorder by lazy { HummingRecorder(applicationContext) }
     private var removeCallObserver: (() -> Unit)? = null
     private var removeVolumeObserver: (() -> Unit)? = null
+    private var emitMediaVolume: (() -> Unit)? = null
+    private var activityResumed = false
+    private var fullPlayerVolumeKeysRequested = false
+    private val ownedVolumeDown = mutableMapOf<Int, Long>()
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_UP) {
+            if (ownedVolumeDown.remove(event.keyCode) == event.downTime) return true
+            return super.dispatchKeyEvent(event)
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+
+        if (event.repeatCount != 0) {
+            if (ownedVolumeDown[event.keyCode] != event.downTime) {
+                return super.dispatchKeyEvent(event)
+            }
+            // Never hand an already-owned gesture to a second handler.
+            if (!event.isCanceled) changeFullPlayerVolume(direction)
+            return true
+        }
+
+        ownedVolumeDown.remove(event.keyCode)
+        if (event.isCanceled || !event.hasNoModifiers() ||
+            !changeFullPlayerVolume(direction)) {
+            return super.dispatchKeyEvent(event)
+        }
+        ownedVolumeDown[event.keyCode] = event.downTime
+        return true
+    }
+
+    private fun changeFullPlayerVolume(direction: Int): Boolean {
+        if (!fullPlayerVolumeKeysRequested || !activityResumed || !hasWindowFocus() ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val audio = getSystemService(AudioManager::class.java) ?: return false
+        val accepted = runCatching {
+            val stream = AudioManager.STREAM_MUSIC
+            if (audio.mode != AudioManager.MODE_NORMAL || audio.isVolumeFixed ||
+                audio.isStreamMute(stream)) return@runCatching false
+            val routes = android.media.MediaRouter2.getInstance(this)
+                .systemController.selectedRoutes
+            if (routes.isEmpty() || routes.any { !it.isSystemRoute }) {
+                return@runCatching false
+            }
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val devices = audio.getAudioDevicesForAttributes(attrs)
+            val device = devices.singleOrNull() ?: return@runCatching false
+            if (device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
+                device.type != AudioDeviceInfo.TYPE_WIRED_HEADPHONES &&
+                device.type != AudioDeviceInfo.TYPE_WIRED_HEADSET) return@runCatching false
+
+            val current = audio.getStreamVolume(stream)
+            val low = audio.getStreamMinVolume(stream)
+            val high = audio.getStreamMaxVolume(stream)
+            if (low >= high || current !in low..high) return@runCatching false
+            val next = (current + direction).coerceIn(low, high)
+            if (next != current) {
+                // Reuse the existing media slider's public native route, with
+                // no request to show UI or alter ringer/DND policy.
+                audio.setStreamVolume(stream, next, 0)
+            }
+            true
+        }.getOrDefault(false)
+        if (accepted) runCatching { emitMediaVolume?.invoke() }
+        return accepted
+    }
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var attachedDspSessionId: Int = 0
     private var bitPerfectUsbDevice: AudioDeviceInfo? = null
@@ -149,6 +233,7 @@ class MainActivity : AudioServiceActivity() {
                     val registered = runCatching {
                         contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
                     }.isSuccess
+                    emitMediaVolume = ::emitIfChanged
                     // Some Android builds change Bluetooth volume without notifying Settings.
                     val poll = object : Runnable {
                         override fun run() {
@@ -176,6 +261,7 @@ class MainActivity : AudioServiceActivity() {
                 }
 
                 override fun onCancel(arguments: Any?) {
+                    emitMediaVolume = null
                     removeVolumeObserver?.invoke()
                     removeVolumeObserver = null
                 }
@@ -347,6 +433,10 @@ class MainActivity : AudioServiceActivity() {
                         val dir = File(base, "SoulStreamDownloads")
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)
+                    }
+                    "setFullPlayerVolumeKeys" -> {
+                        fullPlayerVolumeKeysRequested = call.argument<Boolean>("enabled") == true
+                        result.success(null)
                     }
                     "mediaOutput" -> {
                         val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager

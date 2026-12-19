@@ -11,6 +11,7 @@ import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'samsung_weather_canvas.dart';
 import 'liquid_glass.dart';
+import 'full_player_volume_keys.dart';
 import 'soulstream_logo.dart';
 import 'player_cover.dart';
 import 'sweet_buttons.dart';
@@ -276,7 +277,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
                 // Invariant element hierarchy across all t in [0.0, 1.0] so
                 // PlayerScreen and Artwork NEVER unmount or reset state mid-morph.
-                return Stack(
+                return FullPlayerVolumeKeys(
+                  active: t >= .999 && !widget.hidden,
+                  child: Stack(
                   fit: StackFit.expand,
                   clipBehavior: Clip.none,
                   children: [
@@ -516,6 +519,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             );
