@@ -19,7 +19,7 @@ import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
-import '../widgets/cloudy_night.dart' show lakeSceneSkyColors;
+import '../widgets/cloudy_night.dart' show LakeSkyContinuation, lakeSceneSkyColors;
 import '../widgets/home_recommendations.dart';
 import '../widgets/home_lake_backdrop.dart';
 import '../widgets/music_shelves.dart';
@@ -183,6 +183,7 @@ const _HomeShelves _emptyHomeShelves = (
 );
 
 class IndiaMusicScreenState extends State<IndiaMusicScreen> {
+  final _homeSkyContinuation = LakeSkyContinuation();
   final _catalog = YouTubeApiService();
   final _player = PlayerManager();
   final _auth = YouTubeMusicAuth();
@@ -336,6 +337,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   @override
   void dispose() {
+    _homeSkyContinuation.dispose();
     _clock.cancel();
     WeatherAtmosphere.instance.removeListener(_onWeatherChanged);
     _lifecycle.dispose();
@@ -1288,6 +1290,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           return SoulRefreshWrapper(
             storySubject: 'your Home mix',
             musicNotes: true,
+            homeSkyContinuation: _homeSkyContinuation,
             homeSkyEdgeColor: lakeSceneSkyColors(sky, weather, weather.haze).first,
             onRefresh: () => _refresh(rotate: true, requireMusic: true),
             child: FutureBuilder(
@@ -1304,6 +1307,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                         compactHomeHeader: true,
                         sceneClock: () => instant,
                         homeEdgeColor: palette.edge,
+                        skyContinuation: _homeSkyContinuation,
                       ),
                       feed: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
@@ -1328,7 +1332,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                               if (!AppPreferences.instance.hideFindYourMood &&
                                   shelves != null &&
                                   _hasMusic(shelves))
-                                section(MusicShelves(tracks: _quickPicks(shelves))),
+                                MusicShelves(tracks: _quickPicks(shelves)),
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 18),
                                 child: OutlinedButton.icon(
@@ -1357,26 +1361,26 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                   onRetry: () => _refresh(rotate: true),
                                 ),
                               ] else ...[
-                                section(_shelf(context, 'Made for you', shelves.personal,
-                                    featured: shelves.quickPicks.isEmpty)),
+                                _shelf(context, 'Made for you', shelves.personal,
+                                    featured: shelves.quickPicks.isEmpty),
                                 if (_contextShelf case final shelf?)
-                                  section(_shelf(context, shelf.title, shelf.items)),
-                                section(_discoverShelf(context, shelves.discover)),
+                                  _shelf(context, shelf.title, shelf.items),
+                                _discoverShelf(context, shelves.discover),
                                 for (var i = 0; i < shelves.ytmHome.length; i++)
-                                  section(_shelf(
+                                  _shelf(
                                     context,
                                     shelves.ytmHome[i].title,
                                     shelves.ytmHome[i].items,
                                     featured: shelves.personal.isEmpty && i == 0,
-                                  )),
-                                section(_shelf(context, 'Trending for you', shelves.trendingForYou)),
+                                  ),
+                                _shelf(context, 'Trending for you', shelves.trendingForYou),
                                 if (!AppPreferences.instance.hideRecents)
-                                  section(_shelf(
+                                  _shelf(
                                     context,
                                     'Forgotten favorites',
                                     shelves.forgottenFavorites,
-                                  )),
-                                section(_mixShelf(context, 'Mix playlists', shelves.songMixes)),
+                                  ),
+                                _mixShelf(context, 'Mix playlists', shelves.songMixes),
                               ],
                               if (!_auth.isSignedIn)
                                 TextButton.icon(

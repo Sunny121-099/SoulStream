@@ -8,6 +8,7 @@ import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
 import 'home_refresh_music.dart';
+import 'cloudy_night.dart' show LakeSkyContinuation;
 import 'soulstream_logo.dart';
 
 /// Shared state controller connecting an expandable [SoulRefreshWrapper]
@@ -123,6 +124,7 @@ class SoulRefreshWrapper extends StatefulWidget {
     this.nonScrollableDrag = false,
     this.musicNotes = false,
     this.homeSkyEdgeColor,
+    this.homeSkyContinuation,
   });
 
   final Future<void> Function() onRefresh;
@@ -144,6 +146,7 @@ class SoulRefreshWrapper extends StatefulWidget {
 
   /// Only Home supplies its hero's actual top-of-sky color.
   final Color? homeSkyEdgeColor;
+  final LakeSkyContinuation? homeSkyContinuation;
 
   @override
   State<SoulRefreshWrapper> createState() => _SoulRefreshWrapperState();
@@ -735,6 +738,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
                     gathering: _isRefreshing,
                     releasing: _justCompleted,
                     skyEdgeColor: widget.homeSkyEdgeColor,
+                    skyContinuation: widget.homeSkyContinuation,
                   )
                 else if (stageHeight > 0.5)
                   _RefreshStageCanvas(

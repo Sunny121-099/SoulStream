@@ -47,6 +47,45 @@ double _lakeSkyWeatherShade(LakeWeather weather) => weather.thunder ? .82
     : weather.raining ? .51 : weather.snowing ? .31
     : weather.conditions == LakeConditions.wind ? .19 : 0.0;
 
+/// Shares the banner's exact paint geometry and animation phase with the
+/// exposed Home pull strip, without changing the size of the original lake.
+class LakeSkyContinuation extends ChangeNotifier {
+  _Lake? _source;
+  Size? _heroSize;
+  bool _closed = false;
+
+  void _update(_Lake painter, Size size) {
+    if (_closed || (size == _heroSize && _source != null &&
+        !painter.shouldRepaint(_source!))) return;
+    _source?.phase.removeListener(notifyListeners);
+    _source?.cloudDrift.removeListener(notifyListeners);
+    _source = painter;
+    _heroSize = size;
+    painter.phase.addListener(notifyListeners);
+    painter.cloudDrift.addListener(notifyListeners);
+    notifyListeners();
+  }
+
+  void paint(Canvas canvas, Size stripSize) {
+    final source = _source;
+    final heroSize = _heroSize;
+    if (source == null || heroSize == null || heroSize.width != stripSize.width) return;
+    canvas.save();
+    canvas.clipRect(Offset.zero & stripSize);
+    canvas.translate(0, stripSize.height);
+    source.paintSkyContinuation(canvas, heroSize, stripSize.height);
+    canvas.restore();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _source?.phase.removeListener(notifyListeners);
+    _source?.cloudDrift.removeListener(notifyListeners);
+    super.dispose();
+  }
+}
+
 /// The short lake/logo clock and the much slower cloud drift share the banner's
 /// visibility and reduced-motion policy.
 class CloudyNightScene extends StatelessWidget {
@@ -54,7 +93,7 @@ class CloudyNightScene extends StatelessWidget {
       {super.key, required this.phase, required this.topInset,
       this.cloudDrift = const AlwaysStoppedAnimation(0.0),
       this.sky = LakeSky.preview, this.referenceMoon = false, this.haze = 0,
-      this.weather = LakeWeather.neutral, this.homeEdgeColor});
+      this.weather = LakeWeather.neutral, this.homeEdgeColor, this.skyContinuation});
   final Animation<double> phase;
   final Animation<double> cloudDrift;
   final LakeSky sky;
@@ -63,6 +102,7 @@ class CloudyNightScene extends StatelessWidget {
   final LakeWeather weather;
   final Color? homeEdgeColor;
   final double topInset;
+  final LakeSkyContinuation? skyContinuation;
 
   SoulFace get expression => switch (weather.conditions) {
     LakeConditions.thunder || LakeConditions.wind => SoulFace.squint,
@@ -81,11 +121,15 @@ class CloudyNightScene extends StatelessWidget {
           final h = constraints.maxHeight;
           final size = math.min(w * .264, (h - topInset) * .69);
           final foot = h - (h - topInset) * .131;
+          final landscape = _Lake(phase, cloudDrift, sky,
+            referenceMoon, haze, weather, topInset, size, homeEdgeColor);
+          if (skyContinuation case final continuation?) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (context.mounted) continuation._update(landscape, Size(w, h));
+            });
+          }
           return Stack(clipBehavior: Clip.hardEdge, children: [
-            Positioned.fill(
-              child: CustomPaint(painter: _Lake(phase, cloudDrift, sky,
-                referenceMoon, haze, weather, topInset, size, homeEdgeColor)),
-            ),
+            Positioned.fill(child: CustomPaint(painter: landscape)),
             Positioned(
               left: w * .803 - size / 2,
               top: foot - size * .726,
@@ -146,7 +190,12 @@ class _Lake extends CustomPainter {
   });
 
   @override
-  void paint(Canvas c, Size size) {
+  void paint(Canvas c, Size size) => _paint(c, size);
+
+  void paintSkyContinuation(Canvas c, Size heroSize, double above) =>
+      _paint(c, heroSize, above: above);
+
+  void _paint(Canvas c, Size size, {double above = 0}) {
     final w = size.width;
     final height = size.height;
     final h = height - inset;
@@ -200,7 +249,12 @@ class _Lake extends CustomPainter {
           weather.thunder ? const Color(0xff283247) : const Color(0xff54677d),
           weather.thunder ? .57 : weather.raining ? .23 : 0,
         )!;
-    fill(Rect.fromLTRB(0, 0, w, horizon + 1), lakeSceneSkyColors(sky, weather, haze));
+    final skyBounds = Rect.fromLTRB(0, 0, w, horizon + 1);
+    c.drawRect(Rect.fromLTRB(0, -above, w, horizon + 1), Paint()..shader =
+      LinearGradient(
+        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: lakeSceneSkyColors(sky, weather, haze),
+      ).createShader(skyBounds));
     final dawnDusk = warmth * (1 - weatherShade) * (1 - haze * .56);
     if (dawnDusk > .01) {
       // Diffuse first/last light appears before the body clears the skyline.
@@ -334,6 +388,9 @@ class _Lake extends CustomPainter {
         const Color(0xff5175aa), const Color(0xff1e3864));
     driftingCloud(.05, .331, .43, .131, 2,
         const Color(0xff5074ae), const Color(0xff243e77));
+
+    // Sky-only pass: never draw a second lake, bank, mascot or weather label.
+    if (above > 0) return;
 
     LakeWeatherDetail.distantStorm(c, size, inset, horizon, weather, t);
 

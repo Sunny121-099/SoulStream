@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import 'cloudy_night.dart' show LakeSkyContinuation;
 import 'soulstream_logo.dart';
 
 Color _fade(Color color, double opacity) =>
@@ -19,12 +20,14 @@ class HomeMusicRefreshStage extends StatelessWidget {
     required this.gathering,
     required this.releasing,
     this.skyEdgeColor,
+    this.skyContinuation,
   });
 
   final double height, topInset, phase, pullProgress;
   final Color accent;
   final bool gathering, releasing;
   final Color? skyEdgeColor;
+  final LakeSkyContinuation? skyContinuation;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +54,11 @@ class HomeMusicRefreshStage extends StatelessWidget {
                       begin: Alignment.topCenter, end: Alignment.bottomCenter,
                       colors: [Color.lerp(color, const Color(0xff728aa9), .08)!, color],
                     )),
+                  ),
+                if (skyContinuation case final continuation?)
+                  CustomPaint(
+                    key: const ValueKey('home-refresh-cloud-sky'),
+                    painter: _HomePullSkyPainter(continuation),
                   ),
                 if (!releasing)
                   CustomPaint(
@@ -97,6 +105,18 @@ class HomeMusicRefreshStage extends StatelessWidget {
       ),
     );
   }
+}
+
+class _HomePullSkyPainter extends CustomPainter {
+  _HomePullSkyPainter(this.continuation) : super(repaint: continuation);
+  final LakeSkyContinuation continuation;
+
+  @override
+  void paint(Canvas canvas, Size size) => continuation.paint(canvas, size);
+
+  @override
+  bool shouldRepaint(_HomePullSkyPainter oldDelegate) =>
+      oldDelegate.continuation != continuation;
 }
 
 double _noteY(double height, double inset) =>

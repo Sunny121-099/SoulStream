@@ -11,7 +11,7 @@ import 'package:soulstream/models/lake_weather.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/widgets/home_lake_backdrop.dart';
-import 'package:soulstream/widgets/cloudy_night.dart' show lakeSceneSkyColors;
+import 'package:soulstream/widgets/cloudy_night.dart' show LakeSkyContinuation, lakeSceneSkyColors;
 import 'package:soulstream/widgets/soul_refresh_stage.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
 import 'package:soulstream/widgets/music_shelves.dart';
@@ -105,6 +105,7 @@ void main() {
       final sky = LakeSky.at(localTime, coordinates: position);
       final conditions = LakeWeather.forReport(weather);
       final palette = HomeLakePalette.fromScene(sky, conditions);
+      final skyContinuation = LakeSkyContinuation();
       final refreshes = [Completer<void>(), Completer<void>()];
       final scroll = [ScrollController(), ScrollController()];
       final imageKey = GlobalKey();
@@ -136,10 +137,11 @@ void main() {
                           child: SoulRefreshWrapper(
                             musicNotes: true,
                             onRefresh: () => refreshes[before ? 0 : 1].future,
-                            homeSkyEdgeColor: before ? null : lakeSceneSkyColors(sky, conditions, conditions.haze).first,
+                            homeSkyEdgeColor: lakeSceneSkyColors(sky, conditions, conditions.haze).first,
+                            homeSkyContinuation: before ? null : skyContinuation,
                             child: HomeLakeFeedView(
                             controller: scroll[before ? 0 : 1],
-                            palette: before ? null : palette,
+                            palette: palette,
                             banner: SamsungWeatherBanner(
                               onSearch: () {},
                               compactHomeHeader: true,
@@ -147,18 +149,19 @@ void main() {
                               sceneWeather: weather,
                               sceneCoordinates: position,
                               sceneClock: () => localTime,
-                              homeEdgeColor: before ? null : palette.edge,
+                              homeEdgeColor: palette.edge,
+                              skyContinuation: before ? null : skyContinuation,
                             ),
                             feed: Padding(
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
                               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                                HomeLakeSection(palette: before ? null : palette,
+                                HomeLakeSection(palette: palette,
                                   child: HomeRecommendations(
                                     picks: tracks, refreshCount: 0,
                                     loadMood: (_) async => tracks,
                                     onPlay: (_, __, ___, ____) {}, onMore: (_) {},
                                   )),
-                                HomeLakeSection(palette: before ? null : palette,
+                                HomeLakeSection(palette: before ? palette : null,
                                   child: MusicShelves(tracks: tracks)),
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 18),
@@ -219,8 +222,38 @@ void main() {
           await pull.up();
           await tester.pump(const Duration(milliseconds: 450));
         }
-        expect(find.byKey(const ValueKey('home-refresh-sky')), findsOneWidget);
+        expect(find.byKey(const ValueKey('home-refresh-sky')), findsNWidgets(2));
+        expect(find.byKey(const ValueKey('home-refresh-cloud-sky')), findsOneWidget);
         expect(find.text('Gathering your picks'), findsNWidgets(2));
+        final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(imageKey));
+        final strips = find.byKey(const ValueKey('home-refresh-sky'));
+        final beforeEdge = boundary.globalToLocal(tester.getBottomLeft(strips.first));
+        final afterEdge = boundary.globalToLocal(tester.getBottomLeft(strips.last));
+        final distances = await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+            int distance(Offset a, Offset b) {
+              final xa = a.dx.round(), ya = a.dy.round();
+              final xb = b.dx.round(), yb = b.dy.round();
+              final i = 4 * (ya * image.width + xa);
+              final j = 4 * (yb * image.width + xb);
+              return [0, 1, 2].fold(0, (sum, k) =>
+                sum + (rgba.getUint8(i + k) - rgba.getUint8(j + k)).abs());
+            }
+            var seam = 0;
+            var above = 0;
+            for (final x in [18.0, 36.0, 56.0, 80.0, 102.0, 124.0, 275.0, 292.0]) {
+              seam += distance(afterEdge + Offset(x, -2), afterEdge + Offset(x, 2));
+              above += distance(afterEdge + Offset(x, -15), beforeEdge + Offset(x, -15));
+            }
+            return (seam: seam / 8, above: above / 8);
+          } finally { image.dispose(); }
+        });
+        expect(distances!.seam, lessThan(26),
+          reason: 'Cloud and halo edges carry across the actual pull seam without a hard color cut.');
+        expect(distances.above, greaterThan(9),
+          reason: 'The actual sky structure is painted above the old flat strip.');
         await capture('Pull-Sky-Day');
         for (final refresh in refreshes) {
           refresh.complete();
@@ -229,6 +262,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 240));
       }
       await tester.pumpWidget(const SizedBox());
+      skyContinuation.dispose();
       for (final controller in scroll) { controller.dispose(); }
     }
   });
