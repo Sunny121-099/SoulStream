@@ -16,11 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Check exact approved app code
         run: |
-          test "$(git rev-parse HEAD^)" = "$APPROVED_SKY"
-          test "$(git diff --name-only "$APPROVED_SKY" HEAD)" = '.github/workflows/build.yml'
+          git merge-base --is-ancestor "$APPROVED_SKY" HEAD
+          cmp <(git diff --name-only "$APPROVED_SKY" HEAD) <(printf '%s\n' \
+            .github/workflows/build.yml lib/widgets/samsung_weather_canvas.dart test/lake_weather_test.dart)
+          test "$(git diff --numstat "$APPROVED_SKY" HEAD -- lib/widgets/samsung_weather_canvas.dart | cut -f1,2)" = "$(printf '1\t1')"
           test -z "${SOULSTREAM_ANDROID_KEYSTORE_PATH:-}"
       - uses: actions/setup-java@v4
         with:

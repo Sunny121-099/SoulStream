@@ -11,6 +11,7 @@ WeatherData report(int code, {double temperature = 18, int clouds = 0,
   double wind = 0, bool fallback = false}) => WeatherData.fromWmoCode(
     code: code, temperature: temperature, cityName: '', windSpeed: wind,
     cloudCover: clouds, isFallback: fallback, isDay: true,
+    placeType: WeatherPlaceType.lake,
   );
 
 void main() {
@@ -69,6 +70,9 @@ void main() {
       await tester.pump();
       final scene = tester.widget<CloudyNightScene>(find.byType(CloudyNightScene));
       expect(scene.weather.conditions, expected);
+      expect(weather.placeType, WeatherPlaceType.lake);
+      expect(find.text('Feels ${weather.temperature.round()}°C'), findsOneWidget);
+      expect(find.textContaining('°C •'), findsNothing);
       expect(tester.widget<SoulStreamLogo>(find.byType(SoulStreamLogo)).face, face);
       expect(scene.phase, isA<AlwaysStoppedAnimation<double>>());
       expect(scene.cloudDrift, isA<AlwaysStoppedAnimation<double>>());

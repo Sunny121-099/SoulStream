@@ -312,7 +312,7 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                         ),
                       ),
                       Text(
-                        'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
+                        'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C',
                         style: TextStyle(
                           color:
                               Colors.white.withValues(alpha: 0.88),
