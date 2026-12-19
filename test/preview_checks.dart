@@ -160,11 +160,11 @@ void previewChecks() {
     final player = PlayerManager();
     final wasAutoPlay = player.autoPlayMix;
     player.setAutoPlayMix(false);
-    final chosen = find.text('Fresh result');
+    final chosen = find.text('Other result');
     await tester.ensureVisible(chosen);
     await tester.tap(chosen);
     await tester.pump();
-    expect(player.queue.map((song) => song.youtubeVideoId), [_result.videoId]);
+    expect(player.queue.map((song) => song.youtubeVideoId), [other.videoId]);
     await tester.runAsync(() => player.stopPlayback());
     player.setAutoPlayMix(wasAutoPlay);
     await press('Clear search');

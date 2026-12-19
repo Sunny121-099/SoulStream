@@ -922,97 +922,100 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                               color: Colors.white
                                                   .withValues(alpha: 0.06)),
                                         ),
-                                        child: ListTile(
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                  horizontal: 8, vertical: 2),
-                                          leading: ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                            child: song.imageUrl
-                                                    .startsWith('http')
-                                                ? Image.network(
-                                                    song.imageUrl,
-                                                    width: 52,
-                                                    height: 52,
-                                                    cacheWidth: 156,
-                                                    cacheHeight: 156,
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder:
-                                                        (_, __, ___) =>
-                                                            Container(
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: ListTile(
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                    horizontal: 8, vertical: 2),
+                                            leading: ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              child: song.imageUrl
+                                                      .startsWith('http')
+                                                  ? Image.network(
+                                                      song.imageUrl,
                                                       width: 52,
                                                       height: 52,
-                                                      color: const Color(
-                                                          0xFF18181D),
+                                                      cacheWidth: 156,
+                                                      cacheHeight: 156,
+                                                      fit: BoxFit.cover,
+                                                      errorBuilder:
+                                                          (_, __, ___) =>
+                                                              Container(
+                                                        width: 52,
+                                                        height: 52,
+                                                        color: const Color(
+                                                            0xFF18181D),
+                                                        child: const Icon(
+                                                            Icons
+                                                                .music_note_rounded,
+                                                            color:
+                                                                Colors.white54),
+                                                      ),
+                                                    )
+                                                  : Container(
+                                                      width: 52,
+                                                      height: 52,
+                                                      color:
+                                                          const Color(0xFF18181D),
                                                       child: const Icon(
                                                           Icons
                                                               .music_note_rounded,
-                                                          color:
-                                                              Colors.white54),
+                                                          color: Colors.white54),
                                                     ),
-                                                  )
-                                                : Container(
-                                                    width: 52,
-                                                    height: 52,
-                                                    color:
-                                                        const Color(0xFF18181D),
-                                                    child: const Icon(
-                                                        Icons
-                                                            .music_note_rounded,
-                                                        color: Colors.white54),
-                                                  ),
-                                          ),
-                                          title: Text(
-                                            song.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
                                             ),
-                                          ),
-                                          subtitle: Text(
-                                            song.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white54,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          trailing: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              SweetHeartButton(
-                                                compact: true,
-                                                size: 20,
-                                                isFavorite: _playerManager
-                                                    .isFavorite(song),
-                                                inactiveColor: Colors.white54,
-                                                onToggle: () => _playerManager
-                                                    .toggleFavorite(song),
+                                            title: Text(
+                                              song.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
                                               ),
-                                              IconButton(
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                icon: const Icon(
-                                                  Icons.close_rounded,
-                                                  color: Colors.white38,
-                                                  size: 18,
+                                            ),
+                                            subtitle: Text(
+                                              song.artist,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white54,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            trailing: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                SweetHeartButton(
+                                                  compact: true,
+                                                  size: 20,
+                                                  isFavorite: _playerManager
+                                                      .isFavorite(song),
+                                                  inactiveColor: Colors.white54,
+                                                  onToggle: () => _playerManager
+                                                      .toggleFavorite(song),
                                                 ),
-                                                onPressed: () => _playerManager
-                                                    .removeSearchPlay(song),
-                                              ),
-                                            ],
+                                                IconButton(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  icon: const Icon(
+                                                    Icons.close_rounded,
+                                                    color: Colors.white38,
+                                                    size: 18,
+                                                  ),
+                                                  onPressed: () => _playerManager
+                                                      .removeSearchPlay(song),
+                                                ),
+                                              ],
+                                            ),
+                                            onTap: () {
+                                              FocusManager.instance.primaryFocus
+                                                  ?.unfocus();
+                                              _playerManager
+                                                  .recordSearchPlay(song);
+                                              _playerManager.playSong(song);
+                                            },
                                           ),
-                                          onTap: () {
-                                            FocusManager.instance.primaryFocus
-                                                ?.unfocus();
-                                            _playerManager
-                                                .recordSearchPlay(song);
-                                            _playerManager.playSong(song);
-                                          },
                                         ),
                                       ),
                                   ],
@@ -1070,60 +1073,63 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                             : Colors.transparent,
                                         borderRadius: BorderRadius.circular(14),
                                       ),
-                                      child: ListTile(
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 2),
-                                        leading: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          child: Image.network(
-                                            item.defaultThumbnail,
-                                            width: 52,
-                                            height: 52,
-                                            cacheWidth: 156,
-                                            cacheHeight: 156,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) =>
-                                                Container(
+                                      child: Material(
+                                        type: MaterialType.transparency,
+                                        child: ListTile(
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 8, vertical: 2),
+                                          leading: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            child: Image.network(
+                                              item.defaultThumbnail,
                                               width: 52,
                                               height: 52,
-                                              color: const Color(0xFF18181D),
-                                              child: const Icon(
-                                                Icons.music_note_rounded,
-                                                color: Colors.white54,
+                                              cacheWidth: 156,
+                                              cacheHeight: 156,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) =>
+                                                  Container(
+                                                width: 52,
+                                                height: 52,
+                                                color: const Color(0xFF18181D),
+                                                child: const Icon(
+                                                  Icons.music_note_rounded,
+                                                  color: Colors.white54,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        title: Text(
-                                          item.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: isCurrent
-                                                ? Colors.redAccent
-                                                : Colors.white,
-                                            fontWeight: FontWeight.bold,
+                                          title: Text(
+                                            item.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: isCurrent
+                                                  ? Colors.redAccent
+                                                  : Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
-                                        ),
-                                        subtitle: Text(
-                                          item.channelTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.grey[400],
-                                            fontSize: 12,
+                                          subtitle: Text(
+                                            item.channelTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.grey[400],
+                                              fontSize: 12,
+                                            ),
                                           ),
+                                          trailing: TrackActions(song: song),
+                                          onTap: () {
+                                            FocusManager.instance.primaryFocus
+                                                ?.unfocus();
+                                            _playerManager.recordSearchPlay(song);
+                                            _playerManager.playSong(song, origin: _resultQuery.isEmpty
+                                                ? null : PlaybackOrigin(OriginType.search, _resultQuery, mode: _searchMode.name));
+                                          },
                                         ),
-                                        trailing: TrackActions(song: song),
-                                        onTap: () {
-                                          FocusManager.instance.primaryFocus
-                                              ?.unfocus();
-                                          _playerManager.recordSearchPlay(song);
-                                          _playerManager.playSong(song, origin: _resultQuery.isEmpty
-                                              ? null : PlaybackOrigin(OriginType.search, _resultQuery, mode: _searchMode.name));
-                                        },
                                       ),
                                     );
                                   }),
