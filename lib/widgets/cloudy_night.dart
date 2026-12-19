@@ -56,7 +56,9 @@ class LakeSkyContinuation extends ChangeNotifier {
 
   void _update(_Lake painter, Size size) {
     if (_closed || (size == _heroSize && _source != null &&
-        !painter.shouldRepaint(_source!))) return;
+        !painter.shouldRepaint(_source!))) {
+      return;
+    }
     _source?.phase.removeListener(notifyListeners);
     _source?.cloudDrift.removeListener(notifyListeners);
     _source = painter;
@@ -362,7 +364,7 @@ class _Lake extends CustomPainter {
     }
 
     void driftingCloud(double x, double y, double width, double depth,
-        int turns, Color rim, Color base) {
+        int turns, Color rim, Color base, {double opacity = 1}) {
       final left = lakeCloudOffset(initial: x, width: width,
         turns: turns, elapsed: cloudDrift.value);
       if (left >= 1 || left + width <= 0) return;
@@ -370,11 +372,19 @@ class _Lake extends CustomPainter {
           surface(rim,
             Color.lerp(const Color(0xfff5fcff), const Color(0xffdceaf2), haze)!,
             const Color(0xffffe3d7),
-            const Color(0xffffba89), .80),
+            const Color(0xffffba89), .80).withValues(alpha: opacity),
           surface(base,
             Color.lerp(const Color(0xffb4deed), const Color(0xff9cb3c5), haze)!,
             const Color(0xffa999c4),
-            const Color(0xff7b638d), .65));
+            const Color(0xff7b638d), .65).withValues(alpha: opacity));
+    }
+    // A thin high wisp crosses the original viewport's top naturally. Its
+    // shape belongs to the same coordinates, not to the pulled strip; in
+    // clear weather it stays translucent and off the center of the sun.
+    if (day > .17 || haze > .45) {
+      driftingCloud(.018, -.205, .62, .238, 1,
+        const Color(0xff7590b1), const Color(0xff486381),
+        opacity: .43 + .17 * haze);
     }
     driftingCloud(.04, .145, .48, .21, 1,
         const Color(0xff7193cc), const Color(0xff304e89));
