@@ -131,6 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               _buildSearchBar(),
               const SizedBox(height: 18),
+              _sectionHeader('ACCOUNTS'),
               _settingsCard([
                 const SpotifyAccountTile(),
                 ListTile(
@@ -164,6 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
               const SizedBox(height: 22),
+              _sectionHeader('MUSIC'),
               _settingsCard([
                 _navTile(
                   icon: Icons.download_for_offline_outlined,
@@ -186,6 +188,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () =>
                       _openPage(context, const _ContentPreferencesPage()),
                 ),
+              ]),
+              const SizedBox(height: 22),
+              _sectionHeader('APP EXPERIENCE'),
+              _settingsCard([
                 _navTile(
                   icon: Icons.palette_outlined,
                   title: 'Appearance',
@@ -200,6 +206,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () =>
                       _openPage(context, const _HapticsSettingsPage()),
                 ),
+              ]),
+              const SizedBox(height: 22),
+              _sectionHeader('MANAGE APP'),
+              _settingsCard([
                 _navTile(
                   icon: Icons.storage_rounded,
                   title: 'Storage',
@@ -2271,12 +2281,21 @@ class _SettingsSubPageScaffold extends StatelessWidget {
       // Build all Playback targets so search can reveal even the final row.
       body: listenable == null ? SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: childrenBuilder(context)),
+        child: Theme(
+          data: _settingsSwitchTheme(context),
+          child: Builder(builder: (context) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: childrenBuilder(context),
+          )),
+        ),
       ) : ListenableBuilder(
         listenable: listenable!,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
-          children: childrenBuilder(context),
+        builder: (context, _) => Theme(
+          data: _settingsSwitchTheme(context),
+          child: Builder(builder: (context) => ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
+            children: childrenBuilder(context),
+          )),
         ),
       ),
     );
@@ -2299,6 +2318,29 @@ Widget _sectionHeader(String title) {
   );
 }
 
+ThemeData _settingsSwitchTheme(BuildContext context) {
+  final inherited = Theme.of(context);
+  bool enabledSelected(Set<WidgetState> states) =>
+      !states.contains(WidgetState.disabled) &&
+      states.contains(WidgetState.selected);
+  return inherited.copyWith(
+    switchTheme: inherited.switchTheme.copyWith(
+      thumbColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.disabled)
+              ? const Color(0xFF9A9BA4)
+              : const Color(0xFFFFFFFF)),
+      trackColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.disabled)
+              ? const Color(0xFF393940)
+              : enabledSelected(states)
+                  ? const Color(0xFF246AF5)
+                  : const Color(0xFF55565F)),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      trackOutlineWidth: const WidgetStatePropertyAll(0),
+    ),
+  );
+}
+
 Widget _settingsCard(List<Widget> controls) {
   return ListenableBuilder(
     listenable: AppPreferences.instance,
@@ -2313,7 +2355,7 @@ Widget _settingsCard(List<Widget> controls) {
     ),
     builder: (context, child) {
       final glass = LiquidGlassTreatment.of(context);
-      const radius = BorderRadius.all(Radius.circular(20));
+      const radius = BorderRadius.all(Radius.circular(24));
       if (glass == LiquidGlassTreatment.glass) {
         return ClipRRect(
           borderRadius: radius,
@@ -2326,7 +2368,7 @@ Widget _settingsCard(List<Widget> controls) {
                 ),
               ),
               Material(color: Colors.transparent, child: child),
-              const Positioned.fill(child: LiquidGlassRim(radius: 20)),
+              const Positioned.fill(child: LiquidGlassRim(radius: 24)),
             ],
           ),
         );
@@ -2352,6 +2394,7 @@ Widget _navTile({
   required VoidCallback onTap,
 }) {
   return ListTile(
+    minVerticalPadding: 12,
     leading: Icon(icon, color: Colors.white),
     title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
     subtitle: Text(subtitle, style: const TextStyle(color: Colors.white54)),
