@@ -239,7 +239,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniTopColor.withValues(alpha: lightFrost ? .08 : .16),
                     const Color(0xFF18191D).withValues(
-                      alpha: lightFrost ? (fastGlass ? .49 : .36) : (fastGlass ? .69 : .51),
+                      alpha: lightFrost ? (fastGlass ? .39 : .23) : (fastGlass ? .69 : .51),
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
@@ -249,7 +249,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
                     miniBottomColor.withValues(alpha: lightFrost ? .07 : .14),
                     const Color(0xFF141518).withValues(
-                      alpha: lightFrost ? (fastGlass ? .59 : .47) : (fastGlass ? .78 : .68),
+                      alpha: lightFrost ? (fastGlass ? .48 : .33) : (fastGlass ? .78 : .68),
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
@@ -275,7 +275,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final fullShiftY = (1.0 - artCurve) * 20.0;
                 final borderAlpha = (glass == LiquidGlassTreatment.glass
                     ? 0.08 : 0.14) * (1.0 - opaqueT);
-                final shadowAlpha = 0.45 * (1.0 - t);
+                final shadowAlpha =
+                    (lightFrost ? 0.22 : 0.45) * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
 
                 // Invariant element hierarchy across all t in [0.0, 1.0] so
@@ -383,8 +384,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                           gradient: LinearGradient(
                                             colors: [
                                               Colors.transparent,
-                                              Colors.black.withValues(alpha: .28 * (1 - opaqueT)),
-                                              Colors.black.withValues(alpha: .28 * (1 - opaqueT)),
+                                              Colors.black.withValues(alpha: .18 * (1 - opaqueT)),
+                                              Colors.black.withValues(alpha: .18 * (1 - opaqueT)),
                                               Colors.transparent,
                                             ],
                                             stops: const [0, .26, .79, 1],
