@@ -139,7 +139,9 @@ void previewChecks() {
       await tester.enterText(find.byType(TextField), q);
       await tester.pump(const Duration(milliseconds: 300));
     }
-    api.songs['newer']!.complete(const YouTubeSearchResult(items: [_result]));
+    const other = YouTubeVideoItem(videoId: 'other123456', title: 'Other result',
+        channelTitle: 'Other singer', thumbnailUrl: '');
+    api.songs['newer']!.complete(const YouTubeSearchResult(items: [_result, other]));
     await tester.pump();
     await tester.pump();
     expect(find.text('Fresh result'), findsOneWidget);
@@ -155,6 +157,16 @@ void previewChecks() {
     expect(find.text('Fresh result'), findsOneWidget);
     await press('Expand search');
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'newer');
+    final player = PlayerManager();
+    final wasAutoPlay = player.autoPlayMix;
+    player.setAutoPlayMix(false);
+    final chosen = find.text('Fresh result');
+    await tester.ensureVisible(chosen);
+    await tester.tap(chosen);
+    await tester.pump();
+    expect(player.queue.map((song) => song.youtubeVideoId), [_result.videoId]);
+    await tester.runAsync(() => player.stopPlayback());
+    player.setAutoPlayMix(wasAutoPlay);
     await press('Clear search');
     expect(find.text('Fresh result'), findsNothing);
     await tester.pumpWidget(const SizedBox());

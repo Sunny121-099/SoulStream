@@ -216,11 +216,11 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (isQuickPicks && covers.length > 1)
+        if (covers.length > 1)
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
-              key: const ValueKey('quick_picks_play_all'),
+              key: ValueKey(isQuickPicks ? 'quick_picks_play_all' : 'mood_picks_play_all'),
               onPressed: () => widget.onPlay(
                   covers.first, covers, _mood.label, coverOrigin),
               icon: const Icon(Icons.play_arrow_rounded),
@@ -233,7 +233,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
           // A Quick Picks tile selects only the song. AutoPlay, not the
           // unrelated discovery shelf, supplies its automatic continuation.
           onTap: (song) => widget.onPlay(song,
-              isQuickPicks ? [song] : covers, _mood.label, coverOrigin),
+              [song], _mood.label, coverOrigin),
           onMore: widget.onMore,
         ),
         if (mix.isNotEmpty) ...[

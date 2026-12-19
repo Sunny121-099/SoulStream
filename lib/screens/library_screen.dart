@@ -193,7 +193,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 final song = tracks[index - 1];
                 return SongTile(
                   song: song,
-                  queue: tracks,
                   playerManager: playerManager,
                   showPlayingIndicator: false,
                 );
@@ -1081,7 +1080,6 @@ class _LikedSongsScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
             itemBuilder: (context, index) => SongTile(
               song: songs[index],
-              queue: songs,
               playerManager: playerManager,
               showPlayingIndicator: false,
             ),
@@ -1177,7 +1175,6 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
             itemBuilder: (_, index) => SongTile(
               song: result.songs[index],
-              queue: result.songs,
               playerManager: _player,
               showPlayingIndicator: false,
             ),
@@ -1213,6 +1210,12 @@ class PlaylistDetailScreen extends StatelessWidget {
             .where((song) => song.isYouTubeMusic || song.isLocalDevice)
             .toList();
 
+        void play(Song song, {bool wholePlaylist = false}) {
+          Navigator.pop(context);
+          playerManager.playSong(song,
+              queue: wholePlaylist ? tracks : null, queueTitle: pl.name,
+              origin: PlaybackOrigin(OriginType.playlist, pl.id));
+        }
         final wideCover = prefs.fullScreenPageArtwork;
         return Scaffold(
           backgroundColor: Colors.black,
@@ -1228,7 +1231,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  itemCount: tracks.length + (wideCover ? 1 : 0),
+                  itemCount: tracks.length + (wideCover ? 1 : 0) + 1,
                   padding: EdgeInsets.symmetric(
                     horizontal: wideCover ? 0 : 12, vertical: wideCover ? 0 : 12,
                   ),
@@ -1241,16 +1244,18 @@ class PlaylistDetailScreen extends StatelessWidget {
                         fallbackIcon: Icons.queue_music_rounded,
                       );
                     }
-                    final song = tracks[wideCover ? row - 1 : row];
+                    final offset = wideCover ? 1 : 0;
+                    if (row == offset) {
+                      return ListTile(
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: const Text('Play all'),
+                        onTap: () => play(tracks.first, wholePlaylist: true),
+                      );
+                    }
+                    final song = tracks[row - offset - 1];
                     final tile = SongTile(
                       song: song,
-                      queue: tracks,
-                      onPlay: () {
-                        Navigator.pop(context);
-                        playerManager.playSong(song,
-                            queue: tracks, queueTitle: pl.name,
-                            origin: PlaybackOrigin(OriginType.playlist, pl.id));
-                      },
+                      onPlay: () => play(song),
                       playerManager: playerManager,
                       onRemove: () =>
                           playerManager.removeSongFromPlaylist(pl.id, song),

@@ -111,8 +111,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
           if (data == null) return const Center(child: CircularProgressIndicator());
           final entry = data.entry;
           final tracks = data.tracks;
-          void play(Song song) {
-            player.playSong(song, queue: tracks, queueTitle: entry.name,
+          void play(Song song, {bool wholeCollection = false}) {
+            player.playSong(song, queue: wholeCollection ? tracks : null,
+              queueTitle: entry.name,
               origin: PlaybackOrigin(artist ? OriginType.artist : OriginType.album,
                   entry.id, name: entry.name));
             Navigator.of(context).popUntil((route) => route.settings.name != 'soulstream/catalog');
@@ -139,7 +140,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60))),
                     if (tracks.isNotEmpty) ...[
                       const SizedBox(height: 16),
-                      Center(child: FilledButton.icon(onPressed: () => play(tracks.first),
+                      Center(child: FilledButton.icon(onPressed: () => play(tracks.first, wholeCollection: true),
                         icon: const Icon(Icons.play_arrow_rounded), label: const Text('Play all'))),
                     ],
                     if (data.albums.isNotEmpty) ...[
@@ -163,7 +164,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     if (tracks.isEmpty) Center(child: TextButton(onPressed: _retry,
                       child: const Text('No tracks loaded · Retry'))),
                     for (final song in tracks)
-                      SongTile(song: song, queue: tracks, playerManager: player, onPlay: () => play(song)),
+                      SongTile(song: song, playerManager: player, onPlay: () => play(song)),
                   ].map((child) => Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: child,

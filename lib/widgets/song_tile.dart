@@ -88,7 +88,6 @@ class ArtworkThumb extends StatelessWidget {
 /// Reusable dark-themed track row with queue & playlist actions.
 class SongTile extends StatelessWidget {
   final Song song;
-  final List<Song> queue;
   final PlayerManager playerManager;
   final bool showPlayingIndicator;
   final VoidCallback? onRemove;
@@ -97,7 +96,6 @@ class SongTile extends StatelessWidget {
   const SongTile({
     super.key,
     required this.song,
-    required this.queue,
     required this.playerManager,
     this.showPlayingIndicator = true,
     this.onRemove,
@@ -374,7 +372,7 @@ class SongTile extends StatelessWidget {
           ],
         ),
         onLongPress: () => _showSongMenu(context),
-        onTap: onPlay ?? () => playerManager.playSong(song, queue: queue),
+        onTap: onPlay ?? () => playerManager.playSong(song),
       ),
     );
   }

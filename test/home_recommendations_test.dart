@@ -386,6 +386,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('An individual mood pick is a seed; Play all keeps display order',
+      (tester) async {
+    final tracks = _songs(3, 'Mood Track');
+    late Song selected;
+    late List<Song> queue;
+    await showHome(tester, picks: _songs(1), load: (_) async => tracks,
+      play: (song, list, _) {
+        selected = song;
+        queue = list;
+      });
+    await select(tester, 'Romance');
+    await tester.pumpAndSettle();
+    final cover = find.descendant(of: find.byType(PageView),
+        matching: find.byType(InkWell)).hitTestable().at(1);
+    await tester.tap(cover);
+    expect(selected, tracks[1]);
+    expect(queue, [tracks[1]]);
+    await tester.tap(find.byKey(const ValueKey('mood_picks_play_all')));
+    expect(selected, tracks.first);
+    expect(queue, tracks);
+  });
+
   testWidgets('Late responses cannot replace the selected mood', (tester) async {
     final romance = Completer<List<Song>>();
     final happy = Completer<List<Song>>();

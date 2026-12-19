@@ -27,6 +27,16 @@ class DownloadsScreen extends StatelessWidget {
           }
           return ListView(
             children: [
+              if (songs.length > 1)
+                ListTile(
+                  leading: const Icon(Icons.play_arrow_rounded),
+                  title: const Text('Play all downloads'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    PlayerManager().playSong(songs.first,
+                        queue: songs, queueTitle: 'Downloads');
+                  },
+                ),
               for (final song in service.active)
                 ListTile(
                   leading: const Icon(Icons.downloading),
@@ -44,7 +54,7 @@ class DownloadsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.of(context).pop();
                     PlayerManager()
-                        .playSong(song, queue: songs, queueTitle: 'Downloads');
+                        .playSong(song, queueTitle: 'Downloads');
                   },
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (song.audioUrl.startsWith('content://'))

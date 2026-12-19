@@ -26,6 +26,8 @@ import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_music_auth.dart';
+import 'package:soulstream/services/youtube_api_service.dart';
+import 'package:soulstream/screens/explore_playlists_screen.dart';
 import 'package:soulstream/services/youtube_public_client.dart';
 import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
@@ -1151,6 +1153,51 @@ void main() {
     expect(mediaLoads, loads);
   });
 
+  testWidgets('Catalog playlist row plays one track; Play all and queue jump preserve order',
+      (tester) async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+    });
+    const first = YouTubeVideoItem(videoId: 'qazwsxedcrf', title: 'Collection first',
+        channelTitle: 'Playlist artist', thumbnailUrl: '');
+    const second = YouTubeVideoItem(videoId: 'plmoknijbuh', title: 'Collection second',
+        channelTitle: 'Playlist artist', thumbnailUrl: '');
+    Future<void> show() async {
+      await tester.pumpWidget(MaterialApp(key: UniqueKey(), home: PlaylistTracksScreen(
+        catalog: YouTubeApiService(),
+        playlist: const (id: 'VLFixture', title: 'Playlist fixture',
+            subtitle: '', artwork: ''),
+        initialTracks: const YouTubeSearchResult(items: [first, second]),
+      )));
+      await tester.pump();
+    }
+    await show();
+    await tester.tap(find.text('Collection second'));
+    await tester.pump();
+    expect(player.currentSong?.youtubeVideoId, second.videoId);
+    expect(player.queue.map((song) => song.youtubeVideoId), [second.videoId]);
+
+    await show();
+    await tester.tap(find.text('Play all'));
+    await tester.pump();
+    expect(player.currentSong?.youtubeVideoId, first.videoId);
+    expect(player.queue.map((song) => song.youtubeVideoId),
+        [first.videoId, second.videoId]);
+    unawaited(player.playQueueItem(1));
+    await tester.pump();
+    expect(player.currentSong?.youtubeVideoId, second.videoId);
+    expect(player.queue.map((song) => song.youtubeVideoId),
+        [first.videoId, second.videoId]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    });
+  });
+
   testWidgets('Individual Quick Picks seeds radio; Off preserves manual and Play all',
       (tester) async {
     final player = PlayerManager();
@@ -1159,20 +1206,20 @@ void main() {
       audioUrl: 'https://music.youtube.com/watch?v=abcdefghijk',
       youtubeVideoId: 'abcdefghijk');
     const displayed = [seed, queuedSong, resumedSong];
-    final replies = <Completer<http.Response>>[];
+    final replies = <Completer<List<YouTubeVideoItem>>>[];
     final seeds = <String>[];
-    http.Response result(String id) => http.Response(jsonEncode({
-      'contents': [
-        {
-          'playlistPanelVideoRenderer': {
-            'videoId': id,
-            'title': {'runs': [{'text': 'Related song'}]},
-            'longBylineText': {'runs': [{'text': 'Seed Artist - Topic'}]},
-            'lengthText': {'runs': [{'text': '3:20'}]},
-          },
-        },
-      ],
-    }), 200);
+    List<YouTubeVideoItem> result(String id) => [
+      YouTubeVideoItem(videoId: id, title: 'Related song',
+        channelTitle: 'Seed Artist - Topic', thumbnailUrl: '',
+        duration: const Duration(minutes: 3, seconds: 20)),
+    ];
+    player.autoPlayMixLoaderForTesting = (song) {
+      seeds.add(song.youtubeVideoId);
+      final reply = Completer<List<YouTubeVideoItem>>();
+      replies.add(reply);
+      return reply.future;
+    };
+    addTearDown(() => player.autoPlayMixLoaderForTesting = null);
 
     await tester.runAsync(() async {
       await player.stopPlayback();
@@ -1231,12 +1278,6 @@ void main() {
       expect(seeds, hasLength(2));
       await tester.pumpWidget(const SizedBox.shrink());
     }, () => MockClient((request) async {
-      if (request.url.path.endsWith('/next')) {
-        seeds.add((jsonDecode(request.body) as Map)['videoId'] as String);
-        final response = Completer<http.Response>();
-        replies.add(response);
-        return response.future;
-      }
       if (request.url.path.endsWith('/player')) {
         return http.Response(jsonEncode({
           'playabilityStatus': {'status': 'OK'},

@@ -1729,7 +1729,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   width: 146,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(16),
-                    onTap: () => PlayerManager().playSong(song, queue: songs),
+                    onTap: () => PlayerManager().playSong(song, queueTitle: 'Downloaded & Local Songs'),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1815,7 +1815,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                     borderRadius: BorderRadius.circular(16),
                     onTap: () => PlayerManager().playSong(
                       pick.track.toSong(),
-                      queue: queue,
                       queueTitle: 'Discover',
                     ),
                     child: Column(

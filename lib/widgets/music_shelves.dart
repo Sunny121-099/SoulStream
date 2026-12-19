@@ -23,8 +23,8 @@ class MusicShelves extends StatelessWidget {
             final song = tracks[i];
             final station = i == 1 && song.isYouTubeMusic;
             return GestureDetector(
-              onTap: () => station ? player.playSong(song) :
-                  player.playSong(song, queue: tracks, queueTitle: 'Featured'),
+              onTap: () => player.playSong(song,
+                  queueTitle: station ? null : 'Featured'),
               onLongPress: () => SongTile.showMenu(context, song: song, playerManager: player),
               child: ClipRRect(borderRadius: BorderRadius.circular(17),
                 child: SizedBox.square(dimension: side, child: Stack(fit: StackFit.expand, children: [
@@ -60,7 +60,7 @@ class MusicShelves extends StatelessWidget {
                 itemBuilder: (_, page) => Column(children: [
                   for (final song in history.skip(page * 4).take(4))
                     SizedBox(height: row, child: InkWell(
-                      onTap: () => player.playSong(song, queue: history, queueTitle: 'Recents'),
+                      onTap: () => player.playSong(song, queueTitle: 'Recents'),
                       child: Row(children: [
                         Stack(alignment: Alignment.center, children: [
                           ArtworkThumb(song: song, size: 50),

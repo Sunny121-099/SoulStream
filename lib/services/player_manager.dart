@@ -122,6 +122,8 @@ class PlayerManager extends ChangeNotifier {
   bool _recordedCurrentTrack = false;
   bool _extendMix = true;
   bool get autoPlayMix => _extendMix;
+  @visibleForTesting
+  Future<List<YouTubeVideoItem>> Function(Song)? autoPlayMixLoaderForTesting;
   int _autoPlayGeneration = 0;
   int? _autoPlayLoadingRequest;
   Future<void>? _autoPlayPending;
@@ -2247,7 +2249,8 @@ class PlayerManager extends ChangeNotifier {
     final artist = seed.artist.split(RegExp(r'[,;&]')).first.trim();
     final picks = await RecommendationFilter.autoPlayCandidates(
       seed: seed,
-      mix: () => _youtube.fetchUpNextMix(seed.youtubeVideoId),
+      mix: () => autoPlayMixLoaderForTesting?.call(seed) ??
+          _youtube.fetchUpNextMix(seed.youtubeVideoId),
       fallback: () async {
         if (!current() || artist.isEmpty || artist == 'YouTube Music') {
           return const [];

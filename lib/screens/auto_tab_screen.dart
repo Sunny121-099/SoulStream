@@ -587,7 +587,7 @@ class _SoulSectionCard extends StatelessWidget {
                       width: 124,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => player.playSong(song, queue: queue),
+                        onTap: () => player.playSong(song),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

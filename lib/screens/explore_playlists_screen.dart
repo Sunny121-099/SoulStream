@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/app_preferences.dart';
 import '../services/player_manager.dart';
 import '../models/playback_origin.dart';
+import '../models/song.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
@@ -179,6 +180,18 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
             );
           }
           final queue = tracks.map((item) => item.toSong()).toList();
+          void play(Song song, {bool wholePlaylist = false}) {
+            PlayerManager().playSong(song,
+                queue: wholePlaylist ? queue : null,
+                queueTitle: widget.playlist.title,
+                origin: PlaybackOrigin(widget.isMix
+                    ? OriginType.catalogMix : OriginType.catalogPlaylist,
+                  widget.playlist.id, name: widget.playlist.title));
+            PlayerSheetController.instance.openOrPush(
+              context,
+              (_) => const PlayerScreen(),
+            );
+          }
           return SoulRefreshWrapper(
             storySubject: 'this playlist',
             onRefresh: _refresh,
@@ -189,7 +202,7 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                 return ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.only(bottom: 175),
-                  itemCount: tracks.length + (wideCover ? 1 : 0),
+                  itemCount: tracks.length + (wideCover ? 1 : 0) + 1,
                   itemBuilder: (context, row) {
                     if (wideCover && row == 0) {
                       return PageCoverArt(
@@ -198,7 +211,15 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                         fallbackIcon: Icons.queue_music_rounded,
                       );
                     }
-                    final index = wideCover ? row - 1 : row;
+                    final offset = wideCover ? 1 : 0;
+                    if (row == offset) {
+                      return ListTile(
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: const Text('Play all'),
+                        onTap: () => play(queue.first, wholePlaylist: true),
+                      );
+                    }
+                    final index = row - offset - 1;
                     final track = tracks[index];
                     return ListTile(
                       leading: SizedBox.square(
@@ -213,17 +234,7 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
                       subtitle: Text(track.channelTitle,
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       trailing: TrackActions(song: queue[index]),
-                      onTap: () {
-                        PlayerManager().playSong(queue[index],
-                            queue: queue, queueTitle: widget.playlist.title,
-                            origin: PlaybackOrigin(widget.isMix
-                                ? OriginType.catalogMix : OriginType.catalogPlaylist,
-                              widget.playlist.id, name: widget.playlist.title));
-                        PlayerSheetController.instance.openOrPush(
-                          context,
-                          (_) => const PlayerScreen(),
-                        );
-                      },
+                      onTap: () => play(queue[index]),
                     );
                   },
                 );

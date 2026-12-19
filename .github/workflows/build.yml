@@ -1,4 +1,4 @@
-name: Verify Home Quick Picks seed (no APK)
+name: Verify single-song playback entry points (no APK)
 permissions:
   contents: read
 on:
@@ -17,5 +17,5 @@ jobs:
           flutter-version: '3.47.9'
       - run: flutter pub get
       - run: dart analyze lib test tool
-      - name: Test Home Quick Picks and PlayerManager integration
-        run: flutter test test/home_recommendations_test.dart test/player_and_transitions_test.dart test/settings_and_recommendations_regression_test.dart
+      - name: Test playback entry points, explicit queues and cover layouts
+        run: flutter test test/home_recommendations_test.dart test/player_and_transitions_test.dart test/settings_and_recommendations_regression_test.dart test/cover_art_pages_test.dart

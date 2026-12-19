@@ -227,7 +227,6 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
                                   for (final song in turn.songs)
                                     SongTile(
                                         song: song,
-                                        queue: turn.songs,
                                         playerManager: _player),
                                 ],
                               ),

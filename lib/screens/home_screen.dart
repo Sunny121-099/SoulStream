@@ -426,7 +426,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 itemBuilder: (context, index) {
                                   return SongTile(
                                     song: _songs[index],
-                                    queue: _songs,
                                     playerManager: playerManager,
                                   );
                                 },
