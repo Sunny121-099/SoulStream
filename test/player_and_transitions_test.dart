@@ -530,6 +530,8 @@ void main() {
 
   testWidgets('Full-player format waits quietly, reports measured codec and clears on track change', (tester) async {
     final player = PlayerManager();
+    final cache = PlaybackCache.instance;
+    final originalCacheLimit = cache.limitMb;
     const old = Song(
       id: 'format-known-old', title: 'Known old recording', artist: 'Fixture',
       artistId: 'UC-fixture-artist',
@@ -552,7 +554,7 @@ void main() {
     final registeredLoad = (Completer<void>(), Completer<void>());
     try {
       await tester.runAsync(() async {
-        final cache = PlaybackCache.instance;
+        await cache.setLimitMb(128);
         await http.runWithClient(() async {
           for (final (song, codec, bitrate) in [
             (old, 'MP3', 128000),
@@ -605,7 +607,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Low · <120 kbps'), findsNothing);
 
-      await tester.runAsync(() => player.playSong(unknown, queue: const [old, next, unknown]));
+      await tester.runAsync(() async {
+        await cache.setLimitMb(0);
+        await player.playSong(unknown, queue: const [old, next, unknown]);
+      });
       await tester.pump();
       expect(player.isLoadingTrack, isFalse);
       expect(find.text('Opus · 160 kbps'), findsNothing);
@@ -613,7 +618,10 @@ void main() {
     } finally {
       if (!registeredLoad.$2.isCompleted) registeredLoad.$2.complete();
       await tester.pumpWidget(const SizedBox());
-      await tester.runAsync(() => player.stopPlayback());
+      await tester.runAsync(() async {
+        await player.stopPlayback();
+        await cache.setLimitMb(originalCacheLimit);
+      });
       SharedPreferences.setMockInitialValues({});
       await LyricsSourcesConfig.instance.init();
     }
