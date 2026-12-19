@@ -82,7 +82,8 @@ void main() {
     await pull(tester, wait: const Duration(milliseconds: 100));
     expect(find.text('Gathering your picks'), findsNothing);
     expect(find.byType(HomeMusicRefreshReveal), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 180));
+    // The earlier pump starts the ticker; this advances through the 220 ms settle.
+    await tester.pump(const Duration(milliseconds: 235));
     expect(find.byType(HomeMusicRefreshStage), findsNothing);
     expect(find.byType(HomeMusicRefreshReveal), findsNothing);
   });
