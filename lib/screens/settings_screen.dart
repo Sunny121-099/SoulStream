@@ -2395,7 +2395,20 @@ Widget _navTile({
 }) {
   return ListTile(
     minVerticalPadding: 12,
-    leading: Icon(icon, color: Colors.white),
+    leading: CircleAvatar(
+      radius: 17,
+      backgroundColor: switch (icon) {
+        Icons.play_circle_outline_rounded ||
+        Icons.download_for_offline_outlined ||
+        Icons.tune_rounded => const Color(0xFF225BC6),
+        Icons.palette_outlined ||
+        Icons.vibration_rounded => const Color(0xFF6B42C6),
+        Icons.storage_rounded => const Color(0xFF237957),
+        Icons.recommend_outlined => const Color(0xFF9B4832),
+        _ => const Color(0xFF4D5976),
+      },
+      child: Icon(icon, size: 19, color: Colors.white),
+    ),
     title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
     subtitle: Text(subtitle, style: const TextStyle(color: Colors.white54)),
     trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
