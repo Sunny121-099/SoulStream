@@ -20,9 +20,9 @@ class LakeWeatherDetail {
         weather.conditions != LakeConditions.wind) return;
     final w = size.width;
     final h = size.height - inset;
-    final moisture = weather.mist ? .56 : weather.snowing ? .48 : .24;
-    final tint = Color.lerp(const Color(0xff738da9), const Color(0xffe8f1f6),
-      daylight)!;
+    final moisture = weather.mist ? .56 : weather.snowing ? .48 : weather.thunder ? .15 : .24;
+    final tint = weather.thunder ? const Color(0xff75819a)
+        : Color.lerp(const Color(0xff738da9), const Color(0xffe8f1f6), daylight)!;
     for (var i = 0; i < 3; i++) {
       final center = Offset(w * (.28 + i * .25 + .028 * math.sin(angle + i * 1.7)),
         horizon - h * (.04 + i * .045));

@@ -145,7 +145,11 @@ class _Lake extends CustomPainter {
     Color twilight(Color sunrise, Color sunset) =>
         Color.lerp(sunrise, sunset, sky.warmthTone)!;
     Color surface(Color night, Color daylight, Color dawn, Color dusk, double shade) =>
-        Color.lerp(illuminated(night, daylight), twilight(dawn, dusk), warmth * shade)!;
+        Color.lerp(
+          Color.lerp(illuminated(night, daylight), twilight(dawn, dusk), warmth * shade),
+          weather.thunder ? const Color(0xff283247) : const Color(0xff54677d),
+          weather.thunder ? .57 : weather.raining ? .23 : 0,
+        )!;
     const nightSky = [
       Color(0xff060e29), Color(0xff132958), Color(0xff315799), Color(0xff96b3da),
     ];
