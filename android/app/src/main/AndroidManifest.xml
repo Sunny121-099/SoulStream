@@ -21,6 +21,16 @@
         android:icon="@drawable/ic_launcher_soul_coral"
         android:usesCleartextTraffic="true">
         <provider
+            android:name="com.soulstream.app.DownloadCoverFileProvider"
+            android:authorities="${applicationId}.downloadcovers"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/download_cover_files" />
+        </provider>
+
+        <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"
             android:exported="false"

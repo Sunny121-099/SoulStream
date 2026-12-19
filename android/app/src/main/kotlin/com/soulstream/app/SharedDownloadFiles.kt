@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
@@ -52,7 +54,7 @@ internal class SharedDownloadFiles(private val activity: Activity) {
         val result = mutableMapOf("audio" to audioUri.toString())
         if (cover != null) {
             runCatching {
-                result["cover"] = writeCover(audioUri, cover)
+                result["cover"] = writeCover(cover)
             }
         }
         if (file.extension.lowercase() !in setOf("aac", "mp3")) {
@@ -72,15 +74,33 @@ internal class SharedDownloadFiles(private val activity: Activity) {
     fun recoverCover(audio: String, artwork: String, fallback: String): String? {
         if (Build.VERSION.SDK_INT < 29) return null
         val cover = readCover(artwork) ?: readCover(fallback) ?: return null
-        return writeCover(downloadUri(audio), cover)
+        downloadUri(audio)
+        return writeCover(cover)
     }
 
-    @android.annotation.TargetApi(29)
-    private fun writeCover(audio: Uri, cover: ByteArray): String {
-        val name = resolver.query(audio, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
-            null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-        val base = checkNotNull(name).substringBeforeLast(".")
-        return insert("$base.jpg", "image/jpeg") { it.write(cover) }.toString()
+    private val coverDir get() = File(activity.filesDir, "download_covers")
+
+    private fun writeCover(cover: ByteArray): String {
+        val dir = coverDir
+        check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
+        val file = File(dir, "${UUID.randomUUID()}.jpg")
+        try {
+            file.outputStream().use { it.write(cover) }
+            return Uri.fromFile(file).toString()
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
+    }
+
+    private fun privateCover(value: String): File? {
+        val uri = Uri.parse(value)
+        if (uri.scheme != "file") return null
+        require(uri.authority.isNullOrEmpty())
+        val file = File(requireNotNull(uri.path)).canonicalFile
+        require(file.parentFile == coverDir.canonicalFile &&
+            Regex("[0-9a-f-]{36}\\.jpg").matches(file.name))
+        return file
     }
 
     @android.annotation.TargetApi(29)
@@ -108,14 +128,23 @@ internal class SharedDownloadFiles(private val activity: Activity) {
     }.getOrDefault(false)
 
     fun delete(values: List<String>) {
-        for (value in values) runCatching { resolver.delete(downloadUri(value), null, null) }
+        for (value in values) runCatching {
+            val file = privateCover(value)
+            if (file != null) file.delete()
+            else resolver.delete(downloadUri(value), null, null)
+        }
     }
 
-    fun cover(value: String): ByteArray? = resolver.openInputStream(downloadUri(value))
-        ?.buffered()?.use { readLimited(it, 3 * 1024 * 1024) }
+    fun cover(value: String): ByteArray? =
+        (privateCover(value)?.inputStream() ?: resolver.openInputStream(downloadUri(value)))
+            ?.buffered()?.use { readLimited(it, 3 * 1024 * 1024) }
 
     fun share(values: List<String>, title: String) {
-        val uris = ArrayList(values.map(::downloadUri))
+        val uris = ArrayList(values.map { value ->
+            val file = privateCover(value)
+            if (file == null) downloadUri(value)
+            else FileProvider.getUriForFile(activity, "${activity.packageName}.downloadcovers", file)
+        })
         val intent = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
         intent.type = if (uris.size > 1) "*/*" else "audio/*"
         if (uris.size > 1) intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
