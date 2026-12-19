@@ -727,6 +727,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  Widget _artistLink(BuildContext context, Song song, TextStyle style) {
+    final label = Text(song.artist,
+      maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: style);
+    if (song.artist.trim().isEmpty) return label;
+    return Tooltip(
+      message: 'Open artist',
+      child: Semantics(button: true, child: InkWell(
+        onTap: () => CatalogScreen.forSong(context, song, artist: true),
+        child: label,
+      )),
+    );
+  }
+
   Widget _buildPlayerBody(
     BuildContext context,
     PlayerManager playerManager,
@@ -754,13 +767,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     final upgrade = playerManager.lossless;
     final qualityText = upgrade.active
         ? 'Lossless · ${describePlaybackFormat(codec: upgrade.codec, bitDepth: 16, sampleRate: upgrade.rate)}'
-        : describePlaybackFormat(
-      codec: playerManager.streamCodec,
-      bitrate: playerManager.streamBitrate,
-      bitDepth: playerManager.streamBitDepth,
-      sampleRate: playerManager.streamSampleRate,
-      isLocal: song.isLocalDevice || song.isAsset,
-    );
+        : describeMeasuredPlaybackFormat(
+            codec: playerManager.streamCodec,
+            bitrate: playerManager.streamBitrate,
+            bitDepth: playerManager.streamBitDepth,
+            sampleRate: playerManager.streamSampleRate,
+          ) ?? (!playerManager.isBuffering && (song.isLocalDevice || song.isAsset)
+            ? 'Local audio' : null);
 
     return Stack(
       children: [
@@ -887,16 +900,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                                             fontWeight: FontWeight.w700,
                                           ),
                                         ),
-                                        Text(
-                                          song.artist,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white60,
-                                            fontSize: 13,
-                                          ),
-                                        ),
+                                        _artistLink(context, song, const TextStyle(
+                                          color: Colors.white60, fontSize: 13,
+                                        )),
                                       ],
                                     ),
                                 ),
@@ -966,16 +972,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                                           ),
                                         ),
                                         const SizedBox(height: 4),
-                                        Text(
-                                          song.artist,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white.withValues(alpha: 0.72),
-                                            fontSize: 15.5,
-                                          ),
-                                        ),
+                                        _artistLink(context, song, TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.72),
+                                          fontSize: 15.5,
+                                        )),
                                       ],
                                     ),
                                 ),
@@ -1015,12 +1015,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                       final i = LyricsService.activeLineIndex(lines, position);
                       return InkWell(onTap: () => _panel(false),
                         child: Row(children: [
-                          Expanded(child: PlayerStatusText(i < 0 ? 'Lyrics' :
-                            AppPreferences.instance.hinglishLyrics
+                          Expanded(child: InlineLyricStatus(
+                            i < 0 ? 'Lyrics' : AppPreferences.instance.hinglishLyrics
                                 ? HinglishLyrics.line(lines[i]).text : lines[i].text,
+                            key: ObjectKey(song),
+                            line: i,
                             waveActive: isPlaying && !playerManager.isBuffering,
-                            maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70))),
+                          )),
                           if (playerManager.lyrics.needsCredit)
                             Flexible(child: LyricsCredit(playerManager.lyrics, compact: true)),
                           const Icon(Icons.chevron_right, size: 18),
@@ -1087,11 +1088,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 Text(_formatDuration(position)),
                                 Flexible(child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  child: PlayerStatusText(
-                                    qualityText, maxLines: 1,
-                                    waveActive: isPlaying && !playerManager.isBuffering,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                                  child: Stack(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    children: [
+                                      const ExcludeSemantics(
+                                        child: Text(' ', maxLines: 1,
+                                          style: TextStyle(fontSize: 11)),
+                                      ),
+                                      if (qualityText != null)
+                                        Transform.translate(
+                                          offset: const Offset(0, -3),
+                                          child: PlayerStatusText(
+                                            qualityText,
+                                            key: ObjectKey(song),
+                                            maxLines: 1,
+                                            waveActive: isPlaying && !playerManager.isBuffering,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(color: Colors.white, fontSize: 10),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 )),
                                 Text('-${_formatDuration(duration > position ? duration - position : Duration.zero)}'),

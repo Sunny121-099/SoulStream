@@ -11,6 +11,7 @@ import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'samsung_weather_canvas.dart';
 import 'liquid_glass.dart';
+import 'full_player_volume_keys.dart';
 import 'soulstream_logo.dart';
 import 'player_cover.dart';
 import 'sweet_buttons.dart';
@@ -27,6 +28,7 @@ class ExpandableMusicPlayer extends StatefulWidget {
     required this.onCollapse,
     this.bottomOffset = 80.0,
     this.hidden = false,
+    this.lightFrostedHome = false,
   });
 
   final PlayerManager playerManager;
@@ -35,6 +37,7 @@ class ExpandableMusicPlayer extends StatefulWidget {
   final VoidCallback onCollapse;
   final double bottomOffset;
   final bool hidden;
+  final bool lightFrostedHome;
 
   @override
   State<ExpandableMusicPlayer> createState() => _ExpandableMusicPlayerState();
@@ -231,11 +234,13 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final glassPrefs = AppPreferences.instance;
                 final progressiveGlass = glassPrefs.glassProgressiveBlur;
                 final fastGlass = glassPrefs.glassPerformance;
+                final lightFrost = widget.lightFrostedHome &&
+                    glass == LiquidGlassTreatment.glass;
                 final miniTopTint = switch (glass) {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
-                    miniTopColor.withValues(alpha: 0.16),
+                    miniTopColor.withValues(alpha: lightFrost ? .08 : .16),
                     const Color(0xFF18191D).withValues(
-                      alpha: fastGlass ? .69 : .51,
+                      alpha: lightFrost ? (fastGlass ? .49 : .36) : (fastGlass ? .69 : .51),
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
@@ -243,9 +248,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 };
                 final miniBottomTint = switch (glass) {
                   LiquidGlassTreatment.glass => Color.alphaBlend(
-                    miniBottomColor.withValues(alpha: 0.14),
+                    miniBottomColor.withValues(alpha: lightFrost ? .07 : .14),
                     const Color(0xFF141518).withValues(
-                      alpha: fastGlass ? .78 : .68,
+                      alpha: lightFrost ? (fastGlass ? .59 : .47) : (fastGlass ? .78 : .68),
                     ),
                   ),
                   LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
@@ -276,7 +281,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
                 // Invariant element hierarchy across all t in [0.0, 1.0] so
                 // PlayerScreen and Artwork NEVER unmount or reset state mid-morph.
-                return Stack(
+                return FullPlayerVolumeKeys(
+                  active: t >= .999 && !widget.hidden,
+                  child: Stack(
                   fit: StackFit.expand,
                   clipBehavior: Clip.none,
                   children: [
@@ -335,7 +342,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                       treatment: glass,
                                       progressive: progressiveGlass,
                                       performance: fastGlass,
-                                      sigma: 7,
+                                      sigma: lightFrost ? 3 : 7,
                                       originalSigma: 14,
                                       child: const SizedBox.expand(),
                                     ),
@@ -368,6 +375,27 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                     ),
                                   ),
                                 ),
+
+                                // Protect only the control area. The ends and
+                                // gaps still let the Home scene show through.
+                                if (lightFrost && opaqueT < 1)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              Colors.transparent,
+                                              Colors.black.withValues(alpha: .28 * (1 - opaqueT)),
+                                              Colors.black.withValues(alpha: .28 * (1 - opaqueT)),
+                                              Colors.transparent,
+                                            ],
+                                            stops: const [0, .26, .79, 1],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
 
                                 if (edgeToEdgeCover && t > .3)
                                   Positioned.fill(child: IgnorePointer(child: Opacity(
@@ -516,6 +544,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             );

@@ -69,9 +69,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
         if (entry.id.isEmpty) {
           final query = artist ? entry.name : '${entry.name} ${entry.artist}';
           final matches = await api.searchEntries(query, entry.kind);
-          entry = matches.where((e) => normal(e.name) == normal(entry.name) &&
+          final exact = matches.where((e) => normal(e.name) == normal(entry.name) &&
               (artist || entry.artist.isEmpty || e.artist.isEmpty ||
-              normal(e.artist).contains(normal(entry.artist)))).firstOrNull ?? entry;
+              normal(e.artist).contains(normal(entry.artist))));
+          if (artist && seed != null) {
+            // Without a canonical artist ID we cannot resolve two artists
+            // with the same name. Keep the in-app page seeded with this song.
+            final byId = {for (final match in exact)
+              if (match.id.isNotEmpty) match.id: match};
+            entry = byId.length == 1 ? byId.values.single : entry;
+          } else {
+            entry = exact.firstOrNull ?? entry;
+          }
         }
         if (entry.id.isNotEmpty) {
           final result = await api.loadPage(entry);
@@ -164,7 +173,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     if (tracks.isEmpty) Center(child: TextButton(onPressed: _retry,
                       child: const Text('No tracks loaded · Retry'))),
                     for (final song in tracks)
-                      SongTile(song: song, playerManager: player, onPlay: () => play(song)),
+                      SongTile(song: song, playerManager: player,
+                        ownInkSurface: artist, onPlay: () => play(song)),
                   ].map((child) => Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: child,

@@ -90,6 +90,7 @@ class SongTile extends StatelessWidget {
   final Song song;
   final PlayerManager playerManager;
   final bool showPlayingIndicator;
+  final bool ownInkSurface;
   final VoidCallback? onRemove;
   final VoidCallback? onPlay;
 
@@ -98,6 +99,7 @@ class SongTile extends StatelessWidget {
     required this.song,
     required this.playerManager,
     this.showPlayingIndicator = true,
+    this.ownInkSurface = false,
     this.onRemove,
     this.onPlay,
   });
@@ -260,6 +262,10 @@ class SongTile extends StatelessWidget {
     final isFav = playerManager.isFavorite(song);
     final accent = playerManager.artworkColors.primary;
 
+    Widget ownInk(Widget child) => ownInkSurface
+        ? Material(type: MaterialType.transparency, child: child)
+        : child;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -274,7 +280,7 @@ class SongTile extends StatelessWidget {
               )
             : null,
       ),
-      child: ListTile(
+      child: ownInk(ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         leading: ArtworkThumb(song: song),
         title: Row(
@@ -373,7 +379,7 @@ class SongTile extends StatelessWidget {
         ),
         onLongPress: () => _showSongMenu(context),
         onTap: onPlay ?? () => playerManager.playSong(song),
-      ),
+      )),
     );
   }
 }
