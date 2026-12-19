@@ -118,7 +118,6 @@ class _RadioScreenState extends State<RadioScreen> {
                             itemBuilder: (context, index) {
                               return SongTile(
                                 song: _stations[index],
-                                queue: _stations,
                                 playerManager: playerManager,
                               );
                             },

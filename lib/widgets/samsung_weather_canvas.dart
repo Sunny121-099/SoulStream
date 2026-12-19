@@ -7,6 +7,18 @@ import '../services/recommendation_copy.dart';
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
 import '../services/weather_atmosphere.dart';
+import 'cloudy_night.dart';
+import '../models/lake_sky.dart';
+import '../models/lake_weather.dart';
+
+/// Formats the weather banner's clock only; scene time still uses DateTime.
+String formatWeatherBannerClock(DateTime clock, {bool use24Hour = false}) {
+  final minute = clock.minute.toString().padLeft(2, '0');
+  if (use24Hour) return '${clock.hour.toString().padLeft(2, '0')}:$minute';
+  final hour = clock.hour % 12;
+  final suffix = clock.hour < 12 ? 'AM' : 'PM';
+  return '${hour == 0 ? 12 : hour}:$minute $suffix';
+}
 
 /// Shared sky palette builder tuned to Samsung Weather time & conditions.
 List<Color> weatherSkyColors(WeatherEffectType effect, DateTime clock) {
@@ -98,18 +110,39 @@ class SamsungWeatherBanner extends StatefulWidget {
     super.key,
     required this.onSearch,
     this.onTapForecast,
+    this.compactHomeHeader = false,
+    this.cloudyNightPreview = false,
+    this.localLakeScene = false,
+    this.sceneClock,
+    this.sceneCoordinates,
+    this.sceneCloudCover,
+    this.skyContinuation,
+    this.sceneWeather,
+    this.homeEdgeColor,
   });
 
   final VoidCallback onSearch;
   final VoidCallback? onTapForecast;
+  final bool compactHomeHeader;
+  final bool cloudyNightPreview;
+  final bool localLakeScene;
+  /// Deterministic preview inputs; production uses the weather service clock/fix.
+  final DateTime Function()? sceneClock;
+  final SkyCoordinates? sceneCoordinates;
+  final int? sceneCloudCover;
+  final LakeSkyContinuation? skyContinuation;
+  final WeatherData? sceneWeather;
+  final Color? homeEdgeColor;
 
   @override
   State<SamsungWeatherBanner> createState() => _SamsungWeatherBannerState();
 }
 
 class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  late final AnimationController _cloudController;
+  bool get _lakeScene => widget.cloudyNightPreview || widget.localLakeScene;
 
   @override
   void initState() {
@@ -117,37 +150,207 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 24),
-    )..repeat();
+    );
+    _cloudController = AnimationController(vsync: this,
+      duration: const Duration(minutes: 10));
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  ScrollPosition? _scroll;
+  ValueNotifier<Rect?>? _cutout;
+  bool _active = true;
+  bool _canMove = false;
+  bool _onHome = false;
+  bool _scheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _scroll) {
+      _scroll?.removeListener(_scheduleVisibility);
+      _scroll = position?..addListener(_scheduleVisibility);
+    }
+    _cutout = context.findAncestorStateOfType<_WeatherAtmosphereOverlayState>()?._cutout;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (!_active) {
+      _controller.stop();
+      _cloudController.stop();
+    } else {
+      if (widget.localLakeScene && mounted) setState(() {});
+      _scheduleVisibility();
+    }
+  }
+
+  void _scheduleVisibility() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted) return;
+      final box = context.findRenderObject() as RenderBox?;
+      Rect? bounds;
+      if (_onHome && box != null && box.attached && box.hasSize) {
+        final viewport = Offset.zero & MediaQuery.sizeOf(context);
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (rect.overlaps(viewport)) bounds = rect.intersect(viewport);
+      }
+      if (_lakeScene) _cutout?.value = bounds;
+      final animate = bounds != null && _active && _canMove;
+      if (animate && !_controller.isAnimating) _controller.repeat();
+      if (!animate && _controller.isAnimating) _controller.stop();
+      if (animate && _lakeScene && !_cloudController.isAnimating) {
+        _cloudController.repeat();
+      }
+      if ((!animate || !_lakeScene) && _cloudController.isAnimating) {
+        _cloudController.stop();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _scroll?.removeListener(_scheduleVisibility);
+    WidgetsBinding.instance.removeObserver(this);
+    if (_lakeScene) _cutout?.value = null;
     _controller.dispose();
+    _cloudController.dispose();
     super.dispose();
   }
+
+  // Display data for this banner only. Never select a global weather preset.
+  static const _cloudy = WeatherData(
+    temperature: 19, apparentTemperature: 18, weatherCode: 3,
+    conditionName: 'Cloudy night', cityName: '', placeType: WeatherPlaceType.lake,
+    recommendedMood: '', searchQuery: '', accentColor: Color(0xff92cbff),
+    isDay: false, cloudCover: 78,
+  );
 
   @override
   Widget build(BuildContext context) {
     final atmosphere = WeatherAtmosphere.instance;
-    final reducedMotion =
-        MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
-    if (reducedMotion && _controller.isAnimating) {
-      _controller.stop();
-    } else if (!reducedMotion && !_controller.isAnimating) {
-      _controller.repeat();
-    }
-
+    final preview = widget.cloudyNightPreview;
     return ListenableBuilder(
-      listenable: Listenable.merge([atmosphere, RecommendationCopy.instance]),
+      listenable: Listenable.merge([
+        if (!preview) atmosphere,
+        atmosphere.clockFormat,
+        if (!preview) RecommendationCopy.instance,
+        if (_lakeScene) atmosphere.surfaceFullNotifier,
+        if (_lakeScene) atmosphere.pauseOverlayNotifier,
+        AppHaptics(),
+      ]),
       builder: (context, _) {
-        final clock = atmosphere.effectiveClock();
-        final weather = atmosphere.effectiveWeather();
-        final effect = atmosphere.activeEffect();
-        final isDay = atmosphere.isDaytime();
-        final progress = atmosphere.celestialProgress();
+        final reduced = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
+        _onHome = TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true) &&
+            (!_lakeScene || (atmosphere.onHomeTab && !atmosphere.pauseOverlayNotifier.value));
+        _canMove = !reduced;
+        _scheduleVisibility();
+        final realNow = widget.sceneClock?.call();
+        final clock = preview ? DateTime(2026, 1, 1, 22) : atmosphere.effectiveClock(realNow);
+        final weather = preview ? _cloudy : widget.sceneWeather ?? atmosphere.effectiveWeather(realNow);
+        final effect = preview ? WeatherEffectType.partlyCloudy
+            : weather?.effectType(clock) ?? atmosphere.activeEffect(realNow);
+        final lakeWeather = preview ? LakeWeather.neutral : LakeWeather.forReport(weather);
+        final lakeSky = preview ? LakeSky.preview : _lakeScene ? LakeSky.at(
+          clock,
+          coordinates: widget.sceneCoordinates ?? atmosphere.sceneCoordinates,
+          sunrise: weather?.sunrise,
+          sunset: weather?.sunset,
+        ) : null;
+        final isDay = !preview && atmosphere.isDaytime(realNow);
+        final progress = preview ? 0.4 : atmosphere.celestialProgress(realNow);
         final sky = weatherSkyColors(effect, clock);
         final topInset = MediaQuery.paddingOf(context).top;
         final isHot = effect == WeatherEffectType.hotSun;
+        final searchButton = Container(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.34),
+            shape: BoxShape.circle,
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: IconButton(
+            tooltip: 'Search songs or artists',
+            onPressed: widget.onSearch,
+            icon: const Icon(Icons.search_rounded,
+                color: Colors.white),
+          ),
+        );
+        const weatherTextShadow = [Shadow(color: Color(0xD0001427), blurRadius: 5)];
+        final weatherSummary = Row(
+          key: const ValueKey('weatherSummary'),
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (weather != null) ...[
+              Text(
+                '${weather.temperature.round()}°',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: widget.compactHomeHeader ? 46 : 54,
+                  shadows: weatherTextShadow,
+                  fontWeight: FontWeight.w200,
+                  height: 0.95,
+                  letterSpacing: -2.0,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !isDay && weather.weatherCode <= 1
+                            ? 'Clear Night'
+                            : weather.conditionName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          shadows: weatherTextShadow,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C',
+                        style: TextStyle(
+                          color:
+                              Colors.white.withValues(alpha: 0.88),
+                          fontSize: 12,
+                          shadows: weatherTextShadow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else ...[
+              Icon(
+                isDay
+                    ? Icons.wb_sunny_outlined
+                    : Icons.nights_stay_outlined,
+                color: Colors.white.withValues(alpha: 0.92),
+                size: 38,
+                shadows: weatherTextShadow,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                formatWeatherBannerClock(clock, use24Hour: atmosphere.use24HourClock),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  fontSize: 34,
+                  shadows: weatherTextShadow,
+                  fontWeight: FontWeight.w200,
+                  letterSpacing: -1.0,
+                ),
+              ),
+            ],
+          ],
+        );
 
         return GestureDetector(
           onLongPress: () => showWeatherPreviewSheet(context),
@@ -183,116 +386,66 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                       ),
                     ),
                   ),
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, _) => CustomPaint(
-                        painter: _SamsungSkyPainter(
-                          phase: _controller.value,
-                          effect: effect,
-                          isDay: isDay,
-                          celestialProgress: progress,
-                          cloudCover: weather?.cloudCover ?? 20,
+                if (lakeSky != null)
+                  Positioned.fill(
+                    child: CloudyNightScene(
+                      phase: reduced ? const AlwaysStoppedAnimation(0.0) : _controller,
+                      cloudDrift: reduced ? const AlwaysStoppedAnimation(0.0) : _cloudController,
+                      sky: lakeSky,
+                      referenceMoon: preview,
+                      weather: lakeWeather,
+                      haze: widget.sceneCloudCover == null ? lakeWeather.haze
+                          : lakeCloudHaze(cloudCover: widget.sceneCloudCover),
+                      topInset: topInset,
+                      homeEdgeColor: widget.homeEdgeColor,
+                      skyContinuation: widget.skyContinuation,
+                    ),
+                  )
+                else
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, _) => CustomPaint(
+                          painter: _SamsungSkyPainter(
+                            phase: _controller.value,
+                            effect: effect,
+                            isDay: isDay,
+                            celestialProgress: progress,
+                            cloudCover: weather?.cloudCover ?? 20,
+                            celestialTopInset: widget.compactHomeHeader
+                                ? topInset + 54 : 0,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(16, topInset + 10, 16, 18),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    topInset + (widget.compactHomeHeader ? 4 : 10),
+                    16,
+                    widget.compactHomeHeader ? 14 : 18,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.34),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.16)),
-                            ),
-                            child: IconButton(
-                              tooltip: 'Search songs or artists',
-                              onPressed: widget.onSearch,
-                              icon: const Icon(Icons.search_rounded,
-                                  color: Colors.white),
-                            ),
-                          ),
-                        ],
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: searchButton,
                       ),
-                      const SizedBox(height: 18),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          if (weather != null) ...[
-                            Text(
-                              '${weather.temperature.round()}°',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 54,
-                                fontWeight: FontWeight.w200,
-                                height: 0.95,
-                                letterSpacing: -2.0,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    !isDay && weather.weatherCode <= 1
-                                        ? 'Clear Night'
-                                        : weather.conditionName,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    'Feels ${weather.apparentTemperature?.round() ?? weather.temperature.round()}°C • ${weather.placeType.label}',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.78),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else ...[
-                            Icon(
-                              isDay
-                                  ? Icons.wb_sunny_outlined
-                                  : Icons.nights_stay_outlined,
-                              color: Colors.white.withValues(alpha: 0.92),
-                              size: 38,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              '${clock.hour.toString().padLeft(2, '0')}:${clock.minute.toString().padLeft(2, '0')}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 34,
-                                fontWeight: FontWeight.w200,
-                                letterSpacing: -1.0,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 14),
+                      SizedBox(height: widget.compactHomeHeader ? 2 : 18),
+                      weatherSummary,
+                      SizedBox(height: widget.compactHomeHeader ? 7 : 14),
                       Text(
-                        RecommendationCopy.instance.headline(clock),
+                        preview ? 'Night sounds' : RecommendationCopy.instance.headline(clock),
+                        key: const ValueKey('weatherMoodHeadline'),
+                        maxLines: widget.compactHomeHeader ? 1 : null,
+                        overflow: widget.compactHomeHeader ? TextOverflow.ellipsis : null,
                         style: Theme.of(context).textTheme.displaySmall?.copyWith(
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.9,
-                              fontSize: 32,
+                              fontSize: widget.compactHomeHeader ? 20 : 32,
                               color: Colors.white,
                               shadows: const [
                                 Shadow(
@@ -302,21 +455,24 @@ class _SamsungWeatherBannerState extends State<SamsungWeatherBanner>
                               ],
                             ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        RecommendationCopy.instance.greeting(
-                          clock,
-                          sky: weather == null ? null : effect,
+                      if (!widget.compactHomeHeader) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          key: const ValueKey('weatherMoodSubtitle'),
+                          RecommendationCopy.instance.greeting(
+                            clock,
+                            sky: weather == null ? null : effect,
+                          ),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            shadows: const [
+                              Shadow(color: Colors.black54, blurRadius: 10),
+                            ],
+                          ),
                         ),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.84),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          shadows: const [
-                            Shadow(color: Colors.black54, blurRadius: 10),
-                          ],
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -342,9 +498,29 @@ class WeatherAtmosphereOverlay extends StatefulWidget {
       _WeatherAtmosphereOverlayState();
 }
 
+// Keep the app-wide effects everywhere except the visible preview rectangle.
+class _OutsideBanner extends CustomClipper<Path> {
+  _OutsideBanner(this.area) : super(reclip: area);
+  final ValueNotifier<Rect?> area;
+
+  @override
+  Path getClip(Size size) {
+    final path = Path()..addRect(Offset.zero & size);
+    if (area.value case final rect?) {
+      path.fillType = PathFillType.evenOdd;
+      path.addRect(rect);
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_OutsideBanner oldClipper) => area != oldClipper.area;
+}
+
 class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  final _cutout = ValueNotifier<Rect?>(null);
 
   @override
   void initState() {
@@ -357,6 +533,7 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
 
   @override
   void dispose() {
+    _cutout.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -399,42 +576,50 @@ class _WeatherAtmosphereOverlayState extends State<WeatherAtmosphereOverlay>
           children: [
             widget.child,
             Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        washTint.withValues(alpha: washAlpha),
-                        Colors.transparent,
-                      ],
-                      stops: const [0.0, 0.42],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (!atmosphere.pauseOverlayNotifier.value)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: RepaintBoundary(
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, _) => CustomPaint(
-                        painter: _ForegroundWeatherPainter(
-                          phase: _controller.value,
-                          effect: effect,
-                          intensity: intensity,
-                          isDay: isDay,
-                          celestialProgress: progress,
-                          clock: clock,
+              child: ClipPath(
+                clipper: _OutsideBanner(_cutout),
+                clipBehavior: Clip.hardEdge,
+                child: Stack(fit: StackFit.expand, children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              washTint.withValues(alpha: washAlpha),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.42],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                  if (!atmosphere.pauseOverlayNotifier.value)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: AnimatedBuilder(
+                            animation: _controller,
+                            builder: (context, _) => CustomPaint(
+                              painter: _ForegroundWeatherPainter(
+                                phase: _controller.value,
+                                effect: effect,
+                                intensity: intensity,
+                                isDay: isDay,
+                                celestialProgress: progress,
+                                clock: clock,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
               ),
+            ),
           ],
         );
       },
@@ -626,6 +811,7 @@ class _SamsungSkyPainter extends CustomPainter {
     required this.isDay,
     required this.celestialProgress,
     required this.cloudCover,
+    this.celestialTopInset = 0,
   });
 
   final double phase;
@@ -633,6 +819,7 @@ class _SamsungSkyPainter extends CustomPainter {
   final bool isDay;
   final double celestialProgress;
   final int cloudCover;
+  final double celestialTopInset;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -661,9 +848,11 @@ class _SamsungSkyPainter extends CustomPainter {
   }
 
   Offset _arcPoint(Size size, double t) {
-    final p0 = Offset(size.width * 0.42, size.height * 0.72);
-    final p1 = Offset(size.width * 0.72, size.height * 0.14);
-    final p2 = Offset(size.width * 0.96, size.height * 0.68);
+    final height = max(0.0, size.height - celestialTopInset);
+    final p0 = Offset(size.width * 0.42, celestialTopInset + height * 0.72);
+    final p1 = Offset(size.width * 0.72, celestialTopInset + height * 0.14);
+    final p2 = Offset(size.width * (celestialTopInset > 0 ? 0.90 : 0.96),
+        celestialTopInset + height * 0.68);
     final u = 1.0 - t;
     return Offset(
       u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
@@ -891,7 +1080,8 @@ class _SamsungSkyPainter extends CustomPainter {
       old.phase != phase ||
       old.effect != effect ||
       old.isDay != isDay ||
-      old.celestialProgress != celestialProgress;
+      old.celestialProgress != celestialProgress ||
+      old.celestialTopInset != celestialTopInset;
 }
 
 class _ForegroundWeatherPainter extends CustomPainter {

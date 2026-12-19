@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
+import '../services/ai_catalog_policy.dart';
 import '../services/listening_context.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_api_service.dart';
@@ -61,6 +62,7 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
               query: map['query'] as String?,
               songs: (map['songs'] as List?)
                       ?.map((s) => Song.fromJson(Map<String, dynamic>.from(s)))
+                      .where(AiCatalogPolicy.allowsSong)
                       .toList() ??
                   [],
             );
@@ -225,7 +227,6 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
                                   for (final song in turn.songs)
                                     SongTile(
                                         song: song,
-                                        queue: turn.songs,
                                         playerManager: _player),
                                 ],
                               ),

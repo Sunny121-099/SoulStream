@@ -17,7 +17,7 @@ internal class AppUpdateDownloads(private val activity: Activity) {
 
     companion object {
         private val allowedUrl = Regex(
-            """https://github\.com/Sunny121-099/SoulStream/releases/(?:download/v\d+\.\d+\.\d+|latest/download)/app-release\.apk"""
+            """https://github\.com/Sunny121-099/SoulStream/releases/download/v\d+\.\d+\.\d+/app-release\.apk"""
         )
         private val downloadHosts = setOf(
             "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"
@@ -111,8 +111,10 @@ internal class AppUpdateDownloads(private val activity: Activity) {
 
     fun status(): Map<String, Any> {
         transfer?.let { return it }
-        if (prefs.getString("installedVersion", null) == installedVersion && apk.isFile) {
-            return mapOf("state" to "ready")
+        val url = prefs.getString("url", null)
+        if (url != null && allowedUrl.matches(url) &&
+            prefs.getString("installedVersion", null) == installedVersion && apk.isFile) {
+            return mapOf("state" to "ready", "url" to url)
         }
         return mapOf("state" to "idle")
     }

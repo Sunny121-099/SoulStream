@@ -246,6 +246,7 @@ class ProgressiveArtworkImage extends StatelessWidget {
   const ProgressiveArtworkImage({
     super.key,
     required this.url,
+    this.fallbackUrl,
     this.width,
     this.height,
     this.fit = BoxFit.cover,
@@ -255,6 +256,7 @@ class ProgressiveArtworkImage extends StatelessWidget {
   });
 
   final String url;
+  final String? fallbackUrl;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -291,7 +293,20 @@ class ProgressiveArtworkImage extends StatelessWidget {
       ),
     );
 
-    if (url.isEmpty || !url.startsWith('http')) return placeholder;
+    final alternative = fallbackUrl;
+    final fallback = alternative != null && alternative != url &&
+            alternative.startsWith('https://')
+        ? ProgressiveArtworkImage(
+            url: alternative,
+            width: width,
+            height: height,
+            fit: fit,
+            fallbackIcon: fallbackIcon,
+            fallbackIconSize: fallbackIconSize,
+            seed: seed,
+          )
+        : placeholder;
+    if (url.isEmpty || !url.startsWith('http')) return fallback;
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cacheW = width != null && width!.isFinite
@@ -323,7 +338,7 @@ class ProgressiveArtworkImage extends StatelessWidget {
           cacheWidth: cacheW,
           cacheHeight: cacheH,
           fit: fit,
-          errorBuilder: (_, __, ___) => placeholder,
+          errorBuilder: (_, __, ___) => fallback,
           frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
             if (wasSynchronouslyLoaded || !fadeIn) {
               return child;

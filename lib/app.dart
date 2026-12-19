@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 import 'models/song.dart';
+import 'models/playback_origin.dart';
 import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
@@ -24,6 +25,7 @@ import 'services/weather_atmosphere.dart';
 import 'widgets/design_effects.dart';
 import 'widgets/app_update_tile.dart';
 import 'widgets/expandable_player.dart';
+import 'widgets/liquid_glass.dart';
 import 'widgets/samsung_weather_canvas.dart';
 
 class _DepthObserver extends NavigatorObserver {
@@ -261,6 +263,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   bool _searchMounted = false;
   int _homePageDepth = 1;
   final _searchFocus = FocusNode();
+  final _searchScreen = GlobalKey<YouTubeScreenState>();
+  final _musicScreen = GlobalKey<IndiaMusicScreenState>();
   final _soulActive = ValueNotifier<bool>(false);
   final _homeNav = GlobalKey<NavigatorState>();
   final _exploreNav = GlobalKey<NavigatorState>();
@@ -545,11 +549,34 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     _syncAtmosphereSurface();
   }
 
+  bool _canReturn(PlaybackOrigin source) => mounted && source.valid && switch (source.type) {
+    OriginType.search => true,
+    OriginType.quickPicks => _musicScreen.currentState?.canReturnToPicks(source.id) ?? false,
+    _ => false,
+  };
+
+  void _returnTo(PlaybackOrigin source) {
+    if (!_canReturn(source)) return;
+    _collapsePlayer();
+    if (source.type == OriginType.search) {
+      _openSearch();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchOpen) _searchScreen.currentState?.returnToResults(source);
+      });
+    } else {
+      _homeNav.currentState?.popUntil((route) => route.isFirst);
+      if (_currentIndex != 0 || _searchOpen) _selectTab(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _musicScreen.currentState?.returnToPicks(source.id);
+      });
+    }
+  }
+
   void _openSearch({bool showKeyboard = false}) {
     _cancelTabPreview();
     if (showKeyboard) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _searchOpen) _searchFocus.requestFocus();
+        if (mounted && _searchOpen) _searchScreen.currentState?.expandSearch();
       });
     }
     if (_searchOpen) return;
@@ -569,7 +596,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   void _closeSearch() {
     if (!_searchOpen) return;
-    _searchFocus.unfocus();
+    _searchScreen.currentState?.dismissKeyboard();
     setState(() => _searchOpen = false);
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -585,6 +612,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   void initState() {
     super.initState();
     PlayerSheetController.instance.attach(
+      canReturn: _canReturn,
+      onReturn: _returnTo,
       onExpand: _expandPlayer,
       onCollapse: _collapsePlayer,
     );
@@ -642,6 +671,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         PrimaryScrollController(
           controller: _tabScrollControllers[0],
           child: IndiaMusicScreen(
+            key: _musicScreen,
             onSearch: () => _openSearch(showKeyboard: true),
           ),
         ),
@@ -686,7 +716,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         if (_playerExpanded) {
           _collapsePlayer();
         } else if (_searchOpen) {
-          _closeSearch();
+          if (_searchScreen.currentState?.dismissKeyboard() != true) _closeSearch();
         }
       },
       child: Scaffold(
@@ -719,6 +749,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                       animation: _searchPortalCtrl,
                       child: RepaintBoundary(
                         child: YouTubeScreen(
+                          key: _searchScreen,
                           searchFocus: _searchFocus,
                           onBack: _closeSearch,
                         ),
@@ -838,6 +869,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   onExpand: _expandPlayer,
                   onCollapse: _collapsePlayer,
                   bottomOffset: lerpDouble(80.0, 12.0, searchT)!,
+                  lightFrostedHome: _currentIndex == 0 && !_searchOpen &&
+                      _tabDragTarget == null && _homePageDepth <= 1 &&
+                      _rootPageDepth.value <= 1,
                   hidden:
                       _searchOpen && MediaQuery.viewInsetsOf(context).bottom > 0,
                 );
@@ -1061,84 +1095,117 @@ class _GlassNavDock extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: AppPreferences.instance,
+        builder: (context, _) => _buildDock(context),
+      );
+
+  Widget _buildDock(BuildContext context) {
+    final glass = LiquidGlassTreatment.of(context);
+    final prefs = AppPreferences.instance;
     final shownIndex = previewIndex ?? selectedIndex;
     final pillAlignX = -1.0 + (2.0 * shownIndex / (_tabs.length - 1));
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xC2141418),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-            ),
-            child: Stack(
-              children: [
-                AnimatedAlign(
-                  alignment: AlignmentDirectional(pillAlignX, 0),
-                  duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
-                  curve: Curves.easeOutExpo,
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / _tabs.length,
-                    heightFactor: 1,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(999),
+        child: LiquidGlassBackdrop(
+          treatment: glass,
+          performance: prefs.glassPerformance,
+          progressive: prefs.glassProgressiveBlur,
+          sigma: 6,
+          originalSigma: 10,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Container(
+                height: 60,
+                padding: const EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 6),
+                decoration: BoxDecoration(
+                  color: switch (glass) {
+                    LiquidGlassTreatment.glass => null,
+                    LiquidGlassTreatment.opaque => const Color(0xFF181820),
+                    LiquidGlassTreatment.original => const Color(0xC2141418),
+                  },
+                  gradient: glass == LiquidGlassTreatment.glass
+                      ? LiquidGlassTreatment.dockSurface(
+                          performance: prefs.glassPerformance,
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: Colors.white.withValues(
+                    alpha: switch (glass) {
+                      LiquidGlassTreatment.original => 0.14,
+                      LiquidGlassTreatment.opaque => 0.26,
+                      LiquidGlassTreatment.glass => 0.08,
+                    },
+                  )),
+                ),
+                child: Stack(
+                  children: [
+                    AnimatedAlign(
+                      alignment: AlignmentDirectional(pillAlignX, 0),
+                      duration: previewIndex == null ? AppHaptics().uiDuration : Duration.zero,
+                      curve: Curves.easeOutExpo,
+                      child: FractionallySizedBox(
+                        widthFactor: 1 / _tabs.length,
+                        heightFactor: 1,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    for (var index = 0; index < _tabs.length; index++)
-                      Expanded(
-                        child: Semantics(
-                          label: _tabs[index].label,
-                          selected: selectedIndex == index,
-                          button: true,
-                          child: Tooltip(
-                            message: _tabs[index].label,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () {
-                                AppHaptics().tabTap();
-                                onSelected(index);
-                              },
-                              child: Center(
-                                child: AnimatedScale(
-                                  scale: selectedIndex == index ? 1.08 : 0.96,
-                                  duration: AppHaptics().uiDuration,
-                                  curve: Curves.easeOutExpo,
-                                  child: index == 2
-                                      ? RelaxSoulIcon(
-                                          active: selectedIndex == index,
-                                          size: 25,
-                                        )
-                                      : Icon(
-                                          selectedIndex == index
-                                              ? _tabs[index].activeIcon
-                                              : _tabs[index].icon,
-                                          color: selectedIndex == index
-                                              ? Colors.white
-                                              : Colors.white54,
-                                          size: 25,
-                                        ),
+                    Row(
+                      children: [
+                        for (var index = 0; index < _tabs.length; index++)
+                          Expanded(
+                            child: Semantics(
+                              label: _tabs[index].label,
+                              selected: selectedIndex == index,
+                              button: true,
+                              child: Tooltip(
+                                message: _tabs[index].label,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () {
+                                    AppHaptics().tabTap();
+                                    onSelected(index);
+                                  },
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: selectedIndex == index ? 1.08 : 0.96,
+                                      duration: AppHaptics().uiDuration,
+                                      curve: Curves.easeOutExpo,
+                                      child: index == 2
+                                          ? RelaxSoulIcon(
+                                              active: selectedIndex == index,
+                                              size: 25,
+                                            )
+                                          : Icon(
+                                              selectedIndex == index
+                                                  ? _tabs[index].activeIcon
+                                                  : _tabs[index].icon,
+                                              color: selectedIndex == index
+                                                  ? Colors.white
+                                                  : Colors.white54,
+                                              size: 25,
+                                            ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                      ],
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              if (glass == LiquidGlassTreatment.glass)
+                const Positioned.fill(child: LiquidGlassRim(radius: 999)),
+            ],
           ),
         ),
       ),

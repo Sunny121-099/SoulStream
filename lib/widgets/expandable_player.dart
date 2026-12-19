@@ -6,10 +6,14 @@ import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../screens/player_screen.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'samsung_weather_canvas.dart';
+import 'liquid_glass.dart';
+import 'full_player_volume_keys.dart';
 import 'soulstream_logo.dart';
+import 'player_cover.dart';
 import 'sweet_buttons.dart';
 
 /// Unified, continuously morphing Mini <-> Full-Screen music player overlay.
@@ -24,6 +28,7 @@ class ExpandableMusicPlayer extends StatefulWidget {
     required this.onCollapse,
     this.bottomOffset = 80.0,
     this.hidden = false,
+    this.lightFrostedHome = false,
   });
 
   final PlayerManager playerManager;
@@ -32,6 +37,7 @@ class ExpandableMusicPlayer extends StatefulWidget {
   final VoidCallback onCollapse;
   final double bottomOffset;
   final bool hidden;
+  final bool lightFrostedHome;
 
   @override
   State<ExpandableMusicPlayer> createState() => _ExpandableMusicPlayerState();
@@ -112,7 +118,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
       return const SizedBox.shrink();
     }
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.playerManager, DownloadService()]),
+      listenable: Listenable.merge([
+        widget.playerManager, DownloadService(), AppPreferences.instance,
+      ]),
       builder: (context, _) {
         final song = widget.playerManager.currentSong;
         if (song == null) {
@@ -137,6 +145,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
         final colors = widget.playerManager.artworkColors;
         final isPlaying = widget.playerManager.isPlaying;
+        final edgeToEdgeCover = AppPreferences.instance.fullScreenCoverArt;
         final isFav = widget.playerManager.isFavorite(song);
         final duration = widget.playerManager.duration;
 
@@ -145,9 +154,8 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
             final screenW = constraints.maxWidth;
             final screenH = constraints.maxHeight;
             final mediaPadding = MediaQuery.paddingOf(context);
-            final topPad = mediaPadding.top;
+
             final bottomPad = mediaPadding.bottom;
-            final dpr = MediaQuery.devicePixelRatioOf(context);
 
             const miniHeight = 70.0;
             final miniBottom = bottomPad + widget.bottomOffset;
@@ -179,10 +187,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 Color.lerp(colors.primary, Colors.black, 0.86)!;
 
             final heroArtWidget = RepaintBoundary(
-              child: _MorphingArtwork(
-                song: song,
-                cacheMaxPx: (screenW * dpr).round().clamp(256, 1080),
-              ),
+              child: _MorphingArtwork(song: song),
             );
 
             final miniBarContent = RepaintBoundary(
@@ -208,14 +213,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
               ),
             );
 
-            final headerH = topPad + 68.0;
-            final controlsH = bottomPad + 296.0;
-            final availH = math.max(140.0, screenH - headerH - controlsH);
-            final cardSize = math
-                .min(screenW - 52.0, availH - 16.0)
-                .clamp(140.0, 340.0);
-            final cardTop = headerH + (availH - cardSize) / 2;
-            final cardLeft = (screenW - cardSize) / 2;
+            final cardHeight = math.min(screenW * 1.16, screenH * .59);
 
             return AnimatedBuilder(
               animation: _morphListenable,
@@ -232,17 +230,41 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final height = lerpDouble(miniHeight, screenH, t)!;
                 final radius = lerpDouble(35.0, 0.0, radiusT)!;
 
-                final surfaceTop = Color.lerp(miniTopColor, fullTopTint, opaqueT)!;
-                final surfaceMid =
-                    Color.lerp(miniBottomColor, fullMidTint, opaqueT)!;
-                final surfaceBottom =
-                    Color.lerp(miniBottomColor, fullBottomTint, opaqueT)!;
+                final glass = LiquidGlassTreatment.of(context);
+                final glassPrefs = AppPreferences.instance;
+                final progressiveGlass = glassPrefs.glassProgressiveBlur;
+                final fastGlass = glassPrefs.glassPerformance;
+                final lightFrost = widget.lightFrostedHome &&
+                    glass == LiquidGlassTreatment.glass;
+                final miniTopTint = switch (glass) {
+                  LiquidGlassTreatment.glass => Color.alphaBlend(
+                    miniTopColor.withValues(alpha: lightFrost ? .08 : .16),
+                    const Color(0xFF18191D).withValues(
+                      alpha: lightFrost ? (fastGlass ? .39 : .23) : (fastGlass ? .69 : .51),
+                    ),
+                  ),
+                  LiquidGlassTreatment.opaque => miniTopColor.withValues(alpha: 1),
+                  LiquidGlassTreatment.original => miniTopColor,
+                };
+                final miniBottomTint = switch (glass) {
+                  LiquidGlassTreatment.glass => Color.alphaBlend(
+                    miniBottomColor.withValues(alpha: lightFrost ? .07 : .14),
+                    const Color(0xFF141518).withValues(
+                      alpha: lightFrost ? (fastGlass ? .48 : .33) : (fastGlass ? .78 : .68),
+                    ),
+                  ),
+                  LiquidGlassTreatment.opaque => miniBottomColor.withValues(alpha: 1),
+                  LiquidGlassTreatment.original => miniBottomColor,
+                };
+                final surfaceTop = Color.lerp(miniTopTint, fullTopTint, opaqueT)!;
+                final surfaceMid = Color.lerp(miniBottomTint, fullMidTint, opaqueT)!;
+                final surfaceBottom = Color.lerp(miniBottomTint, fullBottomTint, opaqueT)!;
 
-                final artLeft = lerpDouble(13.0, cardLeft, artCurve)!;
-                final artTop = lerpDouble(13.0, cardTop, artCurve)!;
-                final artW = lerpDouble(44.0, cardSize, artCurve)!;
-                final artH = lerpDouble(44.0, cardSize, artCurve)!;
-                final artRadius = lerpDouble(22.0, 26.0, artCurve)!;
+                final artLeft = lerpDouble(13.0, 0.0, artCurve)!;
+                final artTop = lerpDouble(13.0, 0.0, artCurve)!;
+                final artW = lerpDouble(44.0, edgeToEdgeCover ? screenW : 44.0, artCurve)!;
+                final artH = lerpDouble(44.0, edgeToEdgeCover ? cardHeight : 44.0, artCurve)!;
+                final artRadius = lerpDouble(12.0, 0.0, artCurve)!;
 
                 final artOpacity = lyricsMode
                     ? (1.0 - ((t - 0.35) / 0.35).clamp(0.0, 1.0))
@@ -252,13 +274,17 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final fullOpacity = ((t - 0.22) / 0.48).clamp(0.0, 1.0);
                 final fullScale = lerpDouble(0.95, 1.0, artCurve)!;
                 final fullShiftY = (1.0 - artCurve) * 20.0;
-                final borderAlpha = 0.14 * (1.0 - opaqueT);
-                final shadowAlpha = 0.45 * (1.0 - t);
+                final borderAlpha = (glass == LiquidGlassTreatment.glass
+                    ? 0.08 : 0.14) * (1.0 - opaqueT);
+                final shadowAlpha =
+                    (lightFrost ? 0.22 : 0.45) * (1.0 - t);
                 final frostStrength = (1.0 - t * 4.0).clamp(0.0, 1.0);
 
                 // Invariant element hierarchy across all t in [0.0, 1.0] so
                 // PlayerScreen and Artwork NEVER unmount or reset state mid-morph.
-                return Stack(
+                return FullPlayerVolumeKeys(
+                  active: t >= .999 && !widget.hidden,
+                  child: Stack(
                   fit: StackFit.expand,
                   clipBehavior: Clip.none,
                   children: [
@@ -313,9 +339,13 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   key: const ValueKey('mini_frost_bg'),
                                   child: Offstage(
                                     offstage: t >= 0.02,
-                                    child: BackdropFilter(
-                                      filter: ImageFilter.blur(
-                                          sigmaX: 14, sigmaY: 14),
+                                    child: LiquidGlassBackdrop(
+                                      treatment: glass,
+                                      progressive: progressiveGlass,
+                                      performance: fastGlass,
+                                      lens: lightFrost,
+                                      sigma: lightFrost ? 3 : 7,
+                                      originalSigma: 14,
                                       child: const SizedBox.expand(),
                                     ),
                                   ),
@@ -348,7 +378,35 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
-                                // Continuous Morphing Artwork (Circular Mini 44x44 -> Centered Rounded Card)
+                                // Protect only the control area. The ends and
+                                // gaps still let the Home scene show through.
+                                if (lightFrost && opaqueT < 1)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              Colors.transparent,
+                                              Colors.black.withValues(alpha: .18 * (1 - opaqueT)),
+                                              Colors.black.withValues(alpha: .18 * (1 - opaqueT)),
+                                              Colors.transparent,
+                                            ],
+                                            stops: const [0, .26, .79, 1],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+
+                                if (edgeToEdgeCover && t > .3)
+                                  Positioned.fill(child: IgnorePointer(child: Opacity(
+                                    opacity: .42 * artMaskAlpha,
+                                    child: ImageFiltered(
+                                      imageFilter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
+                                      child: _MorphingArtwork(song: song),
+                                    ),
+                                  ))),
                                 Positioned(
                                   key: const ValueKey('morph_art'),
                                   left: artLeft,
@@ -360,7 +418,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                             !MediaQuery.disableAnimationsOf(context)
                                         ? const Duration(milliseconds: 220)
                                         : Duration.zero,
-                                    opacity: artOpacity,
+                                    opacity: edgeToEdgeCover ? artOpacity : miniOpacity,
                                       child: DecoratedBox(
                                         decoration: BoxDecoration(
                                           borderRadius:
@@ -383,43 +441,24 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                           child: Stack(
                                             fit: StackFit.expand,
                                             children: [
-                                              Transform.scale(
-                                                scale: !isPlaying
-                                                    ? lerpDouble(
-                                                        1.0,
-                                                        1.03,
-                                                        ((t - 0.35) / 0.65)
-                                                            .clamp(0.0, 1.0),
-                                                      )!
-                                                    : 1.0,
+                                              ShaderMask(
+                                                blendMode: BlendMode.dstIn,
+                                                shaderCallback: (bounds) => LinearGradient(
+                                                  begin: Alignment.topCenter,
+                                                  end: Alignment.bottomCenter,
+                                                  colors: [Colors.white, Colors.white,
+                                                    Colors.white.withValues(alpha: 1 - artMaskAlpha)],
+                                                  stops: const [0, .55, 1],
+                                                ).createShader(bounds),
                                                 child: heroArtWidget,
                                               ),
-                                              if (artMaskAlpha > 0.01)
-                                                Opacity(
-                                                  opacity: artMaskAlpha,
-                                                  child: DecoratedBox(
-                                                    decoration: BoxDecoration(
-                                                      gradient: LinearGradient(
-                                                        begin:
-                                                            Alignment.topCenter,
-                                                        end: Alignment
-                                                            .bottomCenter,
-                                                        colors: [
-                                                          Colors.transparent,
-                                                          Colors.transparent,
-                                                          Colors.black
-                                                              .withValues(
-                                                                  alpha: 0.45),
-                                                        ],
-                                                        stops: const [
-                                                          0.0,
-                                                          0.62,
-                                                          1.0,
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
+                                              if (artMaskAlpha > 0)
+                                                Opacity(opacity: artMaskAlpha,
+                                                  child: const DecoratedBox(decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                                                      colors: [Colors.black54, Colors.transparent, Colors.transparent],
+                                                      stops: [0, .35, 1])))),
                                             ],
                                           ),
                                         ),
@@ -481,6 +520,16 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   ),
                                 ),
 
+                                if (glass == LiquidGlassTreatment.glass && opaqueT < 1)
+                                  Positioned.fill(
+                                    child: LiquidGlassRim(
+                                      radius: radius,
+                                      strength: (1 - opaqueT) *
+                                          (lightFrost && LiquidGlassBackdrop.lensSupported && !fastGlass
+                                              ? 1.13 : 1),
+                                    ),
+                                  ),
+
                                 // Mini frost rim sibling
                                 Positioned.fill(
                                   key: const ValueKey('mini_weather_rim'),
@@ -499,6 +548,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             );
@@ -512,11 +562,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 class _MorphingArtwork extends StatelessWidget {
   const _MorphingArtwork({
     required this.song,
-    required this.cacheMaxPx,
   });
 
   final Song song;
-  final int cacheMaxPx;
 
   @override
   Widget build(BuildContext context) {
@@ -541,34 +589,7 @@ class _MorphingArtwork extends StatelessWidget {
             ),
           );
 
-    final networkArtwork = song.imageUrl.startsWith('http')
-        ? Image.network(
-            song.imageUrl,
-            cacheWidth: cacheMaxPx,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => fallback,
-          )
-        : fallback;
-
-    if (song.localCoverUri.isEmpty) {
-      return networkArtwork;
-    }
-
-    return FutureBuilder(
-      future: DownloadService().artworkFor(song.localCoverUri),
-      builder: (context, snapshot) {
-        final cover = snapshot.data;
-        if (cover == null) return networkArtwork;
-        return Image.memory(
-          cover,
-          cacheWidth: cacheMaxPx,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => networkArtwork,
-        );
-      },
-    );
+    return PlayerCover(artwork: PlayerManager().artwork, song: song, placeholder: fallback);
   }
 }
 

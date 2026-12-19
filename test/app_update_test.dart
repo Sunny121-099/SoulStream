@@ -23,6 +23,32 @@ void main() {
     expect(AppUpdate.fromRelease('2.0.0', release('v1.10.100')), isNull);
   });
 
+  test('reports current stable release even when the app is newer', () {
+    final state = AppUpdate.releaseDetails('1.0.245', release('v1.0.136'));
+    expect(state.latestVersion, '1.0.136');
+    expect(state.update, isNull);
+  });
+
+  test('rejects Preview 216 even when named like a regular release', () async {
+    const payload = '{"name":"SoulStream v1.0.137",'
+        '"tag_name":"soulstream-preview-216","prerelease":false,'
+        '"assets":[{"name":"app-release.apk","browser_download_url":'
+        '"https://github.com/Sunny121-099/SoulStream/releases/download/'
+        'soulstream-preview-216/app-release.apk"}]}';
+    final client = MockClient((request) async {
+      expect(request.url.host, 'api.github.com');
+      return http.Response(payload, 200);
+    });
+    await expectLater(
+      http.runWithClient(() => AppUpdate.checkRelease('1.0.245'), () => client),
+      throwsA(isA<AppReleaseUnavailable>().having(
+        (error) => error.message,
+        'message',
+        contains('not a regular'),
+      )),
+    );
+  });
+
   test('rejects release downloads outside the official repository', () {
     expect(
       () => AppUpdate.fromRelease(

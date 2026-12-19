@@ -2,10 +2,23 @@ import 'dart:convert';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import '../models/weather_mood.dart';
+import '../models/lake_sky.dart';
 
 class WeatherService {
   static const double defaultLat = 24.8333;
   static const double defaultLon = 92.7789;
+
+  // Reuse a coarse copy of the opted-in weather fix for this foreground scene.
+  // It is only kept in memory, not included in the weather cache or telemetry.
+  ({SkyCoordinates value, DateTime measured})? _sceneFix;
+  SkyCoordinates? get sceneCoordinates {
+    final fix = _sceneFix;
+    if (fix == null) return null;
+    final age = DateTime.now().difference(fix.measured);
+    return age.isNegative || age > const Duration(hours: 6) ? null : fix.value;
+  }
+
+  void clearSceneCoordinates() => _sceneFix = null;
 
   static const _surfaceMetrics =
       'relative_humidity_2m,wind_speed_10m,dew_point_2m,pressure_msl,visibility';
@@ -99,6 +112,13 @@ class WeatherService {
         if (pos == null) rethrow;
       }
 
+      _sceneFix = (
+        value: (
+          latitude: (pos.latitude * 100).round() / 100,
+          longitude: (pos.longitude * 100).round() / 100,
+        ),
+        measured: pos.timestamp,
+      );
       final geoFuture = _reverseGeocode(pos.latitude, pos.longitude);
       final air = _airQuality(pos);
       final weatherUri = Uri.https('api.open-meteo.com', '/v1/forecast', {

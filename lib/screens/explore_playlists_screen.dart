@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_preferences.dart';
 import '../services/player_manager.dart';
+import '../models/playback_origin.dart';
+import '../models/song.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/page_cover_art.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../widgets/track_actions.dart';
@@ -128,7 +132,12 @@ class PlaylistTracksScreen extends StatefulWidget {
     super.key,
     required this.catalog,
     required this.playlist,
+    this.isMix = false,
+    this.initialTracks,
   });
+
+  final bool isMix;
+  final YouTubeSearchResult? initialTracks;
 
   final YouTubeApiService catalog;
   final YouTubePlaylist playlist;
@@ -138,7 +147,9 @@ class PlaylistTracksScreen extends StatefulWidget {
 }
 
 class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
-  late var _tracks = widget.catalog.playlistTracks(widget.playlist.id);
+  late var _tracks = widget.initialTracks == null
+      ? widget.catalog.playlistTracks(widget.playlist.id)
+      : Future.value(widget.initialTracks!);
 
   Future<void> _refresh() async {
     final next = widget.catalog.playlistTracks(widget.playlist.id);
@@ -169,34 +180,61 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
             );
           }
           final queue = tracks.map((item) => item.toSong()).toList();
+          void play(Song song, {bool wholePlaylist = false}) {
+            PlayerManager().playSong(song,
+                queue: wholePlaylist ? queue : null,
+                queueTitle: widget.playlist.title,
+                origin: PlaybackOrigin(widget.isMix
+                    ? OriginType.catalogMix : OriginType.catalogPlaylist,
+                  widget.playlist.id, name: widget.playlist.title));
+            PlayerSheetController.instance.openOrPush(
+              context,
+              (_) => const PlayerScreen(),
+            );
+          }
           return SoulRefreshWrapper(
             storySubject: 'this playlist',
             onRefresh: _refresh,
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 175),
-              itemCount: tracks.length,
-              itemBuilder: (context, index) {
-                final track = tracks[index];
-                return ListTile(
-                  leading: SizedBox.square(
-                    dimension: 48,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _PlaylistArt(url: track.defaultThumbnail),
-                    ),
-                  ),
-                  title: Text(track.title,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(track.channelTitle,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: TrackActions(song: queue[index]),
-                  onTap: () {
-                    PlayerManager().playSong(queue[index],
-                        queue: queue, queueTitle: widget.playlist.title);
-                    PlayerSheetController.instance.openOrPush(
-                      context,
-                      (_) => const PlayerScreen(),
+            child: ListenableBuilder(
+              listenable: AppPreferences.instance,
+              builder: (context, _) {
+                final wideCover = AppPreferences.instance.fullScreenPageArtwork;
+                return ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 175),
+                  itemCount: tracks.length + (wideCover ? 1 : 0) + 1,
+                  itemBuilder: (context, row) {
+                    if (wideCover && row == 0) {
+                      return PageCoverArt(
+                        url: widget.playlist.artwork,
+                        seed: widget.playlist.title,
+                        fallbackIcon: Icons.queue_music_rounded,
+                      );
+                    }
+                    final offset = wideCover ? 1 : 0;
+                    if (row == offset) {
+                      return ListTile(
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: const Text('Play all'),
+                        onTap: () => play(queue.first, wholePlaylist: true),
+                      );
+                    }
+                    final index = row - offset - 1;
+                    final track = tracks[index];
+                    return ListTile(
+                      leading: SizedBox.square(
+                        dimension: 48,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: _PlaylistArt(url: track.defaultThumbnail),
+                        ),
+                      ),
+                      title: Text(track.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(track.channelTitle,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: TrackActions(song: queue[index]),
+                      onTap: () => play(queue[index]),
                     );
                   },
                 );

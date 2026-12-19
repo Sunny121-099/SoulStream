@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/playlist.dart';
+import '../models/playback_origin.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/app_preferences.dart';
 import '../services/download_service.dart';
 import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
@@ -13,6 +15,7 @@ import '../services/usage_tracker.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/page_cover_art.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
@@ -190,7 +193,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 final song = tracks[index - 1];
                 return SongTile(
                   song: song,
-                  queue: tracks,
                   playerManager: playerManager,
                   showPlayingIndicator: false,
                 );
@@ -290,7 +292,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _openPlaylist(BuildContext context, UserPlaylist playlist) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _PlaylistDetailScreen(playlistId: playlist.id),
+        builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
       ),
     );
   }
@@ -1078,7 +1080,6 @@ class _LikedSongsScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
             itemBuilder: (context, index) => SongTile(
               song: songs[index],
-              queue: songs,
               playerManager: playerManager,
               showPlayingIndicator: false,
             ),
@@ -1107,8 +1108,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
     _scan = _localAudio.scanDeviceMusic();
   }
 
-  void _rescan() {
-    final next = _localAudio.scanDeviceMusic();
+  void _rescan({bool requestAgain = false}) {
+    final next = _localAudio.scanDeviceMusic(requestAgain: requestAgain);
     setState(() {
       _scan = next;
     });
@@ -1139,9 +1140,9 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
           if (result.permissionDenied) {
             return SoulStreamErrorState(
               message:
-                  'Storage / Audio permission is needed to find music saved on this device.',
+                  'Local Music needs access to songs on this device. You can still stream without it. If Android stops asking, allow music access in App settings.',
               retryLabel: 'Grant & rescan',
-              onRetry: _rescan,
+              onRetry: () => _rescan(requestAgain: true),
             );
           }
           if (result.songs.isEmpty) {
@@ -1174,7 +1175,6 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
             itemBuilder: (_, index) => SongTile(
               song: result.songs[index],
-              queue: result.songs,
               playerManager: _player,
               showPlayingIndicator: false,
             ),
@@ -1185,17 +1185,18 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
   }
 }
 
-class _PlaylistDetailScreen extends StatelessWidget {
+class PlaylistDetailScreen extends StatelessWidget {
   final String playlistId;
 
-  const _PlaylistDetailScreen({required this.playlistId});
+  const PlaylistDetailScreen({super.key, required this.playlistId});
 
   @override
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
 
+    final prefs = AppPreferences.instance;
     return ListenableBuilder(
-      listenable: playerManager,
+      listenable: Listenable.merge([playerManager, prefs]),
       builder: (context, _) {
         final pl = playerManager.playlists.firstWhere(
           (p) => p.id == playlistId,
@@ -1209,6 +1210,13 @@ class _PlaylistDetailScreen extends StatelessWidget {
             .where((song) => song.isYouTubeMusic || song.isLocalDevice)
             .toList();
 
+        void play(Song song, {bool wholePlaylist = false}) {
+          Navigator.pop(context);
+          playerManager.playSong(song,
+              queue: wholePlaylist ? tracks : null, queueTitle: pl.name,
+              origin: PlaybackOrigin(OriginType.playlist, pl.id));
+        }
+        final wideCover = prefs.fullScreenPageArtwork;
         return Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(
@@ -1223,22 +1231,41 @@ class _PlaylistDetailScreen extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  itemCount: tracks.length,
-                  padding: const EdgeInsets.all(12),
-                  itemBuilder: (context, index) {
-                    final song = tracks[index];
-                    return SongTile(
+                  itemCount: tracks.length + (wideCover ? 1 : 0) + 1,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: wideCover ? 0 : 12, vertical: wideCover ? 0 : 12,
+                  ),
+                  itemBuilder: (context, row) {
+                    if (wideCover && row == 0) {
+                      return PageCoverArt(
+                        url: tracks.map((song) => song.imageUrl)
+                            .firstWhere((url) => url.isNotEmpty, orElse: () => ''),
+                        seed: pl.id,
+                        fallbackIcon: Icons.queue_music_rounded,
+                      );
+                    }
+                    final offset = wideCover ? 1 : 0;
+                    if (row == offset) {
+                      return ListTile(
+                        leading: const Icon(Icons.play_arrow_rounded),
+                        title: const Text('Play all'),
+                        onTap: () => play(tracks.first, wholePlaylist: true),
+                      );
+                    }
+                    final song = tracks[row - offset - 1];
+                    final tile = SongTile(
                       song: song,
-                      queue: tracks,
-                      onPlay: () {
-                        Navigator.pop(context);
-                        playerManager.playSong(song,
-                            queue: tracks, queueTitle: pl.name);
-                      },
+                      onPlay: () => play(song),
                       playerManager: playerManager,
                       onRemove: () =>
                           playerManager.removeSongFromPlaylist(pl.id, song),
                     );
+                    return wideCover
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: tile,
+                          )
+                        : tile;
                   },
                 ),
         );

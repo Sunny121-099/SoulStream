@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/song.dart';
+import 'ai_catalog_policy.dart';
 
 import 'music/music_provider.dart';
 import 'music/providers/audius_provider.dart';
@@ -125,18 +126,21 @@ class MusicService {
   }
 
   Future<List<Song>> searchSongs(String query) async {
-    final audiusSongs = await _audius.search(query);
+    final audiusSongs = (await _audius.search(query))
+        .where(AiCatalogPolicy.allowsSong).toList(growable: false);
     if (audiusSongs.isNotEmpty) {
       return audiusSongs;
     }
 
-    return _searchItunes(Uri.encodeComponent(query));
+    final previews = await _searchItunes(Uri.encodeComponent(query));
+    return previews.where(AiCatalogPolicy.allowsSong).toList(growable: false);
   }
 
   /// Fetches live trending full-length tracks from Audius (free, no API key).
   Future<MusicSearchResult> getTrendingSongs(
       {String queryFallback = ''}) async {
-    final tracks = await _audius.getTrending();
+    final tracks = (await _audius.getTrending())
+        .where(AiCatalogPolicy.allowsSong).toList(growable: false);
     if (tracks.isNotEmpty) {
       return MusicSearchResult(songs: tracks);
     }
