@@ -86,6 +86,154 @@ class _SpotifyWebViewSignInScreenState
     } catch (_) {}
   }
 
+  function getPlaylistStore() {
+    if (!Array.isArray(window.__soulstreamPlaylists)) {
+      window.__soulstreamPlaylists = [];
+    }
+    return window.__soulstreamPlaylists;
+  }
+
+  function isGenericPlaylistLabel(name) {
+    var lower = name.toLowerCase().trim();
+    if (!lower) return true;
+    return (
+      lower === 'create playlist' ||
+      lower === 'your library' ||
+      lower === 'create' ||
+      lower === 'collapse your library' ||
+      lower === 'expand your library' ||
+      lower === 'search in your library' ||
+      lower === 'recents' ||
+      lower === 'playlists'
+    );
+  }
+
+  function addPlaylistCandidate(candidate) {
+    if (!candidate || typeof candidate !== 'object') return false;
+    var name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+    if (!name || isGenericPlaylistLabel(name)) return false;
+
+    var id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
+    var uri = typeof candidate.uri === 'string' ? candidate.uri.trim() : '';
+    if (!id && uri.indexOf('spotify:playlist:') === 0) {
+      id = uri.replace('spotify:playlist:', '').trim();
+    }
+    if (!uri && id) {
+      uri = 'spotify:playlist:' + id;
+    }
+
+    var total = 0;
+    if (candidate.tracks && typeof candidate.tracks === 'object' && typeof candidate.tracks.total === 'number') {
+      total = candidate.tracks.total;
+    } else if (typeof candidate.totalTracks === 'number') {
+      total = candidate.totalTracks;
+    }
+
+    var found = getPlaylistStore();
+    var lowerName = name.toLowerCase();
+    for (var i = 0; i < found.length; i++) {
+      var existing = found[i];
+      if (!existing) continue;
+      if (id && existing.id && existing.id === id) {
+        if ((!existing.tracks || !existing.tracks.total) && total > 0) {
+          existing.tracks = { total: total };
+          return true;
+        }
+        return false;
+      }
+      if (uri && existing.uri && existing.uri === uri) {
+        return false;
+      }
+      if (typeof existing.name === 'string' && existing.name.toLowerCase().trim() === lowerName) {
+        if (!existing.id && id) {
+          existing.id = id;
+          existing.uri = uri;
+          if (total > 0) {
+            existing.tracks = { total: total };
+          }
+          return true;
+        }
+        return false;
+      }
+    }
+
+    var entry = {
+      id: id,
+      name: name,
+      uri: uri,
+      tracks: { total: total }
+    };
+    if (Array.isArray(candidate.images) && candidate.images.length > 0) {
+      entry.images = candidate.images;
+    }
+    found.push(entry);
+    return true;
+  }
+
+  function extractTrackTotal(obj) {
+    if (!obj || typeof obj !== 'object') return 0;
+    if (obj.tracks && typeof obj.tracks === 'object' && typeof obj.tracks.total === 'number') {
+      return obj.tracks.total;
+    }
+    if (obj.content && typeof obj.content === 'object' && typeof obj.content.totalCount === 'number') {
+      return obj.content.totalCount;
+    }
+    if (typeof obj.totalCount === 'number') {
+      return obj.totalCount;
+    }
+    return 0;
+  }
+
+  function extractImageList(obj) {
+    try {
+      if (obj.images && Array.isArray(obj.images.items) && obj.images.items[0] && Array.isArray(obj.images.items[0].sources) && obj.images.items[0].sources[0] && obj.images.items[0].sources[0].url) {
+        return [{ url: obj.images.items[0].sources[0].url }];
+      }
+      if (Array.isArray(obj.images) && obj.images[0] && obj.images[0].url) {
+        return [{ url: obj.images[0].url }];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function scanPlaylistsRecursive(node, visited, depth) {
+    if (!node || typeof node !== 'object' || depth > 18) return false;
+    if (visited.has(node)) return false;
+    visited.add(node);
+
+    var changed = false;
+    if (Array.isArray(node)) {
+      for (var i = 0; i < node.length; i++) {
+        if (scanPlaylistsRecursive(node[i], visited, depth + 1)) {
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    var uri = typeof node.uri === 'string' ? node.uri : '';
+    var name = typeof node.name === 'string' ? node.name.trim() : '';
+    if (uri.indexOf('spotify:playlist:') === 0 && name.length > 0) {
+      var id = uri.replace('spotify:playlist:', '').trim();
+      var total = extractTrackTotal(node);
+      var images = extractImageList(node);
+      if (addPlaylistCandidate({ id: id, name: name, uri: uri, tracks: { total: total }, images: images })) {
+        changed = true;
+      }
+    }
+
+    var keys = Object.keys(node);
+    for (var k = 0; k < keys.length; k++) {
+      var val = node[keys[k]];
+      if (val && typeof val === 'object') {
+        if (scanPlaylistsRecursive(val, visited, depth + 1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
   function extractProfileAndPlaylists(data) {
     if (!data || typeof data !== 'object') return;
     var changed = false;
@@ -107,52 +255,9 @@ class _SpotifyWebViewSignInScreenState
     } catch (_) {}
 
     try {
-      var rawItems = [];
-      if (data.data && data.data.me && data.data.me.libraryV3 && Array.isArray(data.data.me.libraryV3.items)) {
-        rawItems = data.data.me.libraryV3.items;
-      } else if (Array.isArray(data.items)) {
-        rawItems = data.items;
-      }
-
-      if (rawItems.length > 0) {
-        var found = Array.isArray(window.__soulstreamPlaylists) ? window.__soulstreamPlaylists.slice() : [];
-        var seen = {};
-        for (var s = 0; s < found.length; s++) {
-          if (found[s] && found[s].uri) seen[found[s].uri] = true;
-        }
-
-        for (var i = 0; i < rawItems.length; i++) {
-          var entry = rawItems[i];
-          if (!entry || typeof entry !== 'object') continue;
-          var itemData = (entry.item && entry.item.data) || (entry.itemV2 && entry.itemV2.data) || entry;
-          var uri = (itemData && itemData.uri) || entry.uri || '';
-          if (typeof uri === 'string' && uri.indexOf('spotify:playlist:') === 0 && !seen[uri]) {
-            var name = (itemData && itemData.name) || entry.name || '';
-            if (typeof name === 'string' && name.trim().length > 0) {
-              var id = uri.replace('spotify:playlist:', '');
-              var imageUrl = '';
-              try {
-                if (itemData.images && Array.isArray(itemData.images.items) && itemData.images.items[0] && Array.isArray(itemData.images.items[0].sources) && itemData.images.items[0].sources[0]) {
-                  imageUrl = itemData.images.items[0].sources[0].url || '';
-                } else if (Array.isArray(itemData.images) && itemData.images[0] && itemData.images[0].url) {
-                  imageUrl = itemData.images[0].url || '';
-                }
-              } catch (_) {}
-              found.push({
-                id: id,
-                uri: uri,
-                name: name.trim(),
-                images: imageUrl ? [{ url: imageUrl }] : []
-              });
-              seen[uri] = true;
-              changed = true;
-            }
-          }
-        }
-
-        if (changed && found.length > 0) {
-          window.__soulstreamPlaylists = found;
-        }
+      var visited = new WeakSet();
+      if (scanPlaylistsRecursive(data, visited, 0)) {
+        changed = true;
       }
     } catch (_) {}
 
@@ -160,6 +265,72 @@ class _SpotifyWebViewSignInScreenState
       postMessagePayload();
     }
   }
+
+  function collectDomPlaylists(forcePost) {
+    if (window.location.hostname !== 'open.spotify.com') return false;
+    var changed = false;
+    try {
+      var nodes = document.querySelectorAll(
+        '[aria-label*="Your Library"] [role="listitem"], [data-testid="rootlist-item"], a[href*="/playlist/"]'
+      );
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el) continue;
+
+        var href = '';
+        if (el.tagName && el.tagName.toLowerCase() === 'a') {
+          href = el.getAttribute('href') || '';
+        } else {
+          var anchor = el.querySelector ? el.querySelector('a[href*="/playlist/"]') : null;
+          if (anchor) {
+            href = anchor.getAttribute('href') || '';
+          }
+        }
+
+        var id = '';
+        if (href) {
+          var match = href.match(/\/playlist\/([A-Za-z0-9]+)/);
+          if (match && match[1]) {
+            id = match[1];
+          }
+        }
+
+        var rawText = '';
+        var titleEl = el.querySelector
+          ? el.querySelector('[data-testid="rootlist-item-name"], [dir="auto"], span')
+          : null;
+        if (titleEl && titleEl.textContent) {
+          rawText = titleEl.textContent;
+        } else if (el.getAttribute) {
+          rawText = el.getAttribute('aria-label') || el.textContent || '';
+        }
+
+        var name = String(rawText).split('\n')[0].trim();
+        if (!name || isGenericPlaylistLabel(name)) continue;
+
+        var trackTotal = 0;
+        var fullText = el.textContent ? String(el.textContent) : '';
+        var songsMatch = fullText.match(/(\d[\d,]*)\s+(?:songs?|tracks?)/i);
+        if (songsMatch && songsMatch[1]) {
+          trackTotal = parseInt(songsMatch[1].replace(/,/g, ''), 10) || 0;
+        }
+
+        if (id || name.toLowerCase() === 'liked songs') {
+          var uri = id ? 'spotify:playlist:' + id : '';
+          if (addPlaylistCandidate({ id: id, name: name, uri: uri, tracks: { total: trackTotal } })) {
+            changed = true;
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (changed || (forcePost && Array.isArray(window.__soulstreamPlaylists) && window.__soulstreamPlaylists.length > 0)) {
+      postMessagePayload();
+    }
+    return changed;
+  }
+
+  window.__soulstreamCollectDomPlaylists = collectDomPlaylists;
 
   function checkAuthValue(val) {
     if (typeof val === 'string' && /^Bearer\s+/i.test(val)) {
@@ -287,7 +458,14 @@ class _SpotifyWebViewSignInScreenState
     }
   }
 
+  if (!window.__soulstreamDomInterval && window.location.hostname === 'open.spotify.com') {
+    window.__soulstreamDomInterval = setInterval(function() {
+      collectDomPlaylists(false);
+    }, 600);
+  }
+
   checkSessionElement();
+  collectDomPlaylists(false);
 })();
 ''';
 
@@ -296,6 +474,8 @@ class _SpotifyWebViewSignInScreenState
   bool _loading = true;
   bool _done = false;
   bool _tokenCaptured = false;
+  bool _profileCaptured = false;
+  bool _playlistsCaptured = false;
   bool _onOpenSpotify = false;
   bool _onAccountsSpotify = false;
   bool _switchedToDesktop = false;
@@ -354,6 +534,23 @@ class _SpotifyWebViewSignInScreenState
     super.dispose();
   }
 
+  Future<void> _flushDomPlaylists() async {
+    try {
+      await _controller.runJavaScript(
+        'if (window.__soulstreamCollectDomPlaylists) { window.__soulstreamCollectDomPlaylists(true); }',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _flushAndComplete() async {
+    if (_done) {
+      return;
+    }
+    await _flushDomPlaylists();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    _completeSignIn();
+  }
+
   void _completeSignIn() {
     if (_done) {
       return;
@@ -378,6 +575,7 @@ class _SpotifyWebViewSignInScreenState
       final profileName = (decoded['profileName'] as String?)?.trim();
       final hasProfile = profileName != null && profileName.isNotEmpty;
       if (hasProfile) {
+        _profileCaptured = true;
         await SpotifyCookieService.saveCapturedProfile(profileName);
       }
 
@@ -388,6 +586,7 @@ class _SpotifyWebViewSignInScreenState
             .map((item) => Map<String, dynamic>.from(item))
             .toList();
         if (playlists.isNotEmpty) {
+          _playlistsCaptured = true;
           await SpotifyCookieService.saveCapturedPlaylists(playlists);
         }
       }
@@ -410,13 +609,15 @@ class _SpotifyWebViewSignInScreenState
           );
           _finishTimer?.cancel();
           _finishTimer = Timer(
-            const Duration(milliseconds: 1500),
-            _completeSignIn,
+            const Duration(milliseconds: 3500),
+            () {
+              unawaited(_flushAndComplete());
+            },
           );
         }
       }
 
-      if (_tokenCaptured && hasProfile) {
+      if (_tokenCaptured && _profileCaptured && _playlistsCaptured) {
         _completeSignIn();
       }
     } catch (_) {}
@@ -481,6 +682,8 @@ class _SpotifyWebViewSignInScreenState
     }
     if (_onOpenSpotify) {
       await _injectInterceptor();
+      await _flushDomPlaylists();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
     }
     await SpotifyCookieService.extractFromWebView(clearToken: false);
     final token = await SpotifyCookieService.getValidAccessToken();
