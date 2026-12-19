@@ -32,6 +32,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -266,6 +267,53 @@ class MainActivity : AudioServiceActivity() {
                     removeVolumeObserver = null
                 }
             })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream/spotify_cookie")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getSpDcCookie" -> {
+                        try {
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.flush()
+                            val urls = listOf(
+                                "https://open.spotify.com",
+                                "https://spotify.com",
+                                "https://accounts.spotify.com"
+                            )
+                            var found: String? = null
+                            for (url in urls) {
+                                val cookieStr = cookieManager.getCookie(url) ?: continue
+                                for (part in cookieStr.split(";")) {
+                                    val trimmed = part.trim()
+                                    if (trimmed.startsWith("sp_dc=")) {
+                                        val value = trimmed.substring("sp_dc=".length).trim()
+                                        if (value.isNotEmpty()) {
+                                            found = value
+                                            break
+                                        }
+                                    }
+                                }
+                                if (found != null) break
+                            }
+                            result.success(found)
+                        } catch (e: Exception) {
+                            result.error("COOKIE_ERROR", e.message, null)
+                        }
+                    }
+                    "clearSpotifyCookies" -> {
+                        try {
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.removeAllCookies {
+                                cookieManager.flush()
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            result.error("COOKIE_ERROR", e.message, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/call_mode")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
