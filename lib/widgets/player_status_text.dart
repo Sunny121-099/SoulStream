@@ -11,6 +11,19 @@ String describePlaybackFormat({
   int? bitDepth,
   int? sampleRate,
   bool isLocal = false,
+}) => describeMeasuredPlaybackFormat(
+      codec: codec,
+      bitrate: bitrate,
+      bitDepth: bitDepth,
+      sampleRate: sampleRate,
+    ) ?? (isLocal ? 'Local audio' : 'Audio format unavailable');
+
+/// Null means no stream metadata was reported, not a playback error.
+String? describeMeasuredPlaybackFormat({
+  String? codec,
+  int? bitrate,
+  int? bitDepth,
+  int? sampleRate,
 }) {
   final raw = codec?.trim() ?? '';
   final lower = raw.toLowerCase();
@@ -28,9 +41,7 @@ String describePlaybackFormat({
       '${sampleRate % 1000 == 0 ? sampleRate ~/ 1000 : (sampleRate / 1000).toStringAsFixed(1)} kHz',
     if (bitrate != null && bitrate > 0) '${(bitrate / 1000).round()} kbps',
   ];
-  return details.isEmpty
-      ? (isLocal ? 'Local audio' : 'Audio format unavailable')
-      : details.join(' · ');
+  return details.isEmpty ? null : details.join(' · ');
 }
 
 /// Fade between updates and use the same shimmer as the player heading.
@@ -86,6 +97,52 @@ class PlayerStatusText extends StatelessWidget {
       ),
       child: PlayerTextWave(
         key: ValueKey(text),
+        active: waveActive,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Inline lyrics are a preview, not a karaoke renderer. Only a new line
+/// fades in. Clock ticks and script changes update the same preview in place.
+class InlineLyricStatus extends StatelessWidget {
+  const InlineLyricStatus(this.text, {
+    super.key,
+    required this.line,
+    required this.waveActive,
+  });
+
+  final String text;
+  final int line;
+  final bool waveActive;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70));
+    if (MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion) {
+      return child;
+    }
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          // Fast seeks can cross multiple lines; retain only the most recent
+          // outgoing line so older words cannot stack or affect row size.
+          if (previous.isNotEmpty)
+            Positioned.fill(child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ExcludeSemantics(child: previous.last),
+            )),
+          if (current != null) current,
+        ],
+      ),
+      child: PlayerTextWave(
+        key: ValueKey(line),
         active: waveActive,
         child: child,
       ),

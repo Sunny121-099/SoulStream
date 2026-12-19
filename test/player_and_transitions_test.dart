@@ -14,6 +14,7 @@ import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
 import 'package:soulstream/screens/player_screen.dart';
+import 'package:soulstream/screens/catalog_screen.dart';
 import 'package:soulstream/services/lyrics_appearance.dart';
 import 'package:soulstream/widgets/output_controls.dart';
 import 'package:soulstream/screens/soul_chat_screen.dart';
@@ -71,6 +72,7 @@ void main() {
   int mediaLoads = 0;
   int durationUs = 12000000;
   bool rejectSpeed = false;
+  ({Completer<void> entered, Completer<void> resume})? heldAudioLoad;
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -132,6 +134,12 @@ void main() {
             final position = (args[loading ? 'initialPosition' : 'position'] as int?) ?? 0;
             if (!loading) seeks.add(position);
             if (loading) {
+              final held = heldAudioLoad;
+              heldAudioLoad = null;
+              if (held != null) {
+                held.entered.complete();
+                await held.resume.future;
+              }
               mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
@@ -203,6 +211,7 @@ void main() {
   setUp(() {
     scans.clear();
     denyScan = false;
+    heldAudioLoad = null;
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
   });
@@ -457,10 +466,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 420));
       await tester.pump();
       expect(player.isFavorite(testSong), isFalse);
-      final audioFormat = find.text('Audio format unavailable');
-      expect(audioFormat, findsOneWidget);
-      await tester.tap(audioFormat);
-      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Audio format unavailable'), findsNothing);
       expect(find.text('Low · <120 kbps'), findsNothing);
 
       await tester.tap(find.text('Info'));
@@ -520,6 +526,97 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
     });
+  });
+
+  testWidgets('Full-player format waits quietly, reports measured codec and clears on track change', (tester) async {
+    final player = PlayerManager();
+    const old = Song(
+      id: 'format-known-old', title: 'Known old recording', artist: 'Fixture',
+      artistId: 'UC-fixture-artist',
+      album: '', imageUrl: '', audioUrl: 'https://example.test/format-old.mp3',
+      duration: Duration(seconds: 12),
+    );
+    const next = Song(
+      id: 'format-known-next', title: 'Known next recording', artist: 'Fixture',
+      album: '', imageUrl: '', audioUrl: 'https://example.test/format-next.opus',
+      duration: Duration(seconds: 12),
+    );
+    const unknown = Song(
+      id: 'format-unknown-remote', title: 'Unknown recording', artist: 'Fixture',
+      album: '', imageUrl: '', audioUrl: 'https://example.test/format-unknown',
+      duration: Duration(seconds: 12),
+    );
+
+    SharedPreferences.setMockInitialValues({'lyrics_sources_enabled_v1': <String>[]});
+    await LyricsSourcesConfig.instance.init();
+    final registeredLoad = (Completer<void>(), Completer<void>());
+    try {
+      await tester.runAsync(() async {
+        final cache = PlaybackCache.instance;
+        await http.runWithClient(() async {
+          for (final (song, codec, bitrate) in [
+            (old, 'MP3', 128000),
+            (next, 'opus', 160000),
+          ]) {
+            await cache.remember(song, 'stream', (
+              uri: Uri.parse(song.audioUrl), source: 'Fixture stream', codec: codec,
+              bitrate: bitrate, bitDepth: null, sampleRate: null,
+            ));
+          }
+        }, () => MockClient((_) async => http.Response.bytes(
+          [0xff, 0xfb, 0x90, 0x64], 200,
+          headers: {'content-type': 'audio/mpeg'},
+        )));
+        await player.playSong(old, queue: const [old, next, unknown]);
+      });
+      await tester.pumpWidget(const MaterialApp(home: PlayerScreen()));
+      expect(find.text('MP3 · 128 kbps'), findsOneWidget);
+      await tester.tap(find.byTooltip('Open artist'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final artistPage = tester.widget<CatalogScreen>(find.byType(CatalogScreen));
+      expect(artistPage.entry.name, 'Fixture');
+      expect(artistPage.entry.id, 'UC-fixture-artist');
+      expect(player.currentSong, same(old));
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      late Future<void> loading;
+      await tester.runAsync(() async {
+        heldAudioLoad = (entered: registeredLoad.$1, resume: registeredLoad.$2);
+        loading = player.playSong(next, queue: const [old, next, unknown]);
+        await registeredLoad.$1.future;
+      });
+      await tester.pump();
+      expect(player.isLoadingTrack, isTrue);
+      expect(find.text('MP3 · 128 kbps'), findsNothing);
+      expect(find.text('Opus · 160 kbps'), findsNothing);
+      expect(find.text('Audio format unavailable'), findsNothing);
+
+      await tester.runAsync(() async {
+        registeredLoad.$2.complete();
+        await loading;
+      });
+      await tester.pump();
+      expect(find.text('Opus · 160 kbps'), findsOneWidget);
+      expect(find.text('MP3 · 128 kbps'), findsNothing);
+      await tester.tap(find.text('Opus · 160 kbps'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Low · <120 kbps'), findsNothing);
+
+      await tester.runAsync(() => player.playSong(unknown, queue: const [old, next, unknown]));
+      await tester.pump();
+      expect(player.isLoadingTrack, isFalse);
+      expect(find.text('Opus · 160 kbps'), findsNothing);
+      expect(find.text('Audio format unavailable'), findsNothing);
+    } finally {
+      if (!registeredLoad.$2.isCompleted) registeredLoad.$2.complete();
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() => player.stopPlayback());
+      SharedPreferences.setMockInitialValues({});
+      await LyricsSourcesConfig.instance.init();
+    }
   });
 
   testWidgets('Full player changes lyrics mid-song without reloading audio, lyrics or routing', (tester) async {

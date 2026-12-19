@@ -1,0 +1,24 @@
+name: Verify full-player format label
+permissions:
+  contents: read
+on:
+  push:
+    branches: [ 'verify/quiet-full-player-format' ]
+jobs:
+  format:
+    if: github.ref == 'refs/heads/verify/quiet-full-player-format'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - run: flutter test test/player_and_transitions_test.dart test/full_player_status_text_test.dart
