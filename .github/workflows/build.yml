@@ -30,4 +30,7 @@ jobs:
         run: flutter test
       - name: Compile Android bridge without packaging or signing
         working-directory: android
-        run: ./gradlew :app:compileDebugKotlin --no-daemon
+        run: |
+          flutter_sdk="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$flutter_sdk" > local.properties
+          ./gradlew :app:compileDebugKotlin --no-daemon

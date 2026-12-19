@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,8 +6,6 @@ import 'package:soulstream/widgets/full_player_volume_keys.dart';
 void main() {
   testWidgets('arms only the visible, opted-in, resumed full player',
       (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     addTearDown(() => tester.binding
         .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
