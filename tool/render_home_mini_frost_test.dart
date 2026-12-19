@@ -51,10 +51,10 @@ void main() {
           }
           messenger.setMockMethodCallHandler(
             MethodChannel('com.ryanheise.just_audio.methods.$id'),
-            (call) async => call.method == 'load' ? {'duration': 180000000} : null,
+            (call) async => call.method == 'load' ? <String,dynamic>{'duration': 180000000} : <String,dynamic>{},
           );
         }
-        return null;
+        return <String,dynamic>{};
       },
     );
 
