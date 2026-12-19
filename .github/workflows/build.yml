@@ -20,7 +20,12 @@ jobs:
       - name: Check exact approved app code
         run: |
           git merge-base --is-ancestor "$VERIFIED_COMBINED" HEAD
-          test "$(git diff --name-only "$VERIFIED_COMBINED" HEAD)" = .github/workflows/build.yml
+          test "$(git diff --name-only "$VERIFIED_COMBINED" HEAD)" = "$(printf '%s\n' '.github/workflows/build.yml' 'lib/widgets/expandable_player.dart' 'lib/widgets/glass_lens_backdrop.dart' 'lib/widgets/liquid_glass.dart' 'pubspec.yaml' 'shaders/glass_lens.frag' 'test/glass_lens_shader_test.dart')"
+          test "$(git rev-parse HEAD:lib/widgets/liquid_glass.dart)" = '75269fce3e8e8d4a9b8cf1ad05a4be0cca0f2b02'
+          test "$(git rev-parse HEAD:pubspec.yaml)" = 'cd967cc24547afbea0cc6a6cb0266f0662ea2516'
+          test "$(git rev-parse HEAD:lib/widgets/glass_lens_backdrop.dart)" = '7546d0308579da7507561670ac824f51ec8214d8'
+          test "$(git rev-parse HEAD:shaders/glass_lens.frag)" = 'aa67ca1d06804deb60c34c3140f7f19b7ad42983'
+          test "$(git rev-parse HEAD:test/glass_lens_shader_test.dart)" = '649b36eb9de75c27bab2a103b5cfe536ddd0150e'
           test -z "${SOULSTREAM_ANDROID_KEYSTORE_PATH:-}"
       - uses: actions/setup-java@v4
         with:
@@ -38,6 +43,7 @@ jobs:
           test/settings_and_recommendations_regression_test.dart test/cover_art_pages_test.dart
           test/full_player_status_text_test.dart test/full_player_volume_keys_test.dart
           test/lake_weather_test.dart test/lake_sky_test.dart test/cloudy_night_test.dart test/weather_clock_test.dart
+          test/liquid_glass_test.dart test/glass_lens_shader_test.dart
       - name: Build isolated Preview
         run: |
           set -euo pipefail
