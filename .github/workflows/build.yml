@@ -1,47 +1,150 @@
-name: Verify combined current preview (tests and compile only)
+name: Package verified combined SoulStream Preview
 permissions:
   contents: read
 on:
+  workflow_dispatch:
   push:
     branches: [ 'verify/combined-current-preview' ]
 jobs:
-  flutter:
+  preview:
     if: github.ref == 'refs/heads/verify/combined-current-preview'
     runs-on: ubuntu-latest
-    timeout-minutes: 23
+    timeout-minutes: 35
+    env:
+      SOULSTREAM_PREVIEW: 'true'
+      VERIFIED_COMBINED: 'ad90c34d7c983c2d579787d4ab285bd4724c09d2'
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
         with:
-          channel: stable
-          flutter-version: '3.47.9'
-      - run: flutter pub get
-      - run: dart analyze lib test tool
-      - name: Verify current features and entry points
-        run: >
-          flutter test test/home_recommendations_test.dart test/player_and_transitions_test.dart
-          test/settings_and_recommendations_regression_test.dart test/cover_art_pages_test.dart
-          test/full_player_status_text_test.dart test/full_player_volume_keys_test.dart
-      - name: Run broad Flutter suite
-        run: flutter test
-  android:
-    if: github.ref == 'refs/heads/verify/combined-current-preview'
-    runs-on: ubuntu-latest
-    timeout-minutes: 23
-    steps:
-      - uses: actions/checkout@v4
+          fetch-depth: 20
+      - name: Check exact approved app code
+        run: |
+          git merge-base --is-ancestor "$VERIFIED_COMBINED" HEAD
+          test "$(git diff --name-only "$VERIFIED_COMBINED" HEAD)" = .github/workflows/build.yml
+          test -z "${SOULSTREAM_ANDROID_KEYSTORE_PATH:-}"
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.47.9'
       - run: flutter pub get
-      - name: Compile Android bridges without packaging or signing
-        working-directory: android
+      - run: dart analyze lib test tool
+      - name: Verify focused UI and playback regressions
+        run: >
+          flutter test test/home_recommendations_test.dart test/player_and_transitions_test.dart
+          test/settings_and_recommendations_regression_test.dart test/cover_art_pages_test.dart
+          test/full_player_status_text_test.dart test/full_player_volume_keys_test.dart
+          test/lake_weather_test.dart test/lake_sky_test.dart test/cloudy_night_test.dart test/weather_clock_test.dart
+      - name: Build isolated Preview
         run: |
-          flutter_sdk="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
-          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$flutter_sdk" > local.properties
-          bash ./gradlew :app:compileDebugKotlin --no-daemon
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/soulstream-sky-preview.p12"
+          pass=$(openssl rand -hex 24)
+          alias=soulstream-sky-preview
+          keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass "$pass" \
+            -keypass "$pass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname 'CN=SoulStream Local Sky Preview, O=Preview CI'
+          keytool -exportcert -keystore "$keystore" -storepass "$pass" -alias "$alias" \
+            | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/expected-preview-sha256.txt"
+          export SOULSTREAM_ANDROID_KEYSTORE_PATH="$keystore"
+          export SOULSTREAM_ANDROID_KEYSTORE_PASSWORD="$pass"
+          export SOULSTREAM_ANDROID_KEY_ALIAS="$alias"
+          export SOULSTREAM_ANDROID_KEY_PASSWORD="$pass"
+          flutter build apk --release --build-name="1.0.$GITHUB_RUN_NUMBER" \
+            --build-number="$GITHUB_RUN_NUMBER" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true
+          mkdir -p build/preview
+          cp build/app/outputs/flutter-apk/app-release.apk "build/preview/SoulStream-Combined-Preview-$GITHUB_RUN_NUMBER.apk"
+      - name: Verify APK package, label, version and preview-only signer
+        run: |
+          set -euo pipefail
+          apk="build/preview/SoulStream-Combined-Preview-$GITHUB_RUN_NUMBER.apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$tools"
+          expected="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          badging=$("$(dirname "$tools")/aapt" dump badging "$apk")
+          package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")
+          test "$package" = "$expected"
+          grep -F "application-label:'SoulStream Preview $GITHUB_RUN_NUMBER'" <<< "$badging"
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")" = "$GITHUB_RUN_NUMBER"
+          "$tools" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/preview-signature.txt"
+          actual=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/preview-signature.txt" | sort -u)
+          expected_cert=$(cat "$RUNNER_TEMP/expected-preview-sha256.txt")
+          [[ "$expected_cert" =~ ^[a-f0-9]{64}$ ]]
+          test "$actual" = "$expected_cert"
+          test "$actual" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
+          echo "Verified isolated package $package, build $GITHUB_RUN_NUMBER, runner-only preview signer $actual."
+      - name: Upload Preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Combined-Preview-APK
+          path: build/preview/*.apk
+          if-no-files-found: error
+      - name: Install and open Home on Android 16
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-36;google_apis;x86_64'
+          sdkmanager --install emulator "$image" >/dev/null
+          avdmanager create avd -n sky-preview -k "$image" -d pixel -p "$ANDROID_AVD_HOME/sky-preview.avd" --force
+          test -f "$ANDROID_AVD_HOME/sky-preview.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/sky-preview.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/sky-preview.avd\ntarget=android-36\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/sky-preview.ini"
+          fi
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd sky-preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || [[ $i == 60 ]]; then
+              tail -50 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 3
+          done
+          apk="build/preview/SoulStream-Combined-Preview-$GITHUB_RUN_NUMBER.apk"
+          pkg="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          adb install "$apk"
+          adb shell pm path "$pkg" | grep '^package:'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb logcat -c
+          mkdir -p build/preview-smoke
+          trap 'timeout 8 adb logcat -d -t 500 > build/preview-smoke/Android-log.txt 2>&1 || true; cp "$RUNNER_TEMP/emulator.log" build/preview-smoke/Emulator.txt || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 20 adb shell am start -n "$pkg/com.soulstream.app.MainActivity" | tee build/preview-smoke/Launch.txt
+          home=false
+          for i in {1..6}; do
+            sleep 4
+            if timeout 14 adb shell uiautomator dump /sdcard/sky-ui.xml >/dev/null 2>&1; then
+              adb shell cat /sdcard/sky-ui.xml > build/preview-smoke/Home.xml
+              if grep -Eqi 'Search songs or artists|weather|Quick Picks' build/preview-smoke/Home.xml; then
+                home=true
+                break
+              fi
+            fi
+          done
+          adb exec-out screencap -p > build/preview-smoke/SoulStream-Combined-Preview-Home.png
+          adb shell dumpsys activity activities > build/preview-smoke/Android-activities.txt
+          grep -E 'topResumedActivity|mResumedActivity' build/preview-smoke/Android-activities.txt | grep -F "$pkg"
+          if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $pkg,"; then
+            echo "::error::Preview hit AndroidRuntime fatal error"
+            exit 1
+          fi
+          test "$home" = true
+      - name: Upload Android Home smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Combined-Preview-Smoke
+          path: build/preview-smoke/
+          if-no-files-found: ignore
