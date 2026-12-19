@@ -21,6 +21,7 @@ jobs:
       - name: Verify Home layout and weather
         run: >
           flutter test test/home_lake_backdrop_test.dart test/home_recommendations_test.dart
+          test/home_refresh_music_test.dart
           test/lake_sky_test.dart test/lake_weather_test.dart test/cloudy_night_test.dart
           test/weather_clock_test.dart test/settings_and_recommendations_regression_test.dart
       - name: Render the real Home composition

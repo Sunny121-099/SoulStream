@@ -15,6 +15,7 @@ void main() {
     WidgetTester tester,
     Future<void> Function() refresh, {
     bool reducedMotion = false,
+    Color? sky,
   }) => tester.pumpWidget(
     MaterialApp(
       home: MediaQuery(
@@ -22,6 +23,7 @@ void main() {
         child: Scaffold(
           body: SoulRefreshWrapper(
             musicNotes: true,
+            homeSkyEdgeColor: sky,
             onRefresh: refresh,
             child: ListView(
               physics: const ClampingScrollPhysics(
@@ -75,14 +77,31 @@ void main() {
     expect(find.byType(HomeMusicRefreshReveal), findsNothing);
   });
 
-  testWidgets('quick results still show a gathering beat', (tester) async {
+  testWidgets('quick results start settling without an artificial gathering delay', (tester) async {
     await mount(tester, () async {});
     await pull(tester, wait: const Duration(milliseconds: 100));
-    expect(find.text('Gathering your picks'), findsOneWidget);
-    expect(find.byType(HomeMusicRefreshReveal), findsNothing);
-    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Gathering your picks'), findsNothing);
     expect(find.byType(HomeMusicRefreshReveal), findsOneWidget);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(find.byType(HomeMusicRefreshStage), findsNothing);
+    expect(find.byType(HomeMusicRefreshReveal), findsNothing);
+  });
+
+  testWidgets('Home pull fills the exposed strip with the actual hero sky edge',
+      (tester) async {
+    const sky = Color(0xff3897da);
+    final refresh = Completer<void>();
+    await mount(tester, () => refresh.future, sky: sky);
+    await pull(tester);
+    final strip = find.byKey(const ValueKey('home-refresh-sky'));
+    expect(strip, findsOneWidget);
+    final decoration = tester.widget<DecoratedBox>(strip).decoration as BoxDecoration;
+    expect((decoration.gradient as LinearGradient).colors.last, sky);
+    expect(find.text('Gathering your picks'), findsOneWidget);
+    refresh.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(strip, findsNothing);
   });
 
   testWidgets('failure does not show a success reveal', (tester) async {

@@ -20,12 +20,12 @@ class HomeLakePalette {
       feed: Color(0xff101b29), surface: Color(0xff253849),
     );
     const _Tones day = (
-      edge: Color(0xff304938), bridge: Color(0xff233b34),
-      feed: Color(0xff182c2b), surface: Color(0xff354840),
+      edge: Color(0xff3e5b48), bridge: Color(0xff314b3d),
+      feed: Color(0xff243b35), surface: Color(0xff43624f),
     );
     const _Tones sunrise = (
       edge: Color(0xff433c32), bridge: Color(0xff332c31),
-      feed: Color(0xff2b232c), surface: Color(0xff4a383a),
+      feed: Color(0xff392d35), surface: Color(0xff534042),
     );
     const _Tones sunset = (
       edge: Color(0xff413437), bridge: Color(0xff352a39),
@@ -72,16 +72,19 @@ class HomeLakeFeedView extends StatelessWidget {
     required this.banner,
     required this.feed,
     this.palette,
+    this.controller,
   });
 
   final Widget banner;
   final Widget feed;
   final HomeLakePalette? palette;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: palette?.feed ?? Colors.black,
     child: ListView(
+      controller: controller,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       children: [
@@ -112,7 +115,7 @@ class HomeLakeSection extends StatelessWidget {
         borderRadius: const BorderRadius.all(Radius.circular(16)),
         gradient: LinearGradient(
           begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [color.withValues(alpha: .27), color.withValues(alpha: .08)],
+          colors: [color.withValues(alpha: .33), color.withValues(alpha: .13)],
         ),
       ),
       child: child,

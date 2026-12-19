@@ -18,11 +18,13 @@ class HomeMusicRefreshStage extends StatelessWidget {
     required this.pullProgress,
     required this.gathering,
     required this.releasing,
+    this.skyEdgeColor,
   });
 
   final double height, topInset, phase, pullProgress;
   final Color accent;
   final bool gathering, releasing;
+  final Color? skyEdgeColor;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +44,14 @@ class HomeMusicRefreshStage extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
+                if (skyEdgeColor case final color?)
+                  DecoratedBox(
+                    key: const ValueKey('home-refresh-sky'),
+                    decoration: BoxDecoration(gradient: LinearGradient(
+                      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                      colors: [Color.lerp(color, const Color(0xff728aa9), .08)!, color],
+                    )),
+                  ),
                 if (!releasing)
                   CustomPaint(
                     painter: _MusicNotePainter(
@@ -76,7 +86,8 @@ class HomeMusicRefreshStage extends StatelessWidget {
                       label,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: Colors.white70),
+                          ?.copyWith(color: Colors.white.withValues(alpha: .87),
+                            shadows: const [Shadow(color: Colors.black87, blurRadius: 5)]),
                     ),
                   ),
               ],

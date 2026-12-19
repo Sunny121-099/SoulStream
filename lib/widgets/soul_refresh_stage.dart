@@ -122,6 +122,7 @@ class SoulRefreshWrapper extends StatefulWidget {
     this.storySubject = 'vibes',
     this.nonScrollableDrag = false,
     this.musicNotes = false,
+    this.homeSkyEdgeColor,
   });
 
   final Future<void> Function() onRefresh;
@@ -140,6 +141,9 @@ class SoulRefreshWrapper extends StatefulWidget {
 
   /// Gather music notes around Soul instead of showing the orb mini-game.
   final bool musicNotes;
+
+  /// Only Home supplies its hero's actual top-of-sky color.
+  final Color? homeSkyEdgeColor;
 
   @override
   State<SoulRefreshWrapper> createState() => _SoulRefreshWrapperState();
@@ -189,7 +193,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
 
     _musicReveal = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 430),
+      duration: const Duration(milliseconds: 220),
     )..addListener(() => setState(() {}));
 
     if (!widget.musicNotes) _seedOrbs();
@@ -421,10 +425,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     var success = false;
     try {
-      await Future.wait<void>([
-        if (!reduceMotion) Future<void>.delayed(const Duration(milliseconds: 375)),
-        widget.onRefresh(),
-      ]);
+      await widget.onRefresh();
       success = true;
     } catch (_) {
       // A failed or empty refresh should settle without a success animation.
@@ -438,7 +439,13 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
       _updateAmbientLoop();
       _syncController();
     });
-    _animateSpringTo(0);
+    _springController.stop();
+    if (reduceMotion) {
+      _springController.value = 0;
+    } else {
+      unawaited(_springController.animateTo(0,
+        duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic));
+    }
     if (!_justCompleted) return;
     try {
       await _musicReveal.forward().orCancel;
@@ -727,6 +734,7 @@ class _SoulRefreshWrapperState extends State<SoulRefreshWrapper>
                     pullProgress: progress,
                     gathering: _isRefreshing,
                     releasing: _justCompleted,
+                    skyEdgeColor: widget.homeSkyEdgeColor,
                   )
                 else if (stageHeight > 0.5)
                   _RefreshStageCanvas(

@@ -19,6 +19,7 @@ import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
+import '../widgets/cloudy_night.dart' show lakeSceneSkyColors;
 import '../widgets/home_recommendations.dart';
 import '../widgets/home_lake_backdrop.dart';
 import '../widgets/music_shelves.dart';
@@ -1269,24 +1270,27 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SoulRefreshWrapper(
-        storySubject: 'your Home mix',
-        musicNotes: true,
-        onRefresh: () => _refresh(rotate: true, requireMusic: true),
-        child: ListenableBuilder(
-          listenable: WeatherAtmosphere.instance,
-          builder: (context, _) {
-            final atmosphere = WeatherAtmosphere.instance;
-            final instant = DateTime.now();
-            final clock = atmosphere.effectiveClock(instant);
-            final report = atmosphere.effectiveWeather(instant);
-            final palette = HomeLakePalette.fromScene(LakeSky.at(clock,
-              coordinates: atmosphere.sceneCoordinates,
-              sunrise: report?.sunrise,
-              sunset: report?.sunset,
-            ), LakeWeather.forReport(report));
-            Widget section(Widget child) => HomeLakeSection(palette: palette, child: child);
-            return FutureBuilder(
+      body: ListenableBuilder(
+        listenable: WeatherAtmosphere.instance,
+        builder: (context, _) {
+          final atmosphere = WeatherAtmosphere.instance;
+          final instant = DateTime.now();
+          final clock = atmosphere.effectiveClock(instant);
+          final report = atmosphere.effectiveWeather(instant);
+          final sky = LakeSky.at(clock,
+            coordinates: atmosphere.sceneCoordinates,
+            sunrise: report?.sunrise,
+            sunset: report?.sunset,
+          );
+          final weather = LakeWeather.forReport(report);
+          final palette = HomeLakePalette.fromScene(sky, weather);
+          Widget section(Widget child) => HomeLakeSection(palette: palette, child: child);
+          return SoulRefreshWrapper(
+            storySubject: 'your Home mix',
+            musicNotes: true,
+            homeSkyEdgeColor: lakeSceneSkyColors(sky, weather, weather.haze).first,
+            onRefresh: () => _refresh(rotate: true, requireMusic: true),
+            child: FutureBuilder(
               future: _shelves,
               builder: (context, snapshot) {
                 final shelves = _lastShelves;
@@ -1400,9 +1404,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                   ],
                 );
               },
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

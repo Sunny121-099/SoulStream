@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -5,12 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/lake_sky.dart';
 import 'package:soulstream/models/lake_weather.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/widgets/home_lake_backdrop.dart';
+import 'package:soulstream/widgets/cloudy_night.dart' show lakeSceneSkyColors;
+import 'package:soulstream/widgets/soul_refresh_stage.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
 import 'package:soulstream/widgets/music_shelves.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
@@ -22,7 +24,6 @@ void main() {
     tester.view.physicalSize = const Size(810, 920);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    SharedPreferences.setMockInitialValues({});
     await tester.runAsync(() async {
       final root = Platform.environment['FLUTTER_ROOT'];
       if (root == null) return;
@@ -54,6 +55,7 @@ void main() {
       (key: 'Dawn', hour: 5, minute: 58, code: 0, temp: 17.0, clouds: 10),
       (key: 'Clear-Day', hour: 11, minute: 30, code: 0, temp: 26.0, clouds: 8),
       (key: 'Rainy-Night', hour: 20, minute: 30, code: 63, temp: 17.0, clouds: 98),
+      (key: 'Cold-Morning', hour: 8, minute: 5, code: 1, temp: 5.0, clouds: 12),
     ];
 
     for (final scene in moments) {
@@ -62,8 +64,11 @@ void main() {
       final weather = WeatherData.fromWmoCode(temperature: scene.temp,
         code: scene.code, cityName: '', now: localTime,
         cloudCover: scene.clouds, isDay: scene.hour < 19, placeType: WeatherPlaceType.lake);
-      final palette = HomeLakePalette.fromScene(LakeSky.at(localTime,
-        coordinates: position), LakeWeather.forReport(weather));
+      final sky = LakeSky.at(localTime, coordinates: position);
+      final conditions = LakeWeather.forReport(weather);
+      final palette = HomeLakePalette.fromScene(sky, conditions);
+      final refreshes = [Completer<void>(), Completer<void>()];
+      final scroll = [ScrollController(), ScrollController()];
       final imageKey = GlobalKey();
       final search = find.byTooltip('Search songs or artists');
       final theme = ThemeData.dark(useMaterial3: true);
@@ -90,7 +95,12 @@ void main() {
                         Text(before ? 'Before' : 'Weather-tinted Home'),
                         const SizedBox(height: 6),
                         SizedBox(height: 820,
-                          child: HomeLakeFeedView(
+                          child: SoulRefreshWrapper(
+                            musicNotes: true,
+                            onRefresh: () => refreshes[before ? 0 : 1].future,
+                            homeSkyEdgeColor: before ? null : lakeSceneSkyColors(sky, conditions, conditions.haze).first,
+                            child: HomeLakeFeedView(
+                            controller: scroll[before ? 0 : 1],
                             palette: before ? null : palette,
                             banner: SamsungWeatherBanner(
                               onSearch: () {},
@@ -121,6 +131,7 @@ void main() {
                               ]),
                             ),
                           ),
+                          ),
                         ),
                       ]),
                     ),
@@ -136,19 +147,51 @@ void main() {
       expect(find.byType(HomeRecommendations), findsNWidgets(2));
       expect(tester.getSize(find.byType(HomeRecommendations).first),
         tester.getSize(find.byType(HomeRecommendations).last));
-      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(imageKey));
-      await tester.runAsync(() async {
-        final image = await boundary.toImage();
-        try {
-          final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-          Directory('build/home-lake').createSync(recursive: true);
-          File('build/home-lake/SoulStream-Home-${scene.key}.png')
-              .writeAsBytesSync(bytes.buffer.asUint8List());
-        } finally {
-          image.dispose();
+      Future<void> capture(String suffix) async {
+        final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(imageKey));
+        await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+            Directory('build/home-lake').createSync(recursive: true);
+            File('build/home-lake/SoulStream-Home-$suffix.png')
+                .writeAsBytesSync(bytes.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+      await capture(scene.key);
+      if (scene.key == 'Clear-Day') {
+        for (final controller in scroll) {
+          controller.jumpTo(420);
         }
-      });
+        await tester.pump();
+        await capture('Songs-Deep-Day');
+        for (final controller in scroll) {
+          controller.jumpTo(0);
+        }
+        await tester.pump();
+        for (final x in [176.0, 601.0]) {
+          final pull = await tester.startGesture(Offset(x, 175));
+          for (var i = 0; i < 8; i++) {
+            await pull.moveBy(const Offset(0, 41));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await pull.up();
+          await tester.pump(const Duration(milliseconds: 450));
+        }
+        expect(find.byKey(const ValueKey('home-refresh-sky')), findsOneWidget);
+        expect(find.text('Gathering your picks'), findsNWidgets(2));
+        await capture('Pull-Sky-Day');
+        for (final refresh in refreshes) {
+          refresh.complete();
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 240));
+      }
       await tester.pumpWidget(const SizedBox());
+      for (final controller in scroll) { controller.dispose(); }
     }
   });
 }

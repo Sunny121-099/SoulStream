@@ -6,6 +6,47 @@ import '../models/lake_sky.dart';
 import '../models/lake_weather.dart';
 import 'lake_weather_detail.dart';
 
+/// The pull-to-refresh strip and banner sample the exact same sky palette.
+List<Color> lakeSceneSkyColors(LakeSky sky, LakeWeather weather, double haze) {
+  final day = sky.daylight;
+  final warmth = sky.twilight;
+  final ambient = sky.ambient;
+  final weatherShade = _lakeSkyWeatherShade(weather);
+  final atmosphericTint = weather.thunder ? const Color(0xff202739)
+      : weather.raining ? const Color(0xff5a7390)
+      : weather.snowing ? const Color(0xffc8dbe6) : const Color(0xff819dac);
+  Color illuminated(Color night, Color daylight) =>
+      Color.lerp(night, daylight, math.max(day, ambient))!;
+  const nightSky = [
+    Color(0xff060e29), Color(0xff132958), Color(0xff315799), Color(0xff96b3da),
+  ];
+  const daySky = [
+    Color(0xff3897da), Color(0xff6fc6ec), Color(0xffa2e0f3), Color(0xffecf6df),
+  ];
+  const overcastSky = [
+    Color(0xff7199b5), Color(0xff9abacf), Color(0xffc6dbe6), Color(0xffe7eee9),
+  ];
+  const dawn = [
+    Color(0xff4a719f), Color(0xff8898c2), Color(0xffefd3d0), Color(0xffffe1ad),
+  ];
+  const dusk = [
+    Color(0xff28294f), Color(0xff625584), Color(0xffc2768f), Color(0xfff3934d),
+  ];
+  return [
+      for (var i = 0; i < nightSky.length; i++)
+        Color.lerp(Color.lerp(illuminated(nightSky[i],
+          Color.lerp(daySky[i], overcastSky[i], haze)!),
+          Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth),
+          atmosphericTint, (weatherShade * (i < 2 ? 1 : .72) * (.35 + .65 * day))
+            .clamp(0.0, 1.0))!,
+  ];
+
+}
+
+double _lakeSkyWeatherShade(LakeWeather weather) => weather.thunder ? .82
+    : weather.raining ? .51 : weather.snowing ? .31
+    : weather.conditions == LakeConditions.wind ? .19 : 0.0;
+
 /// The short lake/logo clock and the much slower cloud drift share the banner's
 /// visibility and reduced-motion policy.
 class CloudyNightScene extends StatelessWidget {
@@ -134,11 +175,7 @@ class _Lake extends CustomPainter {
         (weather.raining || weather.snowing ? .18 : 1);
     final directLight = lakeDirectLight(haze);
     final visibleDay = day * (weather.thunder ? .07 : weather.raining ? .44 : 1.0);
-    final weatherShade = weather.thunder ? .82 : weather.raining ? .51
-        : weather.snowing ? .31 : weather.conditions == LakeConditions.wind ? .19 : 0.0;
-    final atmosphericTint = weather.thunder ? const Color(0xff202739)
-        : weather.raining ? const Color(0xff5a7390)
-        : weather.snowing ? const Color(0xffc8dbe6) : const Color(0xff819dac);
+    final weatherShade = _lakeSkyWeatherShade(weather);
     final horizon = inset + .608 * h;
     final radius = math.min(.043 * w, .117 * h);
     final ink = Paint();
@@ -163,29 +200,7 @@ class _Lake extends CustomPainter {
           weather.thunder ? const Color(0xff283247) : const Color(0xff54677d),
           weather.thunder ? .57 : weather.raining ? .23 : 0,
         )!;
-    const nightSky = [
-      Color(0xff060e29), Color(0xff132958), Color(0xff315799), Color(0xff96b3da),
-    ];
-    const daySky = [
-      Color(0xff3897da), Color(0xff6fc6ec), Color(0xffa2e0f3), Color(0xffecf6df),
-    ];
-    const overcastSky = [
-      Color(0xff7199b5), Color(0xff9abacf), Color(0xffc6dbe6), Color(0xffe7eee9),
-    ];
-    const dawn = [
-      Color(0xff4a719f), Color(0xff8898c2), Color(0xffefd3d0), Color(0xffffe1ad),
-    ];
-    const dusk = [
-      Color(0xff28294f), Color(0xff625584), Color(0xffc2768f), Color(0xfff3934d),
-    ];
-    fill(Rect.fromLTRB(0, 0, w, horizon + 1), [
-      for (var i = 0; i < nightSky.length; i++)
-        Color.lerp(Color.lerp(illuminated(nightSky[i],
-          Color.lerp(daySky[i], overcastSky[i], haze)!),
-          Color.lerp(dawn[i], dusk[i], sky.warmthTone), warmth),
-          atmosphericTint, (weatherShade * (i < 2 ? 1 : .72) * (.35 + .65 * day))
-            .clamp(0.0, 1.0))!,
-    ]);
+    fill(Rect.fromLTRB(0, 0, w, horizon + 1), lakeSceneSkyColors(sky, weather, haze));
     final dawnDusk = warmth * (1 - weatherShade) * (1 - haze * .56);
     if (dawnDusk > .01) {
       // Diffuse first/last light appears before the body clears the skyline.

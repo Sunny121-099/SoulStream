@@ -206,9 +206,9 @@ class LakeMascotGear extends CustomPainter {
         ..lineTo(.695, .668)..quadraticBezierTo(.50, .721, .305, .668)..close();
       c.drawPath(knit, Paint()..shader = const LinearGradient(
         begin: Alignment.topCenter, end: Alignment.bottomCenter,
-        colors: [Color(0xff6a9aaf), Color(0xff356880)],
+        colors: [Color(0xffb77b5d), Color(0xff79483d)],
       ).createShader(knit.getBounds()));
-      final stitch = Paint()..color = const Color(0x9ee0efef)
+      final stitch = Paint()..color = const Color(0x9ef4d8bf)
         ..strokeWidth = .011..strokeCap = StrokeCap.round;
       for (var i = 1; i <= 8; i++) {
         final x = .327 + .039 * i;
