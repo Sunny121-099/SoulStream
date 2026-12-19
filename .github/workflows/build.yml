@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 20
       - name: Check exact approved app code
         run: |
           git merge-base --is-ancestor "$APPROVED_SKY" HEAD
@@ -41,6 +41,19 @@ jobs:
           test/weather_clock_test.dart test/settings_and_recommendations_regression_test.dart
       - name: Build isolated Preview
         run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/soulstream-sky-preview.p12"
+          pass=$(openssl rand -hex 24)
+          alias=soulstream-sky-preview
+          keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass "$pass" \
+            -keypass "$pass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname 'CN=SoulStream Local Sky Preview, O=Preview CI'
+          keytool -exportcert -keystore "$keystore" -storepass "$pass" -alias "$alias" \
+            | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/expected-preview-sha256.txt"
+          export SOULSTREAM_ANDROID_KEYSTORE_PATH="$keystore"
+          export SOULSTREAM_ANDROID_KEYSTORE_PASSWORD="$pass"
+          export SOULSTREAM_ANDROID_KEY_ALIAS="$alias"
+          export SOULSTREAM_ANDROID_KEY_PASSWORD="$pass"
           flutter build apk --release --build-name="1.0.$GITHUB_RUN_NUMBER" \
             --build-number="$GITHUB_RUN_NUMBER" --dart-define=SOULSTREAM_PREVIEW=true
           mkdir -p build/preview
@@ -58,9 +71,10 @@ jobs:
           grep -F "application-label:'SoulStream Preview $GITHUB_RUN_NUMBER'" <<< "$badging"
           test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")" = "$GITHUB_RUN_NUMBER"
           "$tools" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/preview-signature.txt"
-          actual=$(awk '/^(Signer #[0-9]+ |V[0-9.]+ Signer: )certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/preview-signature.txt" | sort -u)
-          debug=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
-          test "$actual" = "$debug"
+          actual=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' "$RUNNER_TEMP/preview-signature.txt" | sort -u)
+          expected_cert=$(cat "$RUNNER_TEMP/expected-preview-sha256.txt")
+          [[ "$expected_cert" =~ ^[a-f0-9]{64}$ ]]
+          test "$actual" = "$expected_cert"
           test "$actual" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           echo "Verified isolated package $package, build $GITHUB_RUN_NUMBER, runner-only preview signer $actual."
       - name: Upload Preview APK
