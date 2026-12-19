@@ -1,24 +1,50 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../services/spotify_oauth.dart';
+import '../services/spotify_cookie_service.dart';
+import 'spotify_webview_signin_screen.dart';
 
-class SpotifyAccountTile extends StatelessWidget {
+class SpotifyAccountTile extends StatefulWidget {
   const SpotifyAccountTile({super.key});
 
   @override
-  Widget build(BuildContext context) => ListTile(
-        leading: const Icon(Icons.graphic_eq_rounded, color: Color(0xff1ed760)),
-        title: const Text('Sign in with Spotify'),
-        subtitle: const Text('View your Spotify profile and top artists.'),
-        onTap: () => Navigator.of(context).push<void>(
+  State<SpotifyAccountTile> createState() => _SpotifyAccountTileState();
+}
+
+class _SpotifyAccountTileState extends State<SpotifyAccountTile> {
+  bool _connected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkStatus();
+  }
+
+  Future<void> _checkStatus() async {
+    final spDc = await SpotifyCookieService.getSavedSpDc();
+    if (!mounted) {
+      return;
+    }
+    setState(() => _connected = spDc != null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.graphic_eq_rounded, color: Color(0xff1ed760)),
+      title: Text(_connected ? 'Spotify connected' : 'Sign in with Spotify'),
+      subtitle: Text(
+        _connected
+            ? 'Manage your Spotify account and playlists.'
+            : 'View your Spotify profile and playlists.',
+      ),
+      onTap: () async {
+        await Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => const _SpotifyAccountScreen()),
-        ),
-      );
+        );
+        await _checkStatus();
+      },
+    );
+  }
 }
 
 class _SpotifyAccountScreen extends StatefulWidget {
@@ -29,191 +55,201 @@ class _SpotifyAccountScreen extends StatefulWidget {
 }
 
 class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
-  static SpotifyProfile? _profile;
-
-  final _clientId = TextEditingController(text: SpotifyOAuth.configuredClient);
-  HttpServer? _callback;
-  Completer<Map<String, String>?>? _authorization;
-  bool _connecting = false;
+  bool _loading = true;
+  bool _connected = false;
+  String? _profileName;
+  List<Map<String, dynamic>> _playlists = const [];
   String? _notice;
 
   @override
   void initState() {
     super.initState();
-    if (SpotifyOAuth.configuredClient.isEmpty) unawaited(_loadClient());
+    _loadAccount();
   }
 
-  Future<void> _loadClient() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (mounted && _clientId.text.isEmpty) {
-      _clientId.text = prefs.getString(SpotifyOAuth.clientKey) ?? '';
+  Future<void> _loadAccount() async {
+    setState(() {
+      _loading = true;
+      _notice = null;
+    });
+
+    final spDc = await SpotifyCookieService.getSavedSpDc();
+    if (spDc == null) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _connected = false;
+        _profileName = null;
+        _playlists = const [];
+        _loading = false;
+      });
+      return;
     }
-  }
 
-  @override
-  void dispose() {
-    _clientId.dispose();
-    final pending = _authorization;
-    if (pending != null && !pending.isCompleted) pending.complete(null);
-    unawaited(_callback?.close(force: true));
-    super.dispose();
-  }
+    final profileName = await SpotifyCookieService.fetchUserProfileName();
+    final playlists = await SpotifyCookieService.fetchUserPlaylists();
 
-  Future<void> _connect() async {
-    if (_connecting) return;
-    final clientId = _clientId.text.trim();
-    if (!SpotifyOAuth.validClient(clientId)) {
-      setState(() => _notice = 'Enter the Client ID from your Spotify app.');
+    if (!mounted) {
       return;
     }
     setState(() {
-      _connecting = true;
+      _connected = true;
+      _profileName = profileName;
+      _playlists = playlists;
+      _loading = false;
+      _notice = profileName == null
+          ? (SpotifyCookieService.lastError ??
+              'Could not verify your Spotify session. Try refreshing or signing in again.')
+          : null;
+    });
+  }
+
+  Future<void> _refreshAccount() async {
+    final spDc = await SpotifyCookieService.getSavedSpDc();
+    if (spDc != null) {
+      final token = await SpotifyCookieService.getValidAccessToken();
+      if (token == null) {
+        if (!mounted) {
+          return;
+        }
+        await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => const SpotifyWebViewSignInScreen(
+              initialUrl: 'https://open.spotify.com/',
+            ),
+          ),
+        );
+        if (!mounted) {
+          return;
+        }
+      }
+    }
+    await _loadAccount();
+  }
+
+  Future<void> _signIn() async {
+    final signedIn = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const SpotifyWebViewSignInScreen(),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (signedIn == true) {
+      await _loadAccount();
+    }
+  }
+
+  Future<void> _disconnect() async {
+    await SpotifyCookieService.disconnect();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _connected = false;
+      _profileName = null;
+      _playlists = const [];
       _notice = null;
     });
-    final verifier = SpotifyOAuth.nonce();
-    final state = SpotifyOAuth.nonce();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(SpotifyOAuth.clientKey, clientId);
-      if (!mounted) return;
-      final callback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      if (!mounted) {
-        await callback.close(force: true);
-        return;
-      }
-      _callback = callback;
-      final address =
-          Uri.parse(SpotifyOAuth.androidRedirect).replace(port: callback.port);
-      final redirect = address.toString();
-      final result = Completer<Map<String, String>?>();
-      _authorization = result;
-      callback.listen((request) async {
-        final parameters = request.uri.queryParameters;
-        final valid = request.method == 'GET' &&
-            request.uri.path == address.path &&
-            parameters['state'] == state &&
-            !result.isCompleted;
-        request.response
-          ..statusCode = valid ? HttpStatus.ok : HttpStatus.badRequest
-          ..headers.contentType = ContentType.text
-          ..headers.set('Cache-Control', 'no-store')
-          ..headers.set('Referrer-Policy', 'no-referrer')
-          ..write(valid && parameters.containsKey('code')
-              ? 'Return to SoulStream to finish connecting.'
-              : 'No Spotify authorization received.');
-        try {
-          await request.response.close();
-        } catch (_) {
-          // The selected browser can close before the response is delivered.
-        }
-        if (valid && !result.isCompleted) result.complete(parameters);
-      });
-      final url = SpotifyOAuth.authorizationUrl(
-        clientId: clientId,
-        redirect: redirect,
-        verifier: verifier,
-        state: state,
-      );
-      final customTab = await supportsLaunchMode(LaunchMode.inAppBrowserView);
-      if (!mounted) return;
-      final opened = (customTab &&
-              await launchUrl(url, mode: LaunchMode.inAppBrowserView)) ||
-          await launchUrl(url, mode: LaunchMode.externalApplication);
-      if (!opened) {
-        throw const FormatException('The Spotify sign-in page could not open.');
-      }
-      final parameters =
-          await result.future.timeout(const Duration(minutes: 5));
-      if (!mounted || parameters == null) return;
-      final profile = await SpotifyOAuth.complete(
-        clientId: clientId,
-        redirect: redirect,
-        verifier: verifier,
-        code: SpotifyOAuth.authorizationCode(parameters, state),
-      );
-      if (mounted) setState(() => _profile = profile);
-    } on FormatException catch (error) {
-      if (mounted) {
-        setState(() =>
-            _notice = error.message as String? ?? 'Spotify could not connect.');
-      }
-    } on TimeoutException {
-      if (mounted) {
-        setState(() => _notice =
-            'Spotify didn’t return to the app. Check the registered callback address.');
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _notice = 'Spotify could not connect. Try again.');
-      }
-    } finally {
-      await _callback?.close(force: true);
-      _callback = null;
-      _authorization = null;
-      if (mounted) setState(() => _connecting = false);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final profile = _profile;
     return Scaffold(
-      appBar: AppBar(title: const Text('Spotify')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          if (profile == null) ...[
-            if (SpotifyOAuth.configuredClient.isEmpty) ...[
-              TextField(
-                controller: _clientId,
-                autocorrect: false,
-                decoration:
-                    const InputDecoration(labelText: 'Spotify Client ID'),
-              ),
-              const SizedBox(height: 8),
-              const SelectableText(
-                  'Register this redirect URI in your Spotify app\n${SpotifyOAuth.androidRedirect}'),
-              const SizedBox(height: 18),
-            ],
-            FilledButton(
-              onPressed: _connecting ? null : _connect,
-              child: Text(_connecting
-                  ? 'Waiting for Spotify…'
-                  : 'Sign in with Spotify'),
+      appBar: AppBar(
+        title: const Text('Spotify'),
+        actions: [
+          if (_connected)
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: _loading ? null : _refreshAccount,
+              icon: const Icon(Icons.refresh),
             ),
-            if (_connecting)
-              TextButton(
-                onPressed: () {
-                  final pending = _authorization;
-                  if (pending != null && !pending.isCompleted) {
-                    pending.complete(null);
-                  }
-                },
-                child: const Text('Cancel sign-in'),
-              ),
-          ] else ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.graphic_eq_rounded,
-                  color: Color(0xff1ed760)),
-              title: Text(profile.name),
-              subtitle: const Text('Connected for this session'),
-            ),
-            if (profile.artists.isNotEmpty)
-              Text('Top artists',
-                  style: Theme.of(context).textTheme.titleLarge),
-            for (final artist in profile.artists) ListTile(title: Text(artist)),
-            OutlinedButton(
-              onPressed: () => setState(() => _profile = null),
-              child: const Text('Disconnect'),
-            ),
-          ],
-          if (_notice case final message?) ...[
-            const SizedBox(height: 12),
-            Text(message),
-          ],
         ],
       ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                if (!_connected) ...[
+                  FilledButton(
+                    onPressed: _signIn,
+                    child: const Text('Sign in with Spotify'),
+                  ),
+                ] else ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.graphic_eq_rounded,
+                      color: Color(0xff1ed760),
+                    ),
+                    title: Text(_profileName ?? 'Spotify account'),
+                    subtitle: Text(
+                      _profileName != null
+                          ? 'Connected to Spotify'
+                          : 'Session saved — token verification failed',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _refreshAccount,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Refresh'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _disconnect,
+                          child: const Text('Disconnect'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  if (_playlists.isNotEmpty) ...[
+                    Text(
+                      'Playlists',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    for (final playlist in _playlists)
+                      Builder(
+                        builder: (context) {
+                          final name =
+                              (playlist['name'] as String?)?.trim() ??
+                                  'Untitled playlist';
+                          final tracks = playlist['tracks'];
+                          final trackCount =
+                              tracks is Map ? tracks['total'] : null;
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.queue_music_rounded),
+                            title: Text(name),
+                            subtitle: trackCount is int
+                                ? Text(
+                                    '$trackCount ${trackCount == 1 ? 'track' : 'tracks'}',
+                                  )
+                                : null,
+                          );
+                        },
+                      ),
+                  ] else if (_profileName != null) ...[
+                    const Text('No playlists found.'),
+                  ],
+                ],
+                if (_notice case final message?) ...[
+                  const SizedBox(height: 12),
+                  Text(message),
+                ],
+              ],
+            ),
     );
   }
 }
