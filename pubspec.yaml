@@ -32,6 +32,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/glass_lens.frag
   assets:
     - assets/audio/
     - assets/soulstream_logo.svg

@@ -340,6 +340,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                       treatment: glass,
                                       progressive: progressiveGlass,
                                       performance: fastGlass,
+                                      lens: lightFrost,
                                       sigma: lightFrost ? 3 : 7,
                                       originalSigma: 14,
                                       child: const SizedBox.expand(),
@@ -520,7 +521,9 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                                   Positioned.fill(
                                     child: LiquidGlassRim(
                                       radius: radius,
-                                      strength: 1 - opaqueT,
+                                      strength: (1 - opaqueT) *
+                                          (lightFrost && LiquidGlassBackdrop.lensSupported && !fastGlass
+                                              ? 1.13 : 1),
                                     ),
                                   ),
 

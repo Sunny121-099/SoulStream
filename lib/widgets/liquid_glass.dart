@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../services/app_preferences.dart';
+import 'glass_lens_backdrop.dart';
 
 enum LiquidGlassTreatment {
   original,
@@ -62,6 +63,7 @@ class LiquidGlassBackdrop extends StatelessWidget {
     required this.performance,
     required this.sigma,
     required this.originalSigma,
+    this.lens = false,
     required this.child,
   });
 
@@ -70,7 +72,10 @@ class LiquidGlassBackdrop extends StatelessWidget {
   final bool performance;
   final double sigma;
   final double originalSigma;
+  final bool lens;
   final Widget child;
+
+  static bool get lensSupported => GlassLensBackdrop.supported;
 
   // (start, end, weight) are local vertical fractions. Leave a small clear
   // rim and constrain the expensive full blur to the body's rounded clip.
@@ -122,7 +127,15 @@ class LiquidGlassBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        if (backdrop != null) Positioned.fill(child: IgnorePointer(child: backdrop)),
+        if (lens && treatment == LiquidGlassTreatment.glass &&
+            !performance && lensSupported && backdrop != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: GlassLensBackdrop(progressive: progressive, fallback: backdrop),
+            ),
+          )
+        else if (backdrop != null)
+          Positioned.fill(child: IgnorePointer(child: backdrop)),
         child,
       ],
     );
