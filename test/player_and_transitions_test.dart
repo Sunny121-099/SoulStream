@@ -72,7 +72,7 @@ void main() {
   int mediaLoads = 0;
   int durationUs = 12000000;
   bool rejectSpeed = false;
-  ({Completer<void> entered, Completer<void> resume})? heldAudioLoad;
+  Completer<void>? heldAudioLoad;
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -136,10 +136,7 @@ void main() {
             if (loading) {
               final held = heldAudioLoad;
               heldAudioLoad = null;
-              if (held != null) {
-                held.entered.complete();
-                await held.resume.future;
-              }
+              if (held != null) await held.future;
               mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
@@ -551,7 +548,7 @@ void main() {
 
     SharedPreferences.setMockInitialValues({'lyrics_sources_enabled_v1': <String>[]});
     await LyricsSourcesConfig.instance.init();
-    final registeredLoad = (Completer<void>(), Completer<void>());
+    final heldLoad = Completer<void>();
     try {
       await tester.runAsync(() async {
         await cache.setLimitMb(128);
@@ -586,9 +583,8 @@ void main() {
 
       late Future<void> loading;
       await tester.runAsync(() async {
-        heldAudioLoad = (entered: registeredLoad.$1, resume: registeredLoad.$2);
+        heldAudioLoad = heldLoad;
         loading = player.playSong(next, queue: const [old, next, unknown]);
-        await registeredLoad.$1.future;
       });
       await tester.pump();
       expect(player.isLoadingTrack, isTrue);
@@ -597,8 +593,8 @@ void main() {
       expect(find.text('Audio format unavailable'), findsNothing);
 
       await tester.runAsync(() async {
-        registeredLoad.$2.complete();
-        await loading;
+        heldLoad.complete();
+        await loading.timeout(const Duration(seconds: 12));
       });
       await tester.pump();
       expect(find.text('Opus · 160 kbps'), findsOneWidget);
@@ -616,7 +612,7 @@ void main() {
       expect(find.text('Opus · 160 kbps'), findsNothing);
       expect(find.text('Audio format unavailable'), findsNothing);
     } finally {
-      if (!registeredLoad.$2.isCompleted) registeredLoad.$2.complete();
+      if (!heldLoad.isCompleted) heldLoad.complete();
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(() async {
         await player.stopPlayback();
@@ -625,7 +621,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       await LyricsSourcesConfig.instance.init();
     }
-  });
+  }, timeout: const Timeout(Duration(seconds: 45)));
 
   testWidgets('Full player changes lyrics mid-song without reloading audio, lyrics or routing', (tester) async {
     tester.view.physicalSize = const Size(390, 830);
