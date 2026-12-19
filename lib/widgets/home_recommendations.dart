@@ -210,15 +210,30 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     if (tracks.isEmpty) return const SizedBox.shrink();
     final covers = tracks.take(tracks.length >= 18 ? 18 : 9).toList();
     final mix = tracks.skip(covers.length).toList();
-    final title = _mood == HomeMood.picks ? 'Song mixes' : '${_mood.label} mix';
+    final isQuickPicks = _mood == HomeMood.picks;
+    final title = isQuickPicks ? 'Song mixes' : '${_mood.label} mix';
+    final coverOrigin = PlaybackOrigin(OriginType.quickPicks, _mood.name);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (isQuickPicks && covers.length > 1)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const ValueKey('quick_picks_play_all'),
+              onPressed: () => widget.onPlay(
+                  covers.first, covers, _mood.label, coverOrigin),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Play all'),
+            ),
+          ),
         _CoverPages(
           key: ValueKey((_mood, widget.refreshCount, covers.length)),
           covers: covers,
-          onTap: (song) => widget.onPlay(song, covers, _mood.label,
-              PlaybackOrigin(OriginType.quickPicks, _mood.name)),
+          // A Quick Picks tile selects only the song. AutoPlay, not the
+          // unrelated discovery shelf, supplies its automatic continuation.
+          onTap: (song) => widget.onPlay(song,
+              isQuickPicks ? [song] : covers, _mood.label, coverOrigin),
           onMore: widget.onMore,
         ),
         if (mix.isNotEmpty) ...[

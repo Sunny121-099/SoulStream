@@ -30,6 +30,7 @@ import 'package:soulstream/services/youtube_public_client.dart';
 import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
 import 'package:soulstream/widgets/humming_search_dialog.dart';
+import 'package:soulstream/widgets/home_recommendations.dart';
 
 import 'preview_checks.dart';
 
@@ -1148,6 +1149,115 @@ void main() {
     expect(player.currentSong, before);
     expect(player.queue, queue);
     expect(mediaLoads, loads);
+  });
+
+  testWidgets('Individual Quick Picks seeds radio; Off preserves manual and Play all',
+      (tester) async {
+    final player = PlayerManager();
+    const seed = Song(id: 'yt_abcdefghijk', title: 'Lehanga', artist: 'Seed Artist',
+      album: '', imageUrl: '', duration: Duration(seconds: 12),
+      audioUrl: 'https://music.youtube.com/watch?v=abcdefghijk',
+      youtubeVideoId: 'abcdefghijk');
+    const displayed = [seed, queuedSong, resumedSong];
+    final replies = <Completer<http.Response>>[];
+    final seeds = <String>[];
+    http.Response result(String id) => http.Response(jsonEncode({
+      'contents': [
+        {
+          'playlistPanelVideoRenderer': {
+            'videoId': id,
+            'title': {'runs': [{'text': 'Related song'}]},
+            'longBylineText': {'runs': [{'text': 'Seed Artist - Topic'}]},
+            'lengthText': {'runs': [{'text': '3:20'}]},
+          },
+        },
+      ],
+    }), 200);
+
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+    });
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(
+        width: 365,
+        child: SingleChildScrollView(child: HomeRecommendations(
+          picks: displayed,
+          refreshCount: 0,
+          loadMood: (_) async => [],
+          onPlay: (song, queue, title, origin) {
+            unawaited(player.playSong(song, queue: queue,
+                queueTitle: title, origin: origin));
+          },
+          onMore: (_) {},
+        )),
+      ))));
+      await tester.pump();
+      final cover = find.descendant(of: find.byType(PageView),
+          matching: find.byType(InkWell)).hitTestable().first;
+      await tester.tap(cover);
+      await tester.pump();
+      expect(player.currentSong?.id, seed.id);
+      expect(player.queue.map((track) => track.id), [seed.id]);
+      expect(seeds, isEmpty);
+
+      player.setAutoPlayMix(true);
+      await tester.pump();
+      expect(seeds, [seed.youtubeVideoId]);
+      expect(player.isFindingAutoPlay, isTrue);
+      player.setAutoPlayMix(false);
+      player.setAutoPlayMix(true);
+      await tester.pump();
+      expect(seeds, [seed.youtubeVideoId, seed.youtubeVideoId]);
+      replies[0].complete(result('zyxwvutsrqp'));
+      await tester.pump();
+      expect(player.queue.map((track) => track.id), [seed.id]);
+      expect(player.isFindingAutoPlay, isTrue);
+      player.addToQueue(queuedSong);
+      replies[1].complete(result('qwertyuiopa'));
+      await tester.pumpAndSettle();
+      expect(player.queue.map((track) => track.id),
+          [seed.id, queuedSong.id, 'yt_qwertyuiopa']);
+
+      player.setAutoPlayMix(false);
+      await tester.pump();
+      expect(player.currentSong?.id, seed.id);
+      expect(player.queue.map((track) => track.id), [seed.id, queuedSong.id]);
+
+      await tester.tap(find.byKey(const ValueKey('quick_picks_play_all')));
+      await tester.pump();
+      expect(player.queue.map((track) => track.id),
+          displayed.map((track) => track.id));
+      expect(seeds, hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, () => MockClient((request) async {
+      if (request.url.path.endsWith('/next')) {
+        seeds.add((jsonDecode(request.body) as Map)['videoId'] as String);
+        final response = Completer<http.Response>();
+        replies.add(response);
+        return response.future;
+      }
+      if (request.url.path.endsWith('/player')) {
+        return http.Response(jsonEncode({
+          'playabilityStatus': {'status': 'OK'},
+          'streamingData': {
+            'adaptiveFormats': [
+              {
+                'itag': 140,
+                'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                'averageBitrate': 129000,
+                'url': 'https://rr1---sn-test.googlevideo.com/videoplayback',
+              },
+            ],
+          },
+        }), 200);
+      }
+      return http.Response('{}', 404);
+    }));
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(true);
+    });
   });
 
   test('Signed-out Quick Picks seeks retain the player, stream and queue without a scan', () async {
