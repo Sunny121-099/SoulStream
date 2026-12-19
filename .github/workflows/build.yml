@@ -33,4 +33,4 @@ jobs:
         run: |
           flutter_sdk="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$flutter_sdk" > local.properties
-          ./gradlew :app:compileDebugKotlin --no-daemon
+          bash ./gradlew :app:compileDebugKotlin --no-daemon
