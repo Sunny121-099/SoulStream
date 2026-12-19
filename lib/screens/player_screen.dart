@@ -909,6 +909,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 SweetHeartButton(
                                   key: ValueKey(('like', song.id)),
                                   liquid: true,
+                                  risingHearts: true,
                                   activeColor: accent,
                                   isFavorite: isFav,
                                   inactiveColor: Colors.white,
@@ -988,6 +989,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   child: SweetHeartButton(
                                   key: ValueKey(('like', song.id)),
                                   liquid: true,
+                                  risingHearts: true,
                                   activeColor: accent,
                                     isFavorite: isFav,
                                     inactiveColor: Colors.white,

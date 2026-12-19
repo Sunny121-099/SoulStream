@@ -15,6 +15,7 @@ class SweetHeartButton extends StatefulWidget {
     this.activeColor = Colors.redAccent,
     this.compact = false,
     this.liquid = false,
+    this.risingHearts = false,
   });
 
   final bool isFavorite;
@@ -24,17 +25,22 @@ class SweetHeartButton extends StatefulWidget {
   final Color activeColor;
   final bool compact;
   final bool liquid;
+  final bool risingHearts;
 
   @override
   State<SweetHeartButton> createState() => _SweetHeartButtonState();
 }
 
 class _SweetHeartButtonState extends State<SweetHeartButton>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _scale;
   late final Animation<double> _ring;
   bool _likingBurst = false;
+  AnimationController? _hearts;
+
+  bool get _allowMotion => AppHaptics().fluidMotion &&
+      !MediaQuery.disableAnimationsOf(context);
 
   @override
   void initState() {
@@ -68,6 +74,7 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
   @override
   void dispose() {
     AppHaptics().removeListener(_syncFill);
+    _hearts?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -87,7 +94,8 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
   }
 
   void _syncFill() {
-    if (!AppHaptics().fluidMotion || MediaQuery.disableAnimationsOf(context)) {
+    if (!_allowMotion) {
+      _hearts?.reset();
       _controller.value = widget.isFavorite ? 1 : 0;
     } else if (widget.isFavorite) {
       _controller.forward();
@@ -100,6 +108,14 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
     final nextLiked = !widget.isFavorite;
     AppHaptics().like(liked: nextLiked);
     if (widget.liquid) {
+      if (nextLiked && widget.risingHearts && _allowMotion) {
+        _hearts ??= AnimationController(
+          vsync: this, duration: const Duration(milliseconds: 1200));
+        _hearts!.forward(from: 0);
+        setState(() {});
+      } else {
+        _hearts?.reset();
+      }
       widget.onToggle();
       return;
     }
@@ -113,7 +129,7 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
   @override
   Widget build(BuildContext context) {
     if (widget.liquid) {
-      return Semantics(
+      final heart = Semantics(
         toggled: widget.isFavorite,
         child: IconButton(
           tooltip: widget.isFavorite ? 'Remove favorite' : 'Favorite',
@@ -138,6 +154,27 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
             },
           ),
         ),
+      );
+      final hearts = _hearts;
+      if (!widget.risingHearts || hearts == null || !_allowMotion) return heart;
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: hearts,
+                builder: (context, _) => hearts.value > 0 && hearts.value < 1
+                    ? CustomPaint(
+                        key: const ValueKey('rising-like-hearts'),
+                        painter: _RisingHeartsPainter(hearts.value, widget.activeColor),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+          heart,
+        ],
       );
     }
     return Stack(
@@ -187,6 +224,48 @@ class _SweetHeartButtonState extends State<SweetHeartButton>
       ],
     );
   }
+}
+
+// Paint only the short burst, without changing layout or touch targets.
+class _RisingHeartsPainter extends CustomPainter {
+  const _RisingHeartsPainter(this.progress, this.color);
+  final double progress;
+  final Color color;
+
+  static const _hearts = <(double, double, double, double)>[
+    (0, -10, 100, 8), (.06, 13, 116, 9), (.10, -25, 87, 7),
+    (.15, 27, 111, 11), (.19, 4, 128, 11), (.23, -33, 105, 8),
+    (.28, 32, 91, 9), (.32, -3, 81, 8), (.36, 19, 96, 7),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final softColor = Color.lerp(Colors.white, color, .3)!;
+    for (final (delay, drift, height, radius) in _hearts) {
+      final t = ((progress - delay) / (1 - delay)).clamp(0.0, 1.0).toDouble();
+      if (t <= 0 || t >= 1) continue;
+      final lift = Curves.easeOutCubic.transform(t);
+      final alpha = (.8 * (t / .14).clamp(0.0, 1.0) *
+          (1 - Curves.easeIn.transform(t))).toDouble();
+      canvas.save();
+      canvas.translate(center.dx + drift * lift, center.dy - height * lift);
+      canvas.scale(radius * (.45 + .65 * lift));
+      final path = Path()
+        ..moveTo(0, 1)
+        ..cubicTo(-.2, .7, -1, .2, -1, -.3)
+        ..cubicTo(-1, -1, -.3, -1.1, 0, -.65)
+        ..cubicTo(.3, -1.1, 1, -1, 1, -.3)
+        ..cubicTo(1, .2, .2, .7, 0, 1)
+        ..close();
+      canvas.drawPath(path, Paint()..color = softColor.withValues(alpha: alpha));
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RisingHeartsPainter oldDelegate) =>
+      progress != oldDelegate.progress || color != oldDelegate.color;
 }
 
 /// Clip the normal heart glyph, keeping its existing shape and hit target.
