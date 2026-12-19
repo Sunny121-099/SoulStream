@@ -368,15 +368,15 @@ class _Lake extends CustomPainter {
       final left = lakeCloudOffset(initial: x, width: width,
         turns: turns, elapsed: cloudDrift.value);
       if (left >= 1 || left + width <= 0) return;
+      final litRim = surface(rim,
+        Color.lerp(const Color(0xfff5fcff), const Color(0xffdceaf2), haze)!,
+        const Color(0xffffe3d7), const Color(0xffffba89), .80);
+      final litBase = surface(base,
+        Color.lerp(const Color(0xffb4deed), const Color(0xff9cb3c5), haze)!,
+        const Color(0xffa999c4), const Color(0xff7b638d), .65);
       cloud(w * left, inset + h * y, w * width, h * depth,
-          surface(rim,
-            Color.lerp(const Color(0xfff5fcff), const Color(0xffdceaf2), haze)!,
-            const Color(0xffffe3d7),
-            const Color(0xffffba89), .80).withValues(alpha: opacity),
-          surface(base,
-            Color.lerp(const Color(0xffb4deed), const Color(0xff9cb3c5), haze)!,
-            const Color(0xffa999c4),
-            const Color(0xff7b638d), .65).withValues(alpha: opacity));
+        litRim.withValues(alpha: litRim.a * opacity),
+        litBase.withValues(alpha: litBase.a * opacity));
     }
     // A thin high wisp crosses the original viewport's top naturally. Its
     // shape belongs to the same coordinates, not to the pulled strip; in
