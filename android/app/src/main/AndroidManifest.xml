@@ -16,7 +16,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
 
     <application
-        android:label="${soulstreamLabel}"
+        android:label="SoulStream"
         android:name="${applicationName}"
         android:icon="@drawable/ic_launcher_soul_coral"
         android:usesCleartextTraffic="true">
@@ -58,7 +58,7 @@
             android:enabled="true"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_coral"
-            android:label="${soulstreamLabel}"
+            android:label="SoulStream"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -71,7 +71,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_amber"
-            android:label="${soulstreamLabel}"
+            android:label="SoulStream"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -84,7 +84,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_mint"
-            android:label="${soulstreamLabel}"
+            android:label="SoulStream"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -97,7 +97,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_launcher_soul_bold_coral"
-            android:label="${soulstreamLabel}"
+            android:label="SoulStream"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
