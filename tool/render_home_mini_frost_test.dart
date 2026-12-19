@@ -1,7 +1,7 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/services/app_preferences.dart';
+import 'package:soulstream/services/artwork_palette.dart';
 import 'package:soulstream/services/player_manager.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
 import 'package:soulstream/widgets/samsung_weather_canvas.dart';
@@ -82,7 +83,6 @@ void main() {
 
 
     final controller = AnimationController(vsync: tester);
-    final player = PlayerManager();
     final prefs = AppPreferences.instance;
     await prefs.init();
     const track = Song(
@@ -91,7 +91,8 @@ void main() {
       imageUrl: '', audioUrl: 'https://example.com/frost-fixture.mp3',
       duration: Duration(minutes: 3), sourceName: 'Test Stream',
     );
-    unawaited(player.playSong(track, queue: [track]));
+    final player = _DockedTrack(track);
+    debugPrint('Frost: preferences loaded and compact track fixture seeded');
     const before = bool.fromEnvironment('MINI_FROST_BEFORE');
     final directory = Directory('build/home-frost')..createSync(recursive: true);
     final boundary = GlobalKey();
@@ -136,6 +137,7 @@ void main() {
           ),
         ),
       );
+      debugPrint('Frost: actuating ${day ? "day" : "night"} miniature');
       await tester.pumpWidget(host());
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('River Lights • Demo library'), findsOneWidget);
@@ -144,6 +146,7 @@ void main() {
       expect(tester.getSize(find.byKey(const ValueKey('morph_mini'))),
         const Size(358, 70));
       expect(find.byType(BackdropFilter), findsNWidgets(4));
+      debugPrint('Frost: real compact player mounted, capturing raster');
       final painted = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary));
       await tester.runAsync(() async {
         final image = await painted.toImage();
@@ -173,6 +176,57 @@ void main() {
     }
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
-    await player.stopPlayback();
+    player.dispose();
+    debugPrint('Frost: finished');
   });
+}
+
+class _DockedTrack extends ChangeNotifier implements PlayerManager {
+  _DockedTrack(this.currentSong);
+
+  @override
+  final Song currentSong;
+
+  @override
+  ArtworkColors get artworkColors => ArtworkColors.defaultTheme;
+
+  @override
+  final ValueNotifier<Duration> positionListenable =
+      ValueNotifier(const Duration(seconds: 22));
+
+  @override
+  Duration get duration => currentSong.duration;
+
+  @override
+  bool get isPlaying => false;
+
+  @override
+  bool isFavorite(Song song) => false;
+
+  @override
+  bool get isLoadingTrack => false;
+
+  @override
+  bool get isWaitingToRetry => false;
+
+  @override
+  double get beatWaveLevel => 0;
+
+  @override
+  List<Song> get queue => [currentSong];
+
+  @override
+  Future<void> playPrevious() async {}
+
+  @override
+  Future<void> togglePlayPause() async {}
+
+  @override
+  void dispose() {
+    positionListenable.dispose();
+    super.dispose();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

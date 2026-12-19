@@ -24,8 +24,8 @@ jobs:
         env:
           TZ: Asia/Kolkata
         run: |
-          flutter test --no-pub --dart-define=MINI_FROST_BEFORE=true tool/render_home_mini_frost_test.dart
-          flutter test --no-pub tool/render_home_mini_frost_test.dart
+          timeout 75s flutter test --no-pub --dart-define=MINI_FROST_BEFORE=true tool/render_home_mini_frost_test.dart
+          timeout 75s flutter test --no-pub tool/render_home_mini_frost_test.dart
       - name: Upload candidate PNGs
         uses: actions/upload-artifact@v4
         with:
