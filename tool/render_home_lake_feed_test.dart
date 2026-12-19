@@ -108,7 +108,7 @@ void main() {
                                   child: HomeRecommendations(
                                     picks: tracks, refreshCount: 0,
                                     loadMood: (_) async => tracks,
-                                    onPlay: (_, _, _, _) {}, onMore: (_) {},
+                                    onPlay: (_, __, ___, ____) {}, onMore: (_) {},
                                   )),
                                 HomeLakeSection(palette: before ? null : palette,
                                   child: MusicShelves(tracks: tracks)),
