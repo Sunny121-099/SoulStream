@@ -172,7 +172,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     if (tracks.isEmpty) Center(child: TextButton(onPressed: _retry,
                       child: const Text('No tracks loaded · Retry'))),
                     for (final song in tracks)
-                      SongTile(song: song, queue: tracks, playerManager: player, onPlay: () => play(song)),
+                      SongTile(song: song, queue: tracks, playerManager: player,
+                        ownInkSurface: artist, onPlay: () => play(song)),
                   ].map((child) => Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: child,

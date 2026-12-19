@@ -526,6 +526,10 @@ void main() {
   });
 
   testWidgets('Full-player format waits quietly, reports measured codec and clears on track change', (tester) async {
+    const mediaVolumeChannel = MethodChannel('com.soulstream.app/media_volume');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(mediaVolumeChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(mediaVolumeChannel, null));
     final player = PlayerManager();
     final cache = PlaybackCache.instance;
     final originalCacheLimit = cache.limitMb;
@@ -599,7 +603,7 @@ void main() {
       await tester.pump();
       expect(find.text('Opus · 160 kbps'), findsOneWidget);
       expect(find.text('MP3 · 128 kbps'), findsNothing);
-      await tester.tap(find.text('Opus · 160 kbps'));
+      await tester.tap(find.text('Opus · 160 kbps'), warnIfMissed: false);
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Low · <120 kbps'), findsNothing);
 
