@@ -869,6 +869,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                   onExpand: _expandPlayer,
                   onCollapse: _collapsePlayer,
                   bottomOffset: lerpDouble(80.0, 12.0, searchT)!,
+                  lightFrostedHome: _currentIndex == 0 && !_searchOpen &&
+                      _tabDragTarget == null && _homePageDepth <= 1 &&
+                      _rootPageDepth.value <= 1,
                   hidden:
                       _searchOpen && MediaQuery.viewInsetsOf(context).bottom > 0,
                 );

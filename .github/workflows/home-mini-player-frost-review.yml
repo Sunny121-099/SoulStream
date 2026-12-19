@@ -1,0 +1,34 @@
+name: Render Home mini-player frost review (no APK)
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  push:
+    branches: ['verify/home-mini-player-frost']
+jobs:
+  review:
+    if: github.ref == 'refs/heads/verify/home-mini-player-frost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - name: Existing glass switches and compositor
+        run: flutter test --no-pub test/liquid_glass_test.dart
+      - name: Render day/night comparison and verify the real mini-player states
+        env:
+          TZ: Asia/Kolkata
+        run: |
+          flutter test --no-pub --dart-define=MINI_FROST_BEFORE=true tool/render_home_mini_frost_test.dart
+          flutter test --no-pub tool/render_home_mini_frost_test.dart
+      - name: Upload candidate PNGs
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Home-Mini-Player-Frost-Review
+          path: build/home-frost/*.png
+          if-no-files-found: error
