@@ -15,5 +15,5 @@ jobs:
           channel: stable
           flutter-version: '3.47.9'
       - run: flutter pub get
-      - run: dart analyze lib/screens/settings_screen.dart
-      - run: flutter test --no-pub test/settings_and_recommendations_regression_test.dart test/liquid_glass_test.dart
+      - run: dart analyze lib/screens/settings_screen.dart lib/screens/player_screen.dart lib/widgets/sweet_buttons.dart
+      - run: flutter test --no-pub test/settings_and_recommendations_regression_test.dart test/liquid_glass_test.dart test/rising_hearts_test.dart
