@@ -20,8 +20,46 @@ import 'package:soulstream/widgets/samsung_weather_canvas.dart';
 void main() {
   testWidgets('render the same real Home banner and music widgets before and after',
       (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/shared_preferences'),
+      (call) async => call.method == 'getAll' ? <String, Object>{} : true,
+    );
+    for (final channel in ['call_mode', 'audio_route', 'media_volume']) {
+      messenger.setMockStreamHandler(
+        EventChannel('com.soulstream.app/$channel'),
+        MockStreamHandler.inline(onListen: (_, __) {}),
+      );
+    }
+    for (final channel in [
+      'com.ryanheise.audio_service.methods',
+      'com.ryanheise.audio_session',
+      'com.soulstream.app/local_audio',
+    ]) {
+      messenger.setMockMethodCallHandler(
+        MethodChannel(channel), (call) async => call.method == 'setActive' ? true : null,
+      );
+    }
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.ryanheise.just_audio.methods'),
+      (call) async {
+        if (call.method == 'init') {
+          final id = (call.arguments as Map)['id'] as String;
+          for (final channel in ['events', 'data']) {
+            messenger.setMockStreamHandler(
+              EventChannel('com.ryanheise.just_audio.$channel.$id'),
+              MockStreamHandler.inline(onListen: (_, __) {}),
+            );
+          }
+          messenger.setMockMethodCallHandler(
+            MethodChannel('com.ryanheise.just_audio.methods.$id'), (_) async => null,
+          );
+        }
+        return null;
+      },
+    );
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(810, 920);
+    tester.view.physicalSize = const Size(810, 940);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.runAsync(() async {
@@ -75,7 +113,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'Roboto')),
         home: Scaffold(body: MediaQuery(
-          data: const MediaQueryData(size: Size(810, 920), disableAnimations: true),
+          data: const MediaQueryData(size: Size(810, 940), disableAnimations: true),
           child: Center(child: RepaintBoundary(key: imageKey, child: ColoredBox(
             color: const Color(0xff10131a),
             child: Padding(
@@ -164,7 +202,7 @@ void main() {
       await capture(scene.key);
       if (scene.key == 'Clear-Day') {
         for (final controller in scroll) {
-          controller.jumpTo(420);
+          controller.jumpTo(controller.position.maxScrollExtent.clamp(0, 420).toDouble());
         }
         await tester.pump();
         await capture('Songs-Deep-Day');
