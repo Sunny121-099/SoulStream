@@ -25,7 +25,9 @@ class _SpotifyWebViewSignInScreenState
     extends State<SpotifyWebViewSignInScreen> {
   static const String _defaultLoginUrl =
       'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F';
-  static const String _desktopUserAgent =
+  static const _mobileUa =
+      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  static const _desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
   static const String _interceptorJs = r'''
@@ -295,22 +297,34 @@ class _SpotifyWebViewSignInScreenState
   bool _done = false;
   bool _tokenCaptured = false;
   bool _onOpenSpotify = false;
+  bool _onAccountsSpotify = false;
+  bool _switchedToDesktop = false;
 
   @override
   void initState() {
     super.initState();
     final startUri = Uri.parse(widget.initialUrl ?? _defaultLoginUrl);
-    _onOpenSpotify = startUri.host.toLowerCase() == 'open.spotify.com';
+    final startHost = startUri.host.toLowerCase();
+    _onOpenSpotify = startHost == 'open.spotify.com';
+    _onAccountsSpotify = startHost == 'accounts.spotify.com';
+    _switchedToDesktop = _onOpenSpotify;
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(_desktopUserAgent)
+      ..setUserAgent(_switchedToDesktop ? _desktopUa : _mobileUa)
       ..addJavaScriptChannel(
         'SoulStreamSpotify',
         onMessageReceived: _handleTokenMessage,
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            if (_isOpenSpotifyHost(request.url) && !_switchedToDesktop) {
+              _switchToDesktopAndReload();
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageStarted: (url) async {
             if (mounted) {
               setState(() => _loading = true);
@@ -413,15 +427,44 @@ class _SpotifyWebViewSignInScreenState
     return uri?.host.toLowerCase() == 'open.spotify.com';
   }
 
+  bool _isAccountsSpotifyHost(String url) {
+    final uri = Uri.tryParse(url);
+    return uri?.host.toLowerCase() == 'accounts.spotify.com';
+  }
+
+  Future<void> _switchToDesktopAndReload() async {
+    if (_switchedToDesktop || _done) {
+      return;
+    }
+    _switchedToDesktop = true;
+    if (mounted) {
+      setState(() {
+        _onOpenSpotify = true;
+        _onAccountsSpotify = false;
+      });
+    }
+    await _controller.setUserAgent(_desktopUa);
+    await _controller.loadRequest(Uri.parse('https://open.spotify.com/'));
+  }
+
   Future<void> _handleUrlIfOpenSpotify(String url) async {
     if (_done) {
       return;
     }
     final isOpen = _isOpenSpotifyHost(url);
-    if (isOpen != _onOpenSpotify && mounted) {
-      setState(() => _onOpenSpotify = isOpen);
+    final isAccounts = _isAccountsSpotifyHost(url);
+    if (isOpen && !_switchedToDesktop) {
+      await _switchToDesktopAndReload();
+      return;
     }
-    if (isOpen) {
+    if ((isOpen != _onOpenSpotify || isAccounts != _onAccountsSpotify) &&
+        mounted) {
+      setState(() {
+        _onOpenSpotify = isOpen;
+        _onAccountsSpotify = isAccounts;
+      });
+    }
+    if (isOpen && _switchedToDesktop) {
       await _injectInterceptor();
     }
   }
@@ -482,6 +525,18 @@ class _SpotifyWebViewSignInScreenState
       ),
       body: Column(
         children: [
+          if (!_onOpenSpotify && _onAccountsSpotify && !_done)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFF161616),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: const Text(
+                'Sign in with Spotify email or phone (Google sign-in is blocked in embedded browsers).',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
           if (_onOpenSpotify && !_done)
             Container(
               width: double.infinity,
