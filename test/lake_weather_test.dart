@@ -40,6 +40,8 @@ void main() {
     expect(haze.conditions, LakeConditions.fog);
     expect(haze.raining, isFalse);
     expect(LakeWeather.forReport(report(3, clouds: 91)).conditions, LakeConditions.overcast);
+    expect(report(3, clouds: 91).conditionName, 'Overcast');
+    expect(report(2).conditionName, 'Partly Cloudy');
   });
 
   testWidgets('Home hero uses the actual weather profile and can hold motion still',

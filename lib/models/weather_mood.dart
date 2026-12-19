@@ -146,7 +146,7 @@ class WeatherData {
         break;
       case 2:
       case 3:
-        conditionName = 'Partly Cloudy';
+        conditionName = code == 3 ? 'Overcast' : 'Partly Cloudy';
         baseMood = 'Chill Vibes';
         baseQuery = 'indie chill acoustic';
         color = Colors.lightBlueAccent;
