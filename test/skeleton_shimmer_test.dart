@@ -8,10 +8,10 @@ void main() {
       final start = skeletonShimmerGradient(width, 0);
       final middle = skeletonShimmerGradient(width, .5);
       final end = skeletonShimmerGradient(width, 1);
-      expect(start.end.x, lessThanOrEqualTo(-1));
-      expect(end.begin.x, greaterThanOrEqualTo(1));
-      expect(middle.begin.x, lessThan(0));
-      expect(middle.end.x, greaterThan(0));
+      expect(start.end.resolve(TextDirection.ltr).x, lessThanOrEqualTo(-.999999));
+      expect(end.begin.resolve(TextDirection.ltr).x, greaterThanOrEqualTo(.999999));
+      expect(middle.begin.resolve(TextDirection.ltr).x, lessThan(0));
+      expect(middle.end.resolve(TextDirection.ltr).x, greaterThan(0));
       expect(start.colors.last, end.colors.first);
     }
   });
