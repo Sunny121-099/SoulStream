@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../services/cover_image_provider.dart';
 import '../models/song.dart';
 import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
@@ -62,8 +64,9 @@ class ArtworkThumb extends StatelessWidget {
     final cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);
     final networkArtwork = song.imageUrl.startsWith('http')
-        ? Image.network(song.imageUrl, width: size, height: size,
-            cacheWidth: cachePx, cacheHeight: cachePx,
+        ? Image(image: songCoverImage(song.imageUrl,
+              cacheWidth: cachePx, cacheHeight: cachePx),
+            width: size, height: size,
             gaplessPlayback: true,
             fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback)
         : fallback;

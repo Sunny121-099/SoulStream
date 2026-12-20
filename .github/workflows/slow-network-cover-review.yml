@@ -1,0 +1,19 @@
+name: Verify cover caching and scrolling performance
+on:
+  push:
+    branches: ['verify/slow-network-cover-cache']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test
+      - run: flutter test --no-pub test/cover_image_provider_test.dart test/cover_art_pages_test.dart test/home_recommendations_test.dart test/scroll_frame_budget_test.dart test/liquid_glass_test.dart
