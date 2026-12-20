@@ -28,7 +28,6 @@ import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
 import 'youtube_music_auth.dart';
-import 'youtube_history_sync.dart';
 import 'youtube_public_client.dart' show normalizationGain;
 import 'lossless_upgrade.dart';
 import '../widgets/design_effects.dart';
@@ -61,9 +60,6 @@ class PlayerManager extends ChangeNotifier {
   double? _volumeBeforeDuck;
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
-  final _youtubeHistorySync = YouTubeHistorySync();
-  final _youtubeListenGate = YouTubeListenGate();
-  final _youtubeListenClock = Stopwatch()..start();
   int? streamBitrate;
   String? streamCodec;
   String? streamSource;
@@ -604,9 +600,6 @@ class PlayerManager extends ChangeNotifier {
       player.playerStateStream.listen((state) {
         if (!identical(player, _audioPlayer)) return;
         _isPlaying = state.playing;
-        if (!state.playing || state.processingState != ProcessingState.ready) {
-          _youtubeListenGate.breakContinuity();
-        }
         if (_hasLoadedTrack) {
           unawaited(syncPlaybackEngine());
           _outputRefresh?.cancel();
@@ -652,26 +645,6 @@ class PlayerManager extends ChangeNotifier {
       player.positionStream.listen((position) {
         if (!identical(player, _audioPlayer) || !_hasLoadedTrack) return;
         _position.value = position;
-        final auth = YouTubeMusicAuth();
-        final current = _currentSong;
-        if (auth.historySyncEnabled && current != null &&
-            current.isYouTubeMusic && current.youtubeVideoId.isNotEmpty &&
-            !current.isLiveRadio && player.playing &&
-            player.processingState == ProcessingState.ready) {
-          final session = auth.sessionRevision;
-          final consent = auth.historyConsentRevision;
-          final videoId = current.youtubeVideoId;
-          if (_youtubeListenGate.sample(
-            key: (session, consent, _playbackRequest, videoId),
-            elapsed: _youtubeListenClock.elapsed,
-            position: position,
-            speed: player.speed,
-          )) {
-            unawaited(_youtubeHistorySync.submit(videoId, session, consent));
-          }
-        } else {
-          _youtubeListenGate.clear();
-        }
         if (_isPlaying &&
             _checkpointClock.elapsed >= const Duration(seconds: 4)) {
           unawaited(_savePlayback(position: position));

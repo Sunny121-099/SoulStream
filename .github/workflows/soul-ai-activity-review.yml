@@ -1,0 +1,24 @@
+name: Verify Soul AI activity and history-sync removal
+on:
+  push:
+    branches: ['verify/soul-ai-activity-settings']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test
+      - name: Verify old sync is no longer reachable
+        run: |
+          if git grep -n -E 'YouTubeHistorySync|Last history sync|youtube_history_sync.dart' -- lib; then
+            exit 1
+          fi
+      - run: flutter test --no-pub test/listening_context_test.dart test/settings_and_recommendations_regression_test.dart test/player_and_transitions_test.dart test/cover_image_provider_test.dart test/skeleton_shimmer_test.dart
