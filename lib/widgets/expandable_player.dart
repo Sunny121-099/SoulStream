@@ -233,7 +233,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final glass = LiquidGlassTreatment.of(context);
                 final glassPrefs = AppPreferences.instance;
                 final progressiveGlass = glassPrefs.glassProgressiveBlur;
-                final fastGlass = glassPrefs.glassPerformance;
+                final fastGlass = glassPrefs.effectiveGlassPerformance;
                 final lightFrost = widget.lightFrostedHome &&
                     glass == LiquidGlassTreatment.glass;
                 final miniTopTint = switch (glass) {

@@ -1,0 +1,19 @@
+name: Verify automatic scroll performance
+on:
+  push:
+    branches: ['verify/automatic-scroll-performance']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test
+      - run: flutter test --no-pub test/scroll_frame_budget_test.dart test/liquid_glass_test.dart test/settings_and_recommendations_regression_test.dart test/player_and_transitions_test.dart

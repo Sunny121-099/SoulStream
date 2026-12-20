@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
 
 import 'models/song.dart';
@@ -19,6 +20,7 @@ import 'screens/spotify_account_stub.dart'
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
 import 'services/app_preferences.dart';
+import 'services/scroll_frame_budget.dart';
 import 'services/player_manager.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
@@ -301,6 +303,37 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   bool _playerExpanded = false;
   Timer? _updatePromptTimer;
+  final _scrollBudget = ScrollFrameBudget();
+  final _scrollClock = Stopwatch()..start();
+  Duration? _lastVerticalScroll;
+  double _displayRate = 60;
+
+  bool _recordVerticalScroll(ScrollUpdateNotification notification) {
+    if (!kDebugMode && notification.metrics.axis == Axis.vertical &&
+        notification.scrollDelta != null && notification.scrollDelta != 0) {
+      _lastVerticalScroll = _scrollClock.elapsed;
+      _displayRate = View.of(context).display.refreshRate;
+    }
+    return false;
+  }
+
+  void _sampleScrollFrames(List<FrameTiming> timings) {
+    final lastScroll = _lastVerticalScroll;
+    if (!mounted || lastScroll == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        _scrollClock.elapsed - lastScroll > const Duration(milliseconds: 450)) {
+      _scrollBudget.clearSamples();
+      return;
+    }
+    for (final timing in timings) {
+      if (_scrollBudget.record(timing.buildDuration, timing.rasterDuration,
+          refreshRate: _displayRate)) {
+        AppPreferences.instance.useLighterGlassForSession();
+        SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
+        break;
+      }
+    }
+  }
   late final AppLifecycleListener _updateLifecycle;
 
   bool get _canPresentUpdate =>
@@ -611,6 +644,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   @override
   void initState() {
     super.initState();
+    if (!kDebugMode) {
+      SchedulerBinding.instance.addTimingsCallback(_sampleScrollFrames);
+    }
     PlayerSheetController.instance.attach(
       canReturn: _canReturn,
       onReturn: _returnTo,
@@ -642,6 +678,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
+    if (!kDebugMode) {
+      SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
+    }
     _updatePromptTimer?.cancel();
     _updateLifecycle.dispose();
     PlayerSheetController.instance.detach(
@@ -740,7 +779,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                     children: [
                       for (var index = 0; index < tabChildren.length; index++)
                         _visitedTabs.contains(index)
-                            ? tabChildren[index]
+                            ? NotificationListener<ScrollUpdateNotification>(
+                                onNotification: _recordVerticalScroll,
+                                child: tabChildren[index],
+                              )
                             : const SizedBox.shrink(),
                     ],
                   )),
@@ -1110,7 +1152,7 @@ class _GlassNavDock extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         child: LiquidGlassBackdrop(
           treatment: glass,
-          performance: prefs.glassPerformance,
+          performance: prefs.effectiveGlassPerformance,
           progressive: prefs.glassProgressiveBlur,
           sigma: 6,
           originalSigma: 10,
@@ -1128,7 +1170,7 @@ class _GlassNavDock extends StatelessWidget {
                   },
                   gradient: glass == LiquidGlassTreatment.glass
                       ? LiquidGlassTreatment.dockSurface(
-                          performance: prefs.glassPerformance,
+                          performance: prefs.effectiveGlassPerformance,
                         )
                       : null,
                   borderRadius: BorderRadius.circular(999),

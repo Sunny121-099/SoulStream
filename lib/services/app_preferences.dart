@@ -57,6 +57,15 @@ class AppPreferences extends ChangeNotifier {
   bool get liquidGlass => _liquidGlass;
   bool _glassPerformance = false;
   bool get glassPerformance => _glassPerformance;
+  bool _adaptiveGlassPerformance = false;
+  bool get effectiveGlassPerformance =>
+      _glassPerformance || _adaptiveGlassPerformance;
+
+  void useLighterGlassForSession() {
+    if (_adaptiveGlassPerformance) return;
+    _adaptiveGlassPerformance = true;
+    if (!_glassPerformance) notifyListeners();
+  }
   bool _glassProgressiveBlur = true;
   bool get glassProgressiveBlur => _glassProgressiveBlur;
 

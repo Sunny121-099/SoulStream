@@ -202,7 +202,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _navTile(
                   icon: Icons.vibration_rounded,
                   title: 'Feel & Haptics',
-                  subtitle: 'Vibration strength & 120fps fluid motion',
+                  subtitle: 'Vibration strength and playback feedback',
                   onTap: () =>
                       _openPage(context, const _HapticsSettingsPage()),
                 ),
@@ -2025,16 +2025,6 @@ class _HapticsSettingsPage extends StatelessWidget {
             onChanged: haptics.strength == HapticStrength.off
                 ? null
                 : haptics.setPlayerVibration,
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.speed_rounded, color: Colors.white),
-            title: const Text('120fps fluid animations',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text(
-                'Silky high-refresh spring curves & gesture feel',
-                style: TextStyle(color: Colors.white54)),
-            value: haptics.fluidMotion,
-            onChanged: haptics.setFluidMotion,
           ),
         ]),
       ],
