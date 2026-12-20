@@ -244,6 +244,52 @@ void main() {
     await PlaybackCache.instance.setLimitMb(0);
   });
 
+  test('Switching tracks and replaying uses complete cached audio offline',
+      () async {
+    final player = PlayerManager();
+    final cache = PlaybackCache.instance;
+    final before = cache.limitMb;
+    await cache.setLimitMb(128);
+    try {
+      await http.runWithClient(() async {
+        for (final song in [resumedSong, queuedSong]) {
+          await cache.remember(song, 'stream', (
+            uri: Uri.parse(song.audioUrl),
+            source: 'Test stream',
+            codec: 'MP3',
+            bitrate: null,
+            bitDepth: null,
+            sampleRate: null,
+          ));
+        }
+      }, () => MockClient((_) async => http.Response.bytes(
+        [0xff, 0xfb, 0x90, 0x64],
+        200,
+        headers: {'content-type': 'audio/mpeg'},
+      )));
+
+      final audioRequests = <Uri>[];
+      await http.runWithClient(() async {
+        final cached = <Uri>[];
+        for (final song in [resumedSong, queuedSong, resumedSong]) {
+          await player.playSong(song);
+          expect(player.currentSong?.id, song.id);
+          expect(lastLoadUri?.scheme, 'file');
+          cached.add(lastLoadUri!);
+        }
+        expect(cached.last, cached.first);
+        expect(cached[1], isNot(cached.first));
+      }, () => MockClient((request) async {
+        if (request.url.host == 'example.test') audioRequests.add(request.url);
+        return http.Response('', 503);
+      }));
+      expect(audioRequests, isEmpty);
+    } finally {
+      await player.stopPlayback();
+      await cache.setLimitMb(before);
+    }
+  });
+
   testWidgets('Humming opens Google Song Search when Soul matching is unavailable',
       (tester) async {
     var opened = false;

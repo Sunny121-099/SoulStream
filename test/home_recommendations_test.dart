@@ -270,6 +270,8 @@ void main() {
     Future<List<Song>> Function(HomeMood)? load,
     void Function(Song, List<Song>, String)? play,
     ValueChanged<Song>? more,
+    VoidCallback? applyPending,
+    VoidCallback? dismissPending,
     double width = 354,
   }) async {
     await tester.pumpWidget(MaterialApp(
@@ -285,6 +287,8 @@ void main() {
                 loadMood: load ?? (_) async => [],
                 onPlay: (s, q, t, _) => play?.call(s, q, t),
                 onMore: more ?? (_) {},
+                onApplyPending: applyPending,
+                onDismissPending: dismissPending,
               ),
             ),
           ),
@@ -334,6 +338,44 @@ void main() {
       expect(tester.getRect(pill).width, closeTo(tester.getRect(next).width, .1));
     });
   }
+
+  testWidgets('Pending refresh is inline and dismissible above Quick Picks',
+      (tester) async {
+    final picks = _songs(3);
+    var refreshes = 0;
+    var dismisses = 0;
+    Future<void> buildPending() => showHome(
+      tester,
+      picks: picks,
+      applyPending: () => refreshes++,
+      dismissPending: () => dismisses++,
+    );
+    await buildPending();
+    final control = find.byKey(const ValueKey('quick_picks_pending_refresh'));
+    final grid = find.byType(PageView);
+    expect(tester.getBottomLeft(control).dy, lessThan(tester.getTopLeft(grid).dy));
+    await tester.tap(find.text('Refresh picks'));
+    expect(refreshes, 1);
+    await tester.tap(find.byTooltip('Dismiss new recommendations'));
+    expect(dismisses, 1);
+    await showHome(tester, picks: picks);
+    expect(control, findsNothing);
+  });
+
+  testWidgets('Quick Picks artwork fills a square card without forcing square decoding',
+      (tester) async {
+    await showHome(tester, picks: _songs(3));
+    final cover = find.descendant(
+      of: find.byType(PageView),
+      matching: find.byType(ProgressiveArtworkImage),
+    ).first;
+    final artwork = tester.widget<ProgressiveArtworkImage>(cover);
+    final size = tester.getSize(cover);
+    expect(size.width, closeTo(size.height, 0.01));
+    expect(artwork.fit, BoxFit.cover);
+    expect(artwork.width, isNull);
+    expect(artwork.height, size.height);
+  });
 
   testWidgets('Two pages of nine covers and an independent Play all queue',
       (tester) async {

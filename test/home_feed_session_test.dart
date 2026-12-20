@@ -2,6 +2,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/services/home_feed_session.dart';
 
 void main() {
+  test('dismiss hides known offer even if reordered or only partly reoffered', () {
+    final feed = HomeFeedSession<List<String>>(
+      (songs) => songs.join(','),
+      offerKeys: (visible, next) => next.where((id) => !visible.contains(id)),
+    );
+    feed.replace(['a', 'b']);
+    expect(feed.offer(['b', 'c', 'd']), isTrue);
+    expect(feed.dismissPending(), isTrue);
+    expect(feed.visible, ['a', 'b']);
+    expect(feed.pending, isNull);
+    expect(feed.offer(['d', 'c', 'b']), isFalse);
+    expect(feed.offer(['c', 'b']), isFalse);
+    expect(feed.offer(['b', 'c', 'e']), isTrue);
+    expect(feed.pending, ['b', 'c', 'e']);
+    feed.replace(feed.pending!);
+    expect(feed.pending, isNull);
+  });
+
+  test('a completed background fetch with no new picks clears a stale offer', () {
+    final feed = HomeFeedSession<String>((value) => value);
+    feed.replace('visible');
+    expect(feed.offer('ready'), isTrue);
+    expect(feed.offer('same tracks in new order', eligible: false), isTrue);
+    expect(feed.pending, isNull);
+    expect(feed.visible, 'visible');
+  });
+
   test('play ranking and repeated IDs do not count as new content', () {
     expect(hasNewRecommendationIds(['a', 'b'], ['b', 'a', 'a', '']), isFalse);
     expect(hasNewRecommendationIds(['a', 'b'], ['b', 'c']), isTrue);

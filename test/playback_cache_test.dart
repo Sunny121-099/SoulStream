@@ -67,12 +67,19 @@ void main() {
     final audio = await reopened.find(song, 'high');
     expect(audio?.uri.scheme, 'file');
     expect(audio?.bitrate, 128000);
+    expect(await reopened.hasCompleteVideo(song.youtubeVideoId, 'high'), isTrue);
+    expect(await reopened.hasCompleteVideo(song.youtubeVideoId, 'low'), isFalse);
+    expect(await reopened.hasCompleteVideo('other-video', 'high'), isFalse);
     expect(await reopened.find(song, 'low'), isNull);
     final localPlaylist = await File.fromUri(audio!.uri).readAsString();
     expect(localPlaylist, contains('#EXTINF:4.0,\nsegment-0.aac'));
     expect(localPlaylist, contains('segment-1.aac'));
     expect(localPlaylist, isNot(contains('googlevideo.com')));
     expect(await File.fromUri(audio.uri.resolve('segment-1.aac')).exists(), isTrue);
+
+    await File.fromUri(audio.uri.resolve('segment-1.aac')).delete();
+    expect(await reopened.hasCompleteVideo(song.youtubeVideoId, 'high'), isFalse);
+    expect(await reopened.find(song, 'high'), isNull);
 
     await reopened.setLimitMb(0);
     expect(await reopened.find(song, 'high'), isNull);

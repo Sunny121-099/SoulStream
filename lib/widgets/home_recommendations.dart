@@ -17,6 +17,8 @@ class HomeRecommendations extends StatefulWidget {
     required this.loadMood,
     required this.onPlay,
     required this.onMore,
+    this.onApplyPending,
+    this.onDismissPending,
   });
 
   final List<Song> picks;
@@ -24,6 +26,8 @@ class HomeRecommendations extends StatefulWidget {
   final Future<List<Song>> Function(HomeMood) loadMood;
   final void Function(Song, List<Song>, String, PlaybackOrigin) onPlay;
   final ValueChanged<Song> onMore;
+  final VoidCallback? onApplyPending;
+  final VoidCallback? onDismissPending;
 
   @override
   State<HomeRecommendations> createState() => HomeRecommendationsState();
@@ -156,6 +160,24 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
             ]),
           ),
           const SizedBox(height: 12),
+          if (_mood == HomeMood.picks && widget.onApplyPending != null)
+            Wrap(
+              key: const ValueKey('quick_picks_pending_refresh'),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: widget.onApplyPending,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Refresh picks'),
+                ),
+                if (widget.onDismissPending != null)
+                  IconButton(
+                    onPressed: widget.onDismissPending,
+                    tooltip: 'Dismiss new recommendations',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+              ],
+            ),
           if (_mood == HomeMood.picks)
             _results(widget.picks)
           else
@@ -382,15 +404,17 @@ class _CoverPagesState extends State<_CoverPages> {
             children: [
               ProgressiveArtworkImage(
                 url: song.imageUrl, fallbackUrl: fallback,
-                width: side, height: side, seed: song.title,
+                // The tight square tile sizes the view; one decode bound
+                // preserves the source ratio so BoxFit can crop, not stretch.
+                height: side, fit: BoxFit.cover, seed: song.title,
               ),
               const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black26, Color(0xED000000)],
-                    stops: [0.42, 0.68, 1],
+                    colors: [Colors.transparent, Color(0xA6000000)],
+                    stops: [0.69, 1],
                   ),
                 ),
               ),
@@ -408,6 +432,7 @@ class _CoverPagesState extends State<_CoverPages> {
                     fontSize: 13,
                     height: 1.15,
                     letterSpacing: -0.15,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                   ),
                 ),
               ),

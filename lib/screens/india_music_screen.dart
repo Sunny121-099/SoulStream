@@ -14,6 +14,7 @@ import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/home_recommendations.dart';
 import '../services/home_feed_session.dart';
+import '../services/weak_network_budget.dart';
 import '../services/listening_context.dart';
 import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
@@ -205,7 +206,14 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   static DateTime? _memorySavedAt;
 
   late Future<_HomeShelves> _shelves;
-  final _homeFeed = HomeFeedSession<_HomeShelves>(_feedKey);
+  final _homeFeed = HomeFeedSession<_HomeShelves>(
+    _feedKey,
+    offerKeys: (visible, next) {
+      final known = _recommendationIds(visible).toSet();
+      return _recommendationIds(next)
+          .where((id) => id.isNotEmpty && !known.contains(id));
+    },
+  );
   _HomeShelves? get _lastShelves => _homeFeed.visible;
   List<Song>? _visibleQuickPicks;
   YouTubeHomeShelf? _pendingContext;
@@ -213,7 +221,6 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   DateTime _nextAutomaticFeedCheck = DateTime.now().add(_cacheFreshness);
   bool _checkingForNewFeed = false;
   int _seenAccountSession = 0;
-  bool get _hasNewRecommendations => _homeFeed.pending != null;
 
   static Object _feedKey(_HomeShelves value) {
     List<String> trackIds(Iterable<YouTubeVideoItem> tracks) =>
@@ -504,8 +511,8 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   void _applyPendingRecommendations() {
-    final feed = _homeFeed.pending ?? _lastShelves;
-    if (!_hasNewRecommendations || _refreshing || feed == null) return;
+    final feed = _homeFeed.pending;
+    if (_refreshing || feed == null) return;
     _request++; // An older background fetch must not replace the accepted list.
     _contextRequest++;
     setState(() {
@@ -515,6 +522,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     _rememberShelves(feed, signedIn: _signedIn,
         personalized: _personalized, savedAt: DateTime.now());
     _warmLeadingTrack();
+  }
+
+  void _dismissPendingRecommendations() {
+    if (_homeFeed.dismissPending()) setState(() {});
   }
 
   void _warmLeadingTrack() {
@@ -678,9 +689,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       setState(() => _applyVisibleFeed(result, rotate: rotate));
     } else {
       final current = _lastShelves;
-      if ((current == null || hasNewRecommendationIds(
-            _recommendationIds(current), _recommendationIds(result))) &&
-          _homeFeed.offer(result)) {
+      final eligible = current == null || hasNewRecommendationIds(
+          _recommendationIds(current), _recommendationIds(result));
+      if (_homeFeed.offer(result, eligible: eligible)) {
         setState(() {});
       }
     }
@@ -889,14 +900,15 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         : 'evergreen Bollywood Hindi hits';
     if (!signedIn) {
       if (!hasLocalTaste) {
-        final mixesFuture = _catalog
-            .explorePlaylists('Song mixes', 'Hindi English Punjabi song mix')
-            .onError((_, __) => <YouTubePlaylist>[]);
+        final mixesFuture = boundedHomePart(
+          _catalog.explorePlaylists('Song mixes', 'Hindi English Punjabi song mix'),
+          const <YouTubePlaylist>[], optional: true,
+        );
         final searchResults = await Future.wait([
-          _catalog.searchCatalog('Hindi Bollywood top hits'),
-          _catalog.searchCatalog('English pop top hits'),
-          _catalog.searchCatalog('Punjabi top hits'),
-          _catalog.searchCatalog(forgottenQuery),
+          boundedHomePart(_catalog.searchCatalog('Hindi Bollywood top hits'), const YouTubeSearchResult()),
+          boundedHomePart(_catalog.searchCatalog('English pop top hits'), const YouTubeSearchResult()),
+          boundedHomePart(_catalog.searchCatalog('Punjabi top hits'), const YouTubeSearchResult()),
+          boundedHomePart(_catalog.searchCatalog(forgottenQuery), const YouTubeSearchResult()),
         ]);
         final songMixes = await mixesFuture;
         final hindiItems = RecommendationFilter.filterVideos(searchResults[0].items);
@@ -966,30 +978,32 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
           if (song.isYouTubeMusic && localSeedSeen.add(song.youtubeVideoId))
             YouTubeVideoItem.fromSong(song),
       ].where(RecommendationFilter.isEligibleVideo).toList();
-      final mixesFuture = _catalog
-          .explorePlaylists(
-            'Song mixes',
-            artistSeeds.isNotEmpty
-                ? '${artistSeeds.first} song mix'
-                : 'Hindi English Punjabi song mix',
-          )
-          .onError((_, __) => <YouTubePlaylist>[]);
+      final mixesFuture = boundedHomePart(
+        _catalog.explorePlaylists(
+          'Song mixes',
+          artistSeeds.isNotEmpty
+              ? '${artistSeeds.first} song mix'
+              : 'Hindi English Punjabi song mix',
+        ),
+        const <YouTubePlaylist>[], optional: true,
+      );
       final upNextFuture = Future.wait(
         localSeeds.take(2).map(
-              (seed) => _catalog
-                  .fetchUpNextMix(
-                    seed.videoId,
-                    fallbackQuery: '${seed.channelTitle} ${seed.title}',
-                  )
-                  .onError((_, __) => const <YouTubeVideoItem>[]),
+              (seed) => boundedHomePart(
+                _catalog.fetchUpNextMix(
+                  seed.videoId, fallbackQuery: '${seed.channelTitle} ${seed.title}',
+                ),
+                const <YouTubeVideoItem>[], optional: true,
+              ),
             ),
       );
-      final artistSearchFuture = _catalog.searchCatalog(
-        artistSeeds.isNotEmpty
+      final artistSearchFuture = boundedHomePart(
+        _catalog.searchCatalog(artistSeeds.isNotEmpty
             ? '${artistSeeds.first} top songs'
-            : 'Hindi English Punjabi hits',
+            : 'Hindi English Punjabi hits'),
+        const YouTubeSearchResult(),
       );
-      final forgottenFuture = _catalog.searchCatalog(forgottenQuery);
+      final forgottenFuture = boundedHomePart(_catalog.searchCatalog(forgottenQuery), const YouTubeSearchResult());
       final upNextLists = await upNextFuture;
       final artistSearch = await artistSearchFuture;
       final forgottenSearch = await forgottenFuture;
@@ -1057,21 +1071,25 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         accountTaste: const <YouTubeVideoItem>[],
       );
     }
-    final ytmHomeFuture = _catalog.fetchHomeShelves().then((home) {
+    final ytmHomeFuture = boundedHomePart(_catalog.fetchHomeShelves(),
+        const <YouTubeHomeShelf>[]).then((home) {
       if (home.any((shelf) => shelf.items.isNotEmpty)) onHomeReady(home);
       return home;
     });
-    final chartsFuture = _catalog.trendingTracks();
+    final chartsFuture = boundedHomePart(_catalog.trendingTracks(),
+        const YouTubeSearchResult(), optional: true);
     final ytmHistoryFuture = signedIn && personalized
-        ? _catalog.fetchListeningHistory()
+        ? boundedHomePart(_catalog.fetchListeningHistory(),
+            const <YouTubeVideoItem>[], optional: true)
         : Future.value(<YouTubeVideoItem>[]);
     final ytmLikedFuture = signedIn && personalized
-        ? _catalog.fetchSignedInLikedSongs()
+        ? boundedHomePart(_catalog.fetchSignedInLikedSongs(),
+            const <YouTubeVideoItem>[], optional: true)
         : Future.value(<YouTubeVideoItem>[]);
-    final mixesFuture = _catalog.explorePlaylists(
-      'Song mixes',
-      'YouTube Music song mix',
-    ).onError((_, __) => <YouTubePlaylist>[]);
+    final mixesFuture = boundedHomePart(
+      _catalog.explorePlaylists('Song mixes', 'YouTube Music song mix'),
+      const <YouTubePlaylist>[], optional: true,
+    );
     final now = DateTime.now();
     const discovery = [
       'Bollywood latest hits India', 'Punjabi top hits India',
@@ -1081,13 +1099,13 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final daily = (now.millisecondsSinceEpoch ~/ const Duration(days: 1).inMilliseconds);
     final discoveryQuery = discovery[(daily + _time.index + rotation) % discovery.length];
 
+    final searches = Future.wait([
+      boundedHomePart(_catalog.searchCatalog(discoveryQuery), const YouTubeSearchResult()),
+      boundedHomePart(_catalog.searchCatalog(forgottenQuery), const YouTubeSearchResult()),
+    ]);
     final accountHistory = await ytmHistoryFuture;
     final accountLikes = await ytmLikedFuture;
-
-    final results = await Future.wait([
-      _catalog.searchCatalog(discoveryQuery),
-      _catalog.searchCatalog(forgottenQuery),
-    ]);
+    final results = await searches;
     final ytmHome = await ytmHomeFuture;
     final songMixes = await mixesFuture;
     final charts = await chartsFuture;
@@ -1227,10 +1245,11 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final discover = <_DiscoverPick>[];
     if (chosenSeeds.isNotEmpty) {
       final similarLists = await Future.wait(
-        chosenSeeds.map((seed) => _catalog
-            .fetchUpNextMix(seed.videoId,
-                fallbackQuery: '${seed.channelTitle} ${seed.title}')
-            .onError((_, __) => const <YouTubeVideoItem>[])),
+        chosenSeeds.map((seed) => boundedHomePart(
+          _catalog.fetchUpNextMix(seed.videoId,
+              fallbackQuery: '${seed.channelTitle} ${seed.title}'),
+          const <YouTubeVideoItem>[], optional: true,
+        )),
       );
       for (var s = 0; s < chosenSeeds.length; s++) {
         final seed = chosenSeeds[s];
@@ -1297,115 +1316,101 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
               future: _shelves,
               builder: (context, snapshot) {
                 final shelves = _lastShelves;
-                return Stack(
-                  children: [
-                    HomeLakeFeedView(
-                      palette: palette,
-                      banner: SamsungWeatherBanner(
-                        localLakeScene: true,
-                        onSearch: widget.onSearch,
-                        compactHomeHeader: true,
-                        sceneClock: () => instant,
-                        homeEdgeColor: palette.edge,
-                        skyContinuation: _homeSkyContinuation,
-                      ),
-                      feed: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (!AppPreferences.instance.hideTopPicks &&
-                                  shelves != null &&
-                                  _hasMusic(shelves))
-                                section(HomeRecommendations(
-                                  key: _recommendations,
-                                  picks: _quickPicks(shelves),
-                                  refreshCount: _visibleFeedEpoch,
-                                  loadMood: _loadMood,
-                                  onPlay: (song, queue, title, origin) => _player.playSong(
-                                    song, queue: queue, queueTitle: title, origin: origin,
-                                  ),
-                                  onMore: (song) => SongTile.showMenu(
-                                    context, song: song, playerManager: _player,
-                                  ),
-                                )),
-                              if (!AppPreferences.instance.hideFindYourMood &&
-                                  shelves != null &&
-                                  _hasMusic(shelves))
-                                MusicShelves(tracks: _quickPicks(shelves)),
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 18),
-                                child: OutlinedButton.icon(
-                                  onPressed: () => SoulChatScreen.open(context),
-                                  icon: const Icon(Icons.auto_awesome_rounded),
-                                  label: const Text('Find music for your mood'),
-                                ),
+                return HomeLakeFeedView(
+                  palette: palette,
+                  banner: SamsungWeatherBanner(
+                    localLakeScene: true,
+                    onSearch: widget.onSearch,
+                    compactHomeHeader: true,
+                    sceneClock: () => instant,
+                    homeEdgeColor: palette.edge,
+                    skyContinuation: _homeSkyContinuation,
+                  ),
+                  feed: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 175),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!AppPreferences.instance.hideTopPicks &&
+                              shelves != null &&
+                              _hasMusic(shelves))
+                            section(HomeRecommendations(
+                              key: _recommendations,
+                              picks: _quickPicks(shelves),
+                              refreshCount: _visibleFeedEpoch,
+                              onApplyPending: _homeFeed.pending != null && !_refreshing
+                                  ? _applyPendingRecommendations : null,
+                              onDismissPending: _dismissPendingRecommendations,
+                              loadMood: _loadMood,
+                              onPlay: (song, queue, title, origin) => _player.playSong(
+                                song, queue: queue, queueTitle: title, origin: origin,
                               ),
-                              if (shelves == null && snapshot.connectionState == ConnectionState.waiting) ...[
-                                if (_offlineLocalSongs.isNotEmpty)
-                                  _offlineSongShelf(context, _offlineLocalSongs),
-                                const HomeSkeletonView(),
-                              ] else if (shelves == null ||
-                                  (shelves.ytmHome.isEmpty &&
-                                      shelves.trendingForYou.isEmpty &&
-                                      shelves.forgottenFavorites.isEmpty &&
-                                      shelves.songMixes.isEmpty &&
-                                      shelves.quickPicks.isEmpty &&
-                                      shelves.personal.isEmpty &&
-                                      shelves.discover.isEmpty)) ...[
-                                if (_offlineLocalSongs.isNotEmpty)
-                                  _offlineSongShelf(context, _offlineLocalSongs),
-                                SoulStreamErrorState(
-                                  compact: _offlineLocalSongs.isNotEmpty,
-                                  message: ErrorHumor.nextFeedLine(),
-                                  onRetry: () => _refresh(rotate: true),
-                                ),
-                              ] else ...[
-                                _shelf(context, 'Made for you', shelves.personal,
-                                    featured: shelves.quickPicks.isEmpty),
-                                if (_contextShelf case final shelf?)
-                                  _shelf(context, shelf.title, shelf.items),
-                                _discoverShelf(context, shelves.discover),
-                                for (var i = 0; i < shelves.ytmHome.length; i++)
-                                  _shelf(
-                                    context,
-                                    shelves.ytmHome[i].title,
-                                    shelves.ytmHome[i].items,
-                                    featured: shelves.personal.isEmpty && i == 0,
-                                  ),
-                                _shelf(context, 'Trending for you', shelves.trendingForYou),
-                                if (!AppPreferences.instance.hideRecents)
-                                  _shelf(
-                                    context,
-                                    'Forgotten favorites',
-                                    shelves.forgottenFavorites,
-                                  ),
-                                _mixShelf(context, 'Mix playlists', shelves.songMixes),
-                              ],
-                              if (!_auth.isSignedIn)
-                                TextButton.icon(
-                                  onPressed: _openSignIn,
-                                  icon: const Icon(Icons.account_circle_outlined),
-                                  label: const Text('Sign in to YouTube Music'),
-                                ),
-                            ],
+                              onMore: (song) => SongTile.showMenu(
+                                context, song: song, playerManager: _player,
+                              ),
+                            )),
+                          if (!AppPreferences.instance.hideFindYourMood &&
+                              shelves != null &&
+                              _hasMusic(shelves))
+                            MusicShelves(tracks: _quickPicks(shelves)),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: OutlinedButton.icon(
+                              onPressed: () => SoulChatScreen.open(context),
+                              icon: const Icon(Icons.auto_awesome_rounded),
+                              label: const Text('Find music for your mood'),
+                            ),
                           ),
-                        ),
-                    ),
-                    if (_hasNewRecommendations && !_refreshing)
-                      Positioned(
-                        left: 12,
-                        right: 12,
-                        bottom: MediaQuery.paddingOf(context).bottom + 150,
-                        child: Center(
-                          child: ActionChip(
-                            avatar: const Icon(Icons.refresh_rounded, size: 18),
-                            label: const Text('New recommendations · Refresh'),
-                            onPressed: _applyPendingRecommendations,
-                          ),
-                        ),
+                          if (shelves == null && snapshot.connectionState == ConnectionState.waiting) ...[
+                            if (_offlineLocalSongs.isNotEmpty)
+                              _offlineSongShelf(context, _offlineLocalSongs),
+                            const HomeSkeletonView(),
+                          ] else if (shelves == null ||
+                              (shelves.ytmHome.isEmpty &&
+                                  shelves.trendingForYou.isEmpty &&
+                                  shelves.forgottenFavorites.isEmpty &&
+                                  shelves.songMixes.isEmpty &&
+                                  shelves.quickPicks.isEmpty &&
+                                  shelves.personal.isEmpty &&
+                                  shelves.discover.isEmpty)) ...[
+                            if (_offlineLocalSongs.isNotEmpty)
+                              _offlineSongShelf(context, _offlineLocalSongs),
+                            SoulStreamErrorState(
+                              compact: _offlineLocalSongs.isNotEmpty,
+                              message: ErrorHumor.nextFeedLine(),
+                              onRetry: () => _refresh(rotate: true),
+                            ),
+                          ] else ...[
+                            _shelf(context, 'Made for you', shelves.personal,
+                                featured: shelves.quickPicks.isEmpty),
+                            if (_contextShelf case final shelf?)
+                              _shelf(context, shelf.title, shelf.items),
+                            _discoverShelf(context, shelves.discover),
+                            for (var i = 0; i < shelves.ytmHome.length; i++)
+                              _shelf(
+                                context,
+                                shelves.ytmHome[i].title,
+                                shelves.ytmHome[i].items,
+                                featured: shelves.personal.isEmpty && i == 0,
+                              ),
+                            _shelf(context, 'Trending for you', shelves.trendingForYou),
+                            if (!AppPreferences.instance.hideRecents)
+                              _shelf(
+                                context,
+                                'Forgotten favorites',
+                                shelves.forgottenFavorites,
+                              ),
+                            _mixShelf(context, 'Mix playlists', shelves.songMixes),
+                          ],
+                          if (!_auth.isSignedIn)
+                            TextButton.icon(
+                              onPressed: _openSignIn,
+                              icon: const Icon(Icons.account_circle_outlined),
+                              label: const Text('Sign in to YouTube Music'),
+                            ),
+                        ],
                       ),
-                  ],
+                    ),
                 );
               },
             ),

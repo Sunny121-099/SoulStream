@@ -97,13 +97,65 @@ class PlaybackCache extends ChangeNotifier {
   }
 
   Future<ProviderAudio?> find(Song song, String variant) async {
-    await ready;
-    if (_limitMb == 0) return null;
-    final entry = _entries[_key(song, variant)];
+    if (song.isLiveRadio) return null;
+    final entry = await _findComplete(_key(song, variant));
     if (entry == null) return null;
     entry.lastUsed = DateTime.now();
     unawaited(_touch(entry));
     return entry.audio;
+  }
+
+  /// The warmer must not resolve a remote URL for audio already on disk.
+  /// Unlike [find], this probe does not change eviction order.
+  Future<bool> hasCompleteVideo(String videoId, String variant) async {
+    if (videoId.isEmpty) return false;
+    return await _findComplete(_keyForId(videoId, variant)) != null;
+  }
+
+  Future<_CacheEntry?> _findComplete(String key) async {
+    await ready;
+    if (_limitMb == 0) return null;
+    final entry = _entries[key];
+    if (entry == null) return null;
+    final complete = await _isComplete(entry);
+    if (!identical(_entries[key], entry) || _limitMb == 0) return null;
+    if (!complete) {
+      discard(entry.audio.uri);
+      return null;
+    }
+    return entry;
+  }
+
+  Future<bool> _isComplete(_CacheEntry entry) async {
+    try {
+      final audio = File.fromUri(entry.audio.uri);
+      final audioBytes = await audio.length();
+      if (audioBytes <= 0) return false;
+      if (!entry.audio.uri.path.endsWith('/track.m3u8')) {
+        return audioBytes == entry.bytes;
+      }
+      // A stored playlist consists only of sequential, local AAC segments.
+      if (audioBytes > entry.bytes || audioBytes > 1024 * 1024) return false;
+      final lines = await audio.readAsLines();
+      if (!lines.contains('#EXT-X-ENDLIST')) return false;
+      var bytes = audioBytes;
+      var index = 0;
+      for (final rawLine in lines) {
+        final line = rawLine.trim();
+        if (line.isEmpty || line.startsWith('#')) continue;
+        if (index >= 400 || line != 'segment-$index.aac') return false;
+        index++;
+        final size = await File.fromUri(entry.audio.uri.resolve(line)).length();
+        if (size <= 0) return false;
+        bytes += size;
+        if (bytes > entry.bytes) return false;
+      }
+      return index > 0 && bytes == entry.bytes;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
   }
 
   void keepInUse(Uri? uri) {
@@ -147,8 +199,11 @@ class PlaybackCache extends ChangeNotifier {
 
   String _key(Song song, String variant) {
     final id = song.isYouTubeMusic ? song.youtubeVideoId : song.audioUrl;
-    return sha256.convert(utf8.encode('$variant\n$id')).toString();
+    return _keyForId(id, variant);
   }
+
+  String _keyForId(String id, String variant) =>
+      sha256.convert(utf8.encode('$variant\n$id')).toString();
 
   Future<void> _enqueue(Future<void> Function() operation) {
     _writes = _writes.then((_) async {

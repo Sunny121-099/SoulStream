@@ -14,6 +14,7 @@ import '../models/song.dart';
 import '../models/playback_origin.dart';
 import 'ai_catalog_policy.dart';
 import 'app_preferences.dart';
+import 'weak_network_budget.dart';
 import 'artwork_palette.dart';
 import 'audio_sources.dart';
 import 'diagnostics.dart';
@@ -28,7 +29,6 @@ import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
 import 'youtube_music_auth.dart';
-import 'youtube_history_sync.dart';
 import 'youtube_public_client.dart' show normalizationGain;
 import 'lossless_upgrade.dart';
 import '../widgets/design_effects.dart';
@@ -61,9 +61,6 @@ class PlayerManager extends ChangeNotifier {
   double? _volumeBeforeDuck;
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
-  final _youtubeHistorySync = YouTubeHistorySync();
-  final _youtubeListenGate = YouTubeListenGate();
-  final _youtubeListenClock = Stopwatch()..start();
   int? streamBitrate;
   String? streamCodec;
   String? streamSource;
@@ -604,9 +601,6 @@ class PlayerManager extends ChangeNotifier {
       player.playerStateStream.listen((state) {
         if (!identical(player, _audioPlayer)) return;
         _isPlaying = state.playing;
-        if (!state.playing || state.processingState != ProcessingState.ready) {
-          _youtubeListenGate.breakContinuity();
-        }
         if (_hasLoadedTrack) {
           unawaited(syncPlaybackEngine());
           _outputRefresh?.cancel();
@@ -652,26 +646,6 @@ class PlayerManager extends ChangeNotifier {
       player.positionStream.listen((position) {
         if (!identical(player, _audioPlayer) || !_hasLoadedTrack) return;
         _position.value = position;
-        final auth = YouTubeMusicAuth();
-        final current = _currentSong;
-        if (auth.historySyncEnabled && current != null &&
-            current.isYouTubeMusic && current.youtubeVideoId.isNotEmpty &&
-            !current.isLiveRadio && player.playing &&
-            player.processingState == ProcessingState.ready) {
-          final session = auth.sessionRevision;
-          final consent = auth.historyConsentRevision;
-          final videoId = current.youtubeVideoId;
-          if (_youtubeListenGate.sample(
-            key: (session, consent, _playbackRequest, videoId),
-            elapsed: _youtubeListenClock.elapsed,
-            position: position,
-            speed: player.speed,
-          )) {
-            unawaited(_youtubeHistorySync.submit(videoId, session, consent));
-          }
-        } else {
-          _youtubeListenGate.clear();
-        }
         if (_isPlaying &&
             _checkpointClock.elapsed >= const Duration(seconds: 4)) {
           unawaited(_savePlayback(position: position));
@@ -1736,10 +1710,7 @@ class PlayerManager extends ChangeNotifier {
           _queue[nextIndex] = replacement;
           if (wasAutomatic) _autoPlayTracks.add(replacement);
           if (!_dataSaverMode) {
-            unawaited(_youtube.warmPreviewStream(
-              candidate.videoId,
-              lowQuality: AudioSources.instance.streamQuality == AudioQuality.low,
-            ));
+            unawaited(warmHomeTrack(candidate.videoId));
           }
           notifyListeners();
           return;
@@ -1797,8 +1768,17 @@ class PlayerManager extends ChangeNotifier {
     final sources = AudioSources.instance;
     if (!_audioSourcesReady) await sources.ready;
     if (_dataSaverMode) return;
+    final quality = sources.streamQuality;
+    if (PlaybackCache.supported &&
+        await _playbackCache.hasCompleteVideo(
+          videoId,
+          _cacheVariant(quality, sources),
+        )) {
+      return;
+    }
+    if (_dataSaverMode || sources.streamQuality != quality) return;
     await _youtube.warmPreviewStream(videoId,
-        lowQuality: sources.streamQuality == AudioQuality.low);
+        lowQuality: quality == AudioQuality.low);
   }
 
   String _cacheVariant(AudioQuality quality, AudioSources sources) {
@@ -2141,14 +2121,22 @@ class PlayerManager extends ChangeNotifier {
       }
       notifyListeners();
       final nextIndex = _currentIndex + 1;
-      if (!_dataSaverMode && !_isShuffling && nextIndex < _queue.length) {
+      final canWarmNext = hasNextTrackWarmupHeadroom(
+        buffered: _audioPlayer.bufferedPosition,
+        position: _audioPlayer.position,
+        buffering: _audioPlayer.processingState == ProcessingState.buffering,
+      );
+      if (canWarmNext &&
+          !_dataSaverMode &&
+          !_isShuffling &&
+          nextIndex < _queue.length) {
         final next = _queue[nextIndex];
         if (next.isYouTubeMusic) {
-          unawaited(_youtube.warmPreviewStream(next.youtubeVideoId,
-              lowQuality: audioSources.streamQuality == AudioQuality.low));
+          unawaited(warmHomeTrack(next.youtubeVideoId));
         }
       }
-      if (AppPreferences.instance.preferMusicOnlyVersion &&
+      if (canWarmNext &&
+          AppPreferences.instance.preferMusicOnlyVersion &&
           !_dataSaverMode &&
           !_isShuffling &&
           nextIndex < _queue.length) {
@@ -2277,8 +2265,7 @@ class PlayerManager extends ChangeNotifier {
           !_isShuffling &&
           _hasLoadedTrack &&
           next?.isYouTubeMusic == true) {
-        unawaited(_youtube.warmPreviewStream(next!.youtubeVideoId,
-            lowQuality: AudioSources.instance.streamQuality == AudioQuality.low));
+        unawaited(warmHomeTrack(next!.youtubeVideoId));
       }
     }
   }

@@ -111,8 +111,10 @@ class ListeningContext extends ChangeNotifier {
   );
   ValueListenable<GeminiActivity> get geminiActivity => _geminiActivity;
   Object? _activitySession;
+  bool _activityDetails = false;
 
-  void recordGeminiActivity(bool record) {
+  void recordGeminiActivity(bool record, {bool includeDiagnostics = true}) {
+    _activityDetails = record && includeDiagnostics;
     _activitySession = record ? Object() : null;
     _geminiActivity.value = (recording: record, exchanges: const []);
   }
@@ -483,6 +485,17 @@ class ListeningContext extends ChangeNotifier {
     return summary is String && summary.trim().isNotEmpty ? summary : null;
   }
 
+  static String _publicActivityFields(String action, String body,
+      Map<String, dynamic>? reply) {
+    if (action != 'search' && action != 'chat') return '{}';
+    final request = (jsonDecode(body) as Map<String, dynamic>)['request'];
+    final query = reply?['query'];
+    return jsonEncode({
+      if (request is String) 'request': _metadata(request, ''),
+      if (query is String) 'query': _metadata(query, ''),
+    });
+  }
+
   Future<Map<String, dynamic>?> _requestAi(String action, String body,
       {bool requestCopy = false}) async {
     final backend = _backend;
@@ -499,7 +512,9 @@ class ListeningContext extends ChangeNotifier {
       ..followRedirects = false
       ..headers['content-type'] = 'application/json'
       ..body = body;
-    if (session != null) request.headers['x-soulstream-activity'] = '1';
+    if (session != null && _activityDetails) {
+      request.headers['x-soulstream-activity'] = '1';
+    }
     final client = http.Client();
     int? statusCode;
     Map<String, dynamic>? reply;
@@ -525,11 +540,11 @@ class ListeningContext extends ChangeNotifier {
         final exchange = (
           action: action,
           startedAt: startedAt,
-          sent: body,
-          prompt: prompt is String && prompt.isNotEmpty
+          sent: _activityDetails ? body : _publicActivityFields(action, body, reply),
+          prompt: _activityDetails && prompt is String && prompt.isNotEmpty
               ? String.fromCharCodes(prompt.runes.take(16000))
               : null,
-          copy: action == 'rank' && copy is Map && copy.isNotEmpty
+          copy: _activityDetails && action == 'rank' && copy is Map && copy.isNotEmpty
               ? String.fromCharCodes(
                   const JsonEncoder.withIndent('  ')
                       .convert(copy)
@@ -537,7 +552,16 @@ class ListeningContext extends ChangeNotifier {
                       .take(2400),
                 )
               : null,
-          reply: switch ((action, indices, summary)) {
+          reply: !_activityDetails
+              ? switch (action) {
+                  'rank' => indices is List && indices.isNotEmpty ? true : null,
+                  'chat' => reply?['reply'] is String &&
+                          (reply!['reply'] as String).trim().isNotEmpty ? true : null,
+                  'search' => reply?['query'] is String &&
+                          (reply!['query'] as String).trim().isNotEmpty ? true : null,
+                  _ => null,
+                }
+              : switch ((action, indices, summary)) {
             ('rank', List values, _) =>
               values.whereType<int>().take(10).toList(),
             ('diagnostics', _, String text) =>
