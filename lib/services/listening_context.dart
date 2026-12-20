@@ -533,18 +533,18 @@ class ListeningContext extends ChangeNotifier {
     } finally {
       client.close();
       if (session != null && identical(session, _activitySession)) {
-        final prompt = _activityDetails ? reply?['prompt'] : null;
+        final prompt = reply?['prompt'];
         final indices = reply?['indices'];
         final summary = reply?['summary'];
-        final copy = _activityDetails ? reply?['copy'] : null;
+        final copy = reply?['copy'];
         final exchange = (
           action: action,
           startedAt: startedAt,
           sent: _activityDetails ? body : _publicActivityFields(action, body, reply),
-          prompt: prompt is String && prompt.isNotEmpty
+          prompt: _activityDetails && prompt is String && prompt.isNotEmpty
               ? String.fromCharCodes(prompt.runes.take(16000))
               : null,
-          copy: action == 'rank' && copy is Map && copy.isNotEmpty
+          copy: _activityDetails && action == 'rank' && copy is Map && copy.isNotEmpty
               ? String.fromCharCodes(
                   const JsonEncoder.withIndent('  ')
                       .convert(copy)
