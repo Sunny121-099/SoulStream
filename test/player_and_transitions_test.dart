@@ -76,6 +76,7 @@ void main() {
   int durationUs = 12000000;
   bool rejectSpeed = false;
   Completer<void>? heldAudioLoad;
+  Completer<void>? enteredAudioLoad;
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -139,7 +140,12 @@ void main() {
             if (loading) {
               final held = heldAudioLoad;
               heldAudioLoad = null;
-              if (held != null) await held.future;
+              if (held != null) {
+                final entered = enteredAudioLoad;
+                enteredAudioLoad = null;
+                entered?.complete();
+                await held.future;
+              }
               mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
@@ -212,6 +218,7 @@ void main() {
     scans.clear();
     denyScan = false;
     heldAudioLoad = null;
+    enteredAudioLoad = null;
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
   });
@@ -601,7 +608,7 @@ void main() {
 
     SharedPreferences.setMockInitialValues({'lyrics_sources_enabled_v1': <String>[]});
     await LyricsSourcesConfig.instance.init();
-    final heldLoad = Completer<void>();
+    Completer<void>? heldLoad;
     try {
       await tester.runAsync(() async {
         await cache.setLimitMb(128);
@@ -636,8 +643,11 @@ void main() {
 
       late Future<void> loading;
       await tester.runAsync(() async {
-        heldAudioLoad = heldLoad;
+        final entered = Completer<void>();
+        heldAudioLoad = heldLoad = Completer<void>();
+        enteredAudioLoad = entered;
         loading = player.playSong(next, queue: const [old, next, unknown]);
+        await entered.future.timeout(const Duration(seconds: 8));
       });
       await tester.pump();
       expect(player.isLoadingTrack, isTrue);
@@ -646,9 +656,12 @@ void main() {
       expect(find.text('Audio format unavailable'), findsNothing);
 
       await tester.runAsync(() async {
-        heldLoad.complete();
+        heldLoad!.complete();
         await loading.timeout(const Duration(seconds: 12));
       });
+      expect(lastLoadUri?.scheme, 'file');
+      expect(player.streamCodec, 'opus');
+      expect(player.streamBitrate, 160000);
       await tester.pump();
       expect(find.text('Opus · 160 kbps'), findsOneWidget);
       expect(find.text('MP3 · 128 kbps'), findsNothing);
@@ -665,7 +678,7 @@ void main() {
       expect(find.text('Opus · 160 kbps'), findsNothing);
       expect(find.text('Audio format unavailable'), findsNothing);
     } finally {
-      if (!heldLoad.isCompleted) heldLoad.complete();
+      if (heldLoad case final hold? when !hold.isCompleted) hold.complete();
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(() async {
         await player.stopPlayback();
