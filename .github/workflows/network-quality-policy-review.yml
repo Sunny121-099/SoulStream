@@ -1,0 +1,19 @@
+name: Verify network streaming quality policy
+on:
+  push:
+    branches: ['verify/network-quality-policy']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib/services/network_streaming_quality.dart test/network_streaming_quality_test.dart
+      - run: flutter test --no-pub test/network_streaming_quality_test.dart
