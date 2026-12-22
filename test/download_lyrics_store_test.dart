@@ -1,9 +1,16 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/services/download_lyrics_store.dart';
+import 'package:soulstream/services/download_service.dart';
 import 'package:soulstream/services/lyrics_service.dart';
 
 const song = Song(id: 'one', title: 'Track A', artist: 'Artist',
@@ -94,6 +101,54 @@ void main() {
     await store.save(song, lyrics, stillDownloaded: () => true);
     await LyricsSourcesConfig.instance.toggle(LyricsProvider.lrclib);
     expect(await store.read(song), isNull);
+  });
+
+  test('successful audio download queues lyrics without waiting for them',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('offline-lyrics-download-');
+    addTearDown(() => directory.delete(recursive: true));
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.soulstream.app/local_audio'),
+          (call) async => call.method == 'getDownloadsDir' ? directory.path : null,
+        );
+    const original = Song(id: 'audio-lyrics-fixture', title: 'Fixture Tune',
+        artist: 'Fixture Artist', album: 'Fixture Album',
+        audioUrl: 'https://example.test/tune.wav', imageUrl: '',
+        duration: Duration(seconds: 30));
+    final lookup = Completer<http.Response>();
+    final requested = Completer<void>();
+    await http.runWithClient(() async {
+      final downloads = DownloadService();
+      expect(await downloads.downloadSong(original), isTrue);
+      final saved = downloads.downloadedSongForLyrics(original)!;
+      expect(await File(saved.audioUrl).exists(), true);
+      await requested.future.timeout(const Duration(seconds: 3));
+      expect(await DownloadLyricsStore.instance.read(saved), isNull);
+      lookup.complete(http.Response(
+          '{"trackName":"Fixture Tune","artistName":"Fixture Artist",'
+          '"albumName":"Fixture Album","duration":30,'
+          '"syncedLyrics":"[00:01.00]Fixture line"}', 200));
+      LyricsResult? cached;
+      for (var i = 0; i < 100 && cached == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        cached = await DownloadLyricsStore.instance.read(saved);
+      }
+      expect(cached?.syncedLines.single.text, 'Fixture line');
+      await downloads.removeDownload(original);
+    }, () => MockClient((request) async {
+      if (request.url.host == 'lrclib.net') {
+        if (!requested.isCompleted) requested.complete();
+        return lookup.future;
+      }
+      return http.Response.bytes(
+        [82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69],
+        200,
+        headers: {'content-type': 'audio/wav', 'content-length': '12'},
+      );
+    }));
   });
 
   test('no result is not fabricated or permanently cached', () async {
