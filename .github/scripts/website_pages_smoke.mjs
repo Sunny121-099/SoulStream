@@ -32,8 +32,11 @@ try {
     assert.ok(await sticky.isVisible());
     assert.match(await sticky.getAttribute('href'),/releases\/download\/v1\.0\.302\/app-release\.apk$/);
     assert.match(await sticky.innerText(),/Android/);
-    assert.equal(await page.locator('.app-screen').count(),2);
+    assert.equal(await page.locator('.app-screen').count(),5);
+    assert.equal(await page.locator('.preview-card').count(),3);
+    assert.match(await page.locator('.preview-heading').innerText(),/development preview.*v1\.0\.302/i);
     await page.locator('#player').scrollIntoViewIfNeeded();
+    for (const screen of await page.locator('.app-screen').all()) await screen.scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>[...document.querySelectorAll('.app-screen')].every(i=>i.complete && i.naturalWidth>0));
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.waitForTimeout(300);

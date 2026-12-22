@@ -48,3 +48,20 @@
   .closing{padding-block:27px;gap:20px}
   .footer{padding-block:20px 24px;gap:8px;min-height:auto}
 }
+
+/* Genuine development-preview captures, with no mock phone UI. */
+.preview-showcase{padding-block:48px 42px;border-bottom:1px solid var(--line)}
+.preview-heading{display:grid;grid-template-columns:1fr .88fr;align-items:end;gap:48px;margin-bottom:27px}
+.preview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.preview-card{border:1px solid var(--line);border-radius:22px;overflow:hidden;background:#f0f1eb}
+.preview-card figure{height:100%;display:flex;flex-direction:column}
+.preview-frame{display:flex;align-items:center;justify-content:center;padding:18px 12px;background:#dbe6df;min-width:0}
+.preview-frame.soul{background:radial-gradient(ellipse at center,#c4d4d7,#a9bdc2)}
+.preview-frame.lyrics{background:radial-gradient(ellipse at center,#e9d6bf,#c6ad96)}
+.preview-frame.soulmate{background:radial-gradient(ellipse at center,#a1bebb,#c6d8d2)}
+.preview-frame .app-screen{width:min(76%,215px);min-width:0;height:auto;max-height:none;border-radius:17px;border-color:#ffffff90;box-shadow:0 12px 28px #15292935}
+.preview-card figcaption{padding:16px 18px 19px;display:block}
+.preview-card figcaption h3{margin-bottom:7px}
+.preview-card figcaption p{color:var(--muted);line-height:1.45;font-size:.98rem}
+@media(max-width:760px){.preview-heading{display:block;margin-bottom:23px}.preview-grid{gap:10px}.preview-card figcaption{padding:12px}.preview-frame{padding:13px 6px}}
+@media(max-width:660px){.preview-showcase{padding-block:30px 28px}.preview-grid{grid-template-columns:1fr;gap:13px}.preview-card figure{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.96fr);align-items:center}.preview-frame{padding:13px 10px;align-self:stretch}.preview-frame .app-screen{width:min(100%,140px);border-radius:11px}.preview-card figcaption{padding:12px}.preview-card figcaption p{font-size:.9rem}.preview-card{border-radius:16px}}
