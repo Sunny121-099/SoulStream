@@ -1912,17 +1912,11 @@ class PlayerManager extends ChangeNotifier {
       _lyrics = const LyricsResult();
       _isLoadingLyrics = !song.isAsset && !song.isLiveRadio;
       artwork.select(song);
-      unawaited(_loadLyrics(song));
+      // Release old-track lyric work while the new audio source opens.
+      _lyricsRequest++;
+      _lyricsService.cancel();
     }
     notifyListeners();
-
-    if (retryAttempt == 0 &&
-        !reuseCurrent &&
-        _extendMix &&
-        song.isYouTubeMusic &&
-        _queue.length - _currentIndex < 3) {
-      unawaited(_appendUpNextMix(request, song));
-    }
 
     try {
       if (!crossfadeIncoming && song.isYouTubeMusic && _audioPlayer.playing) {
@@ -2150,6 +2144,17 @@ class PlayerManager extends ChangeNotifier {
       await _audioPlayer.pause();
       if (request == _playbackRequest) {
         _handlePlaybackFailure(request, song, resumeAt: startPosition);
+      }
+    } finally {
+      // Optional network work must not compete with opening the audio source.
+      // On a failed first attempt it still starts, even if playback retries.
+      if (request == _playbackRequest && retryAttempt == 0 && !reuseCurrent) {
+        unawaited(_loadLyrics(song));
+        if (_extendMix &&
+            song.isYouTubeMusic &&
+            _queue.length - _currentIndex < 3) {
+          unawaited(_appendUpNextMix(request, song));
+        }
       }
     }
   }
