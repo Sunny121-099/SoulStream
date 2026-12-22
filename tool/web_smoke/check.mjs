@@ -81,6 +81,78 @@ try {
   console.log('Browser playback observed:', JSON.stringify(reading));
   assert(reading.some(m => m.local && m.currentTime > .3));
   assert.deepEqual(errors, [], 'Uncaught browser exceptions');
+  await page.mouse.click(245, 785);
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'build/web-smoke/full-player.png' });
+
+  // New browser context: a keyless shared track URL selects the same ID in
+  // the existing Flutter Search flow. Nothing plays until the user taps.
+  const share = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  await share.goto('http://127.0.0.1:8766/SoulStream/player/?v=M7lc1UVf-VE',
+      { waitUntil: 'domcontentloaded' });
+  await share.waitForSelector('flutter-view', { timeout: 60000 });
+  await share.locator('flt-semantics-placeholder').first().evaluate(el => el.click()).catch(() => {});
+  await share.waitForFunction(() => document.body.innerHTML.includes('YouTube video (M7lc1UVf-VE)'), undefined, { timeout: 20000 });
+  await share.screenshot({ path: 'build/web-smoke/shared-track.png' });
+  await share.mouse.click(500, 221);
+  // Verify the real public iframe route; a provider refusing to embed is
+  // explicitly reported instead of bypassing restrictions.
+  await share.waitForTimeout(5000);
+  await share.screenshot({ path: 'build/web-smoke/official-embed.png' });
+  const frameUrls = share.frames().map(frame => frame.url());
+  console.log('Official iframe routes:', JSON.stringify(frameUrls));
+  const frame = share.frames().find(frame => {
+    try {
+      const url = new URL(frame.url());
+      return ['www.youtube.com','www.youtube-nocookie.com','youtube.com'].includes(url.hostname) && url.pathname.startsWith('/embed/');
+    } catch (_) { return false; }
+  });
+  assert(frame, 'The actual official YouTube iframe must mount for the selected video');
+  const button = frame.getByRole('button', { name: 'Play', exact: true }).first();
+  let playback = 'not confirmed (provider/network may block embed)';
+  if (await button.isVisible().catch(() => false)) {
+    await button.click({ timeout: 3000 }).catch(() => {});
+    await share.waitForTimeout(5000);
+    const video = frame.locator('video').first();
+    if (await video.count()) {
+      const state = await video.evaluate(v => ({ currentTime: v.currentTime, paused: v.paused })).catch(() => null);
+      if (state && state.currentTime > 0 && !state.paused) playback = 'confirmed: ' + JSON.stringify(state);
+    }
+  }
+  console.log('Official embed playback:', playback);
+  await share.close();
+
+  // Exercise the real documented Data API adapter with an intercepted test
+  // response. This test key is never transmitted to Google.
+  const mock = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  await mock.addInitScript(() => localStorage.setItem('flutter.youtube_data_api_key', JSON.stringify('MOCK_LOCAL_TEST_ONLY')));
+  let officialRequests = 0;
+  await mock.route('https://www.googleapis.com/youtube/v3/search**', async route => {
+    const url = new URL(route.request().url());
+    assert.equal(url.searchParams.get('key'), 'MOCK_LOCAL_TEST_ONLY');
+    assert.equal(url.searchParams.get('videoCategoryId'), '10');
+    assert.equal(url.searchParams.get('videoEmbeddable'), 'true');
+    assert.equal(url.searchParams.get('videoSyndicated'), 'true');
+    assert.equal(url.searchParams.get('type'), 'video');
+    officialRequests++;
+    await route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+      body: JSON.stringify({ items: [{ id: { videoId: 'M7lc1UVf-VE' },
+          snippet: { title: 'Mock verified catalog track', channelTitle: 'Test channel',
+            thumbnails: {} } }] }) });
+  });
+  await mock.goto('http://127.0.0.1:8766/SoulStream/player/', { waitUntil: 'domcontentloaded' });
+  await mock.waitForSelector('flutter-view',{timeout:60000});
+  await mock.locator('flt-semantics-placeholder').first().evaluate(el => el.click()).catch(() => {});
+  await mock.waitForTimeout(3000);
+  await mock.mouse.click(1135,25);
+  await mock.waitForTimeout(500);
+  await mock.keyboard.type('Mock verified search');
+  await mock.keyboard.press('Enter');
+  await mock.waitForFunction(() => document.body.innerHTML.includes('Mock verified catalog track'), undefined, {timeout:20000});
+  assert(officialRequests > 0, 'Documented YouTube search endpoint was intercepted');
+  console.log('Mock official Data API requests:', officialRequests);
+  await mock.screenshot({ path: 'build/web-smoke/mock-official-search.png' });
+  await mock.close();
 } finally {
   await page.screenshot({ path: 'build/web-smoke/final.png' }).catch(() => {});
   console.log('Semantics:', await page.locator('[aria-label]').evaluateAll(es => es.map(e => e.getAttribute('aria-label'))).catch(() => []));

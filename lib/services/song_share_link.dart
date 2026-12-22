@@ -13,6 +13,15 @@ class SongShareLink {
 
   static bool validVideoId(String id) => id.length == 11 && _videoId.hasMatch(id);
 
+  /// Player links on the public GitHub Pages route select only one validated
+  /// recording ID. The browser never autoplays a link or trusts title hints.
+  static String? browserPlayerVideoId(Uri uri) {
+    if (uri.path != '/SoulStream/player/' || uri.hasFragment) return null;
+    final ids = uri.queryParametersAll['v'];
+    if (ids == null || ids.length != 1 || !validVideoId(ids.single)) return null;
+    return ids.single;
+  }
+
   /// A saved download retains its original public catalog ID, even if its
   /// local copy no longer has the provider video field. Never expose paths.
   static String? videoIdFor(Song song) {

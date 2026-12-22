@@ -698,7 +698,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       if (!mounted) return;
       _syncAtmosphereSurface();
       unawaited(resumeSpotifyBrowserSignIn(context));
-      if (!kIsWeb) unawaited(_openPendingSharedTrack());
+      if (!kIsWeb) {
+        unawaited(_openPendingSharedTrack());
+      } else {
+        final videoId = SongShareLink.browserPlayerVideoId(Uri.base);
+        if (videoId != null) {
+          _openSearch();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _searchOpen) {
+              _searchScreen.currentState?.openBrowserVideoLink(videoId);
+            }
+          });
+        }
+      }
     });
     _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
     _updatePromptTimer = Timer(const Duration(seconds: 3), () {

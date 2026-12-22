@@ -215,6 +215,18 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     super.dispose();
   }
 
+  void openBrowserVideoLink(String videoId) {
+    if (!kIsWeb) return;
+    final link = 'https://www.youtube.com/watch?v=$videoId';
+    setState(() {
+      _expanded = true;
+      _directory = null;
+      _searchMode = SoulSearchMode.song;
+      _inputController.text = link;
+    });
+    unawaited(_handleSubmit(link, direct: true));
+  }
+
   void _onSearchRequest() {
     final query = widget.searchRequest?.value;
     if (query == null) return;
@@ -622,7 +634,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                 }, color: Colors.white),
               ),
         actions: [
-          IconButton(
+          if (!kIsWeb) IconButton(
             icon: const Icon(
               Icons.settings_outlined,
               color: Colors.white70,
@@ -673,7 +685,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                           SoulSearchMode.song => switch (_directory) {
                             CatalogKind.artist => 'Search artists',
                             CatalogKind.album => 'Search albums',
-                            null => 'Songs, artists and albums',
+                            null => kIsWeb ? 'Songs or YouTube link' : 'Songs, artists and albums',
                           },
                           SoulSearchMode.activity => 'What are you doing?',
                           SoulSearchMode.mood => 'How are you feeling?',
@@ -905,7 +917,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                         ),
                                         const SizedBox(height: 8),
                                         Text(
-                                          'Start typing for live YouTube Music suggestions & songs.',
+                                          kIsWeb ? 'Type a song name and press Enter, or paste a YouTube link.' : 'Start typing for live YouTube Music suggestions & songs.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                               color: Colors.grey[400],
