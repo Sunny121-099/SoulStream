@@ -54,7 +54,7 @@ class DownloadsScreen extends StatelessWidget {
                   onTap: () {
                     Navigator.of(context).pop();
                     PlayerManager()
-                        .playSong(song, queueTitle: 'Downloads');
+                        .playSong(song, queue: songs, queueTitle: 'Downloads');
                   },
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (song.audioUrl.startsWith('content://'))
