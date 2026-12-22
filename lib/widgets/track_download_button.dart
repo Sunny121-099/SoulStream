@@ -35,7 +35,7 @@ class TrackDownloadButton extends StatelessWidget {
         final active = downloads.isDownloading(song);
         final saved = downloads.isDownloaded(song);
         final label =
-            saved ? 'Downloaded' : (active ? 'Downloading' : 'Download');
+            saved ? 'Downloaded' : (active ? downloads.downloadStatus(song) : 'Download');
         final color =
             saved ? Colors.greenAccent : Colors.white.withValues(alpha: 0.85);
         return Tooltip(
@@ -73,7 +73,8 @@ class TrackDownloadButton extends StatelessWidget {
                         const ExcludeSemantics(
                             child: Opacity(
                                 opacity: 0, child: Text('Downloading'))),
-                        Text(label),
+                        Text(active ? label.replaceFirst('Downloading ', '') : label,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                       ],
                     ),
                   ),
