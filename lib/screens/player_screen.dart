@@ -296,7 +296,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                     if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
                     option('Play next', Icons.queue_play_next),
                     option('Add to queue', Icons.queue_music),
-                    if (DownloadService().canSaveTrack(song)) option('Download', Icons.download),
+                    ListenableBuilder(
+                      listenable: DownloadService(),
+                      builder: (context, _) {
+                        final downloads = DownloadService();
+                        if (downloads.isDownloaded(song)) {
+                          return const ListTile(leading: Icon(Icons.download_done),
+                            title: Text('Downloaded'));
+                        }
+                        if (!downloads.canSaveTrack(song)) return const SizedBox.shrink();
+                        if (downloads.isDownloading(song)) {
+                          return ListTile(
+                            leading: SizedBox.square(dimension: 22,
+                                child: CircularProgressIndicator(
+                                    value: downloads.progress(song), strokeWidth: 2)),
+                            title: Text(downloads.downloadStatus(song)),
+                          );
+                        }
+                        return option('Download', Icons.download);
+                      },
+                    ),
                     const Divider(),
                     if (song.album.isNotEmpty) option('Open album', Icons.album, song.album),
                     if (song.artist.isNotEmpty) option('Open artist', Icons.mic_none, song.artist),
