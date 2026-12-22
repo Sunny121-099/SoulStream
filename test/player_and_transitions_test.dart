@@ -777,7 +777,18 @@ void main() {
       }), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     await tester.runAsync(() => http.runWithClient(() async {
-      await player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
+      final release = Completer<void>();
+      final entered = Completer<void>();
+      heldAudioLoad = release;
+      enteredAudioLoad = entered;
+      final playing = player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
+      try {
+        await entered.future.timeout(const Duration(seconds: 8));
+        expect(lookups, 0, reason: 'lyrics must not compete with opening audio');
+      } finally {
+        release.complete();
+        await playing;
+      }
       await player.pausePlayback();
       await player.seek(const Duration(seconds: 3));
     }, lyricClient));
