@@ -52,13 +52,14 @@ try {
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'build/web-smoke/home.png' });
   await click('Search songs or artists', [1135, 25]);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(1000);
   await page.screenshot({ path: 'build/web-smoke/search.png' });
+  await page.mouse.click(420,84);
+  await page.keyboard.press('Control+A');
   await page.keyboard.type('Example music query');
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(800);
-  assert((await page.locator('body').innerHTML()).includes('Connect a restricted YouTube Data API key'),
-      'Catalog limitation must be visible without key');
+  await page.waitForFunction(() => document.body.innerHTML.includes('Connect a restricted YouTube Data API key'),
+      undefined, {timeout:15000});
   await page.screenshot({ path: 'build/web-smoke/catalog-limitation.png' });
   // Navigate back to home via Escape/Back or dock.
   await click('Back', [222, 28]);
