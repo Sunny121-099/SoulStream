@@ -4,10 +4,10 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/a32-second-feedback' ]
+    branches: [ 'verify/downloads-continuous-304' ]
 jobs:
   preview:
-    if: github.ref == 'refs/heads/verify/a32-second-feedback'
+    if: github.ref == 'refs/heads/verify/downloads-continuous-304'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
