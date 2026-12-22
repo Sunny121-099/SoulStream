@@ -1,0 +1,44 @@
+name: Targeted actual Flutter Web artifact smoke
+permissions:
+  contents: read
+  actions: read
+on:
+  push:
+    branches: ['verify/flutter-web-308-smoke']
+  workflow_dispatch:
+jobs:
+  chrome:
+    if: github.ref == 'refs/heads/verify/flutter-web-308-smoke'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SoulStream-Flutter-web-review
+          path: build/web
+          run-id: 51038275821
+          github-token: ${{ github.token }}
+      - name: Validate exact compiled artifact structure
+        run: |
+          test -s build/web/main.dart.js
+          grep -F '<base href="/SoulStream/player/">' build/web/index.html
+          test -s build/web/assets/AssetManifest.bin
+          test -s build/web/assets/assets/soulstream_logo.svg
+          test -d build/web/canvaskit
+      - name: Chromium browser-only retry of exact compiled artifact
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          mkdir -p /tmp/soulstream-web/SoulStream
+          ln -s "$PWD/build/web" /tmp/soulstream-web/SoulStream/player
+          python3 -m http.server 8766 --directory /tmp/soulstream-web > /tmp/soulstream-web-serve.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          node tool/web_smoke/check.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Flutter-web-targeted-smoke-evidence
+          path: build/web-smoke/
+          if-no-files-found: ignore

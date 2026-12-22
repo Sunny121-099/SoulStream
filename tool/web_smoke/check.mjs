@@ -5,7 +5,8 @@ import { mkdir } from 'node:fs/promises';
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
 const errors = [];
-page.on('pageerror', error => errors.push(String(error)));
+const failures = [];
+page.on('pageerror', error => { errors.push(String(error)); console.log('Browser page error:', String(error)); });
 await mkdir('build/web-smoke', { recursive: true });
 await page.addInitScript(() => {
   // Observe actual media elements, including elements not attached to DOM.
@@ -39,6 +40,7 @@ async function click(label, fallback) {
   throw Error('Unable to activate ' + label);
 }
 try {
+  try {
   await page.goto('http://127.0.0.1:8766/SoulStream/player/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('flutter-view', { timeout: 60000 });
   const semantics = page.locator('flt-semantics-placeholder').first();
@@ -70,7 +72,20 @@ try {
   await page.screenshot({ path: 'build/web-smoke/local-music.png' });
   const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
   await click('Choose audio files', [685, 525]);
-  await (await chooser).setFiles('assets/audio/sunny_horizon.wav');
+  await chooser;
+  const input = page.locator('input[type=file]').first();
+  await input.setInputFiles('assets/audio/sunny_horizon.wav');
+  try {
+    await page.waitForFunction(() => !document.querySelector('input[type=file]'), undefined, {timeout:8000});
+  } catch (_) {
+    // Chromium's file chooser may return before a change event is delivered.
+    // Reselect the same fixture via the real file input; do not simulate audio.
+    await input.setInputFiles([]);
+    await input.setInputFiles('assets/audio/sunny_horizon.wav');
+    await page.waitForFunction(() => !document.querySelector('input[type=file]'), undefined, {timeout:8000});
+  }
+  await page.waitForTimeout(1500);
+  await page.screenshot({path:'build/web-smoke/local-file-selected.png'});
   await click('sunny_horizon.wav', [450, 96]);
   await page.waitForFunction(() => window.__observedMedia.some(m =>
     m.currentSrc.startsWith('blob:') && m.currentTime > .3 && !m.paused),
@@ -85,6 +100,8 @@ try {
   await page.mouse.click(245, 785);
   await page.waitForTimeout(1000);
   await page.screenshot({ path: 'build/web-smoke/full-player.png' });
+  } catch(error) { failures.push(error); console.log('Local flow failure:', String(error)); }
+  try {
 
   // New browser context: a keyless shared track URL selects the same ID in
   // the existing Flutter Search flow. Nothing plays until the user taps.
@@ -128,12 +145,15 @@ try {
   }
   console.log('Official embed playback:', playback);
   await share.close();
+  } catch(error) { failures.push(error); console.log('Shared route failure:', String(error)); }
+  try {
 
   // Exercise the real documented Data API adapter with an intercepted test
   // response. This test key is never transmitted to Google.
   const mock = await browser.newPage({ viewport: { width: 1366, height: 900 } });
   await mock.addInitScript(() => localStorage.setItem('flutter.youtube_data_api_key', JSON.stringify('MOCK_LOCAL_TEST_ONLY')));
   let officialRequests = 0;
+  const officialQueries = [];
   await mock.route('https://www.googleapis.com/youtube/v3/search**', async route => {
     const url = new URL(route.request().url());
     assert.equal(url.searchParams.get('key'), 'MOCK_LOCAL_TEST_ONLY');
@@ -142,6 +162,7 @@ try {
     assert.equal(url.searchParams.get('videoSyndicated'), 'true');
     assert.equal(url.searchParams.get('type'), 'video');
     officialRequests++;
+    officialQueries.push(url.searchParams.get('q'));
     await route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
       body: JSON.stringify({ items: [{ id: { videoId: 'M7lc1UVf-VE' },
           snippet: { title: 'Mock verified catalog track', channelTitle: 'Test channel',
@@ -163,14 +184,16 @@ try {
   try {
     await mock.waitForFunction(() => document.body.innerHTML.includes('Mock verified catalog track'), undefined, {timeout:20000});
   } finally {
-    console.log('Mock observed calls:', officialRequests);
+    console.log('Mock observed calls:', officialRequests, officialQueries);
     console.log('Mock semantics:', await mock.locator('[aria-label]').evaluateAll(es => es.map(e => e.getAttribute('aria-label'))));
     await mock.screenshot({ path: 'build/web-smoke/mock-search-observed.png' });
   }
-  assert(officialRequests > 0, 'Documented YouTube search endpoint was intercepted');
+  assert(officialQueries.includes('Mock verified search'), 'Explicit search used the documented YouTube endpoint');
   console.log('Mock official Data API requests:', officialRequests);
   await mock.screenshot({ path: 'build/web-smoke/mock-official-search.png' });
   await mock.close();
+  } catch(error) { failures.push(error); console.log('Mock flow failure:', String(error)); }
+  assert.deepEqual(failures.map(String), [], 'All browser flows passed');
 } finally {
   await page.screenshot({ path: 'build/web-smoke/final.png' }).catch(() => {});
   console.log('Semantics:', await page.locator('[aria-label]').evaluateAll(es => es.map(e => e.getAttribute('aria-label'))).catch(() => []));
