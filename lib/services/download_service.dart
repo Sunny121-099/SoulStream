@@ -10,6 +10,7 @@ import 'ai_catalog_policy.dart';
 import 'audio_sources.dart';
 import 'catalog_audio_download.dart';
 import 'diagnostics.dart';
+import 'download_lyrics_store.dart';
 import 'youtube_public_client.dart';
 
 /// Downloads permitted audio streams locally for offline playback with metadata.
@@ -88,6 +89,8 @@ class DownloadService extends ChangeNotifier {
   bool isDownloading(Song song) => _inProgress.containsKey(song.id);
 
   String? resolveLocalPath(Song song) => _downloads[song.id]?.audioUrl;
+
+  Song? downloadedSongForLyrics(Song song) => _downloads[song.id];
 
   Future<void> setWifiOnly(bool value) async {
     if (_wifiOnly == value) return;
@@ -384,6 +387,13 @@ class DownloadService extends ChangeNotifier {
       final dir = await _channel.invokeMethod<String>('getDownloadsDir');
       final saved = dir != null && dir.isNotEmpty && await transfer(dir);
       if (!saved) Diagnostics.record(DiagnosticEvent.download);
+      if (saved) {
+        final downloaded = _downloads[song.id];
+        if (downloaded != null) {
+          unawaited(DownloadLyricsStore.instance.prefetch(downloaded,
+              stillDownloaded: () => _downloads[song.id]?.id == downloaded.id));
+        }
+      }
       return saved;
     } catch (_) {
       Diagnostics.record(DiagnosticEvent.download);
@@ -526,6 +536,7 @@ class DownloadService extends ChangeNotifier {
   Future<void> removeDownload(Song song) async {
     final existing = _downloads.remove(song.id);
     if (existing != null) {
+      unawaited(DownloadLyricsStore.instance.remove(existing));
       if (existing.audioUrl.startsWith('content://')) {
         await _deletePublicFiles(existing);
       } else {
