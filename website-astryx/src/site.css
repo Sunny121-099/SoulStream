@@ -7,3 +7,44 @@
 
 /* Keep actual product CTAs and dark-section headings legible with the custom palette. */
 .download-link[data-variant='primary'],.download-link[data-variant='primary'] span{color:#fff!important}.player-copy h2{color:#f6f4ee!important}
+
+/* Editorial screenshot studies: real captures, with a small detail crop for context. */
+.hero{min-height:0;padding-block:44px 48px;gap:clamp(32px,5vw,65px)}
+.screen-wrap{position:relative;isolation:isolate;justify-content:flex-start;padding:24px 14%;border:0;border-radius:28px;background:#dbe6df;min-height:0}
+.screen-wrap::before{content:'';position:absolute;z-index:-1;width:68%;height:72%;left:15%;top:10%;background:#b9d1c7;border-radius:45% 55% 42% 58%}
+.app-screen{position:relative;z-index:1;width:clamp(185px,76%,255px);max-height:none;border-radius:20px;box-shadow:0 14px 30px #17242330;border:1px solid #f6f4ee90}
+.screen-detail{position:absolute;z-index:2;width:43%;right:5%;top:16%;border:5px solid #f6f4ee;border-radius:16px;background:#f6f4ee;box-shadow:0 9px 24px #17242336;overflow:hidden;transform:rotate(3deg)}
+.screen-detail img{display:block;width:100%;aspect-ratio:1.65;object-fit:cover;object-position:top;border-radius:10px}
+.screen-detail span{font-size:.69rem;font-weight:650;display:block;padding:4px 4px 0;color:#50605b}
+.screen-wrap.dark{justify-content:flex-end;background:#294b4c}
+.screen-wrap.dark::before{background:#43625d}
+.dark .screen-detail{left:5%;right:auto;top:56%;transform:rotate(-3deg);border-color:#dce6dd;background:#dce6dd}
+.dark .screen-detail img{object-position:50% 77%}
+.dark .screen-detail span{color:#294b4c}
+.screen figcaption{margin-top:9px}
+.discovery{padding-block:54px 62px}
+.feature-list{padding-top:28px;gap:28px}
+.feature-list article{padding-top:17px}
+.feature-num{margin-bottom:13px}
+.player-section{padding-block:52px}
+.player-grid{gap:clamp(32px,5vw,70px)}
+.faq{padding-block:58px;gap:44px}
+.closing{padding-block:36px}
+.footer{min-height:88px}
+@media(max-width:660px){
+  .hero{padding-block:30px 28px;gap:22px}.hero-action{margin-bottom:10px}
+  .screen-wrap{padding:18px 12%;border-radius:23px}
+  .app-screen{width:72%;min-width:145px;border-radius:15px}
+  .screen-detail{width:42%;right:4%;top:17%;border-width:4px;border-radius:12px}
+  .screen-detail img{border-radius:8px}
+  .dark .screen-detail{left:4%}
+  .discovery{padding-block:29px 35px}
+  .feature-list{padding-top:20px;gap:14px}
+  .feature-num{margin:0}
+  .player-section{padding-block:29px}
+  .player-grid{gap:22px}
+  .faq{gap:20px;padding-block:31px}
+  .faq-list details{padding-block:14px}
+  .closing{padding-block:27px;gap:20px}
+  .footer{padding-block:20px 24px;gap:8px;min-height:auto}
+}
