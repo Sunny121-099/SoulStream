@@ -35,6 +35,7 @@ class DownloadService extends ChangeNotifier {
   bool get downloadLiked => _downloadLiked;
 
   final Map<String, Song> _downloads = {};
+  final Map<String, String> _downloadIdsByVideo = {};
   final _coverReads = <String, Future<Uint8List?>>{};
   final Map<String, double?> _inProgress = {};
   bool get supported =>
@@ -84,10 +85,42 @@ class DownloadService extends ChangeNotifier {
 
   List<Song> get downloads => List.unmodifiable(_downloads.values.where(AiCatalogPolicy.allowsSong));
 
-  bool isDownloaded(Song song) => _downloads.containsKey(song.id);
+  /// Only exact IDs are used. Legacy downloads used yt_<videoId>, while
+  /// newly saved files also retain the source identity independently.
+  static final _exactVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+  static final _legacyVideoId = RegExp(r'^yt_([A-Za-z0-9_-]{11})$');
+
+  String? _videoIdentity(Song song) {
+    final explicit = song.downloadVideoId.isNotEmpty
+        ? song.downloadVideoId
+        : song.youtubeVideoId;
+    if (_exactVideoId.hasMatch(explicit)) return explicit;
+    return _legacyVideoId.firstMatch(song.id)?.group(1);
+  }
+
+  void _indexDownloadVideos() {
+    _downloadIdsByVideo.clear();
+    for (final entry in _downloads.entries) {
+      final video = _videoIdentity(entry.value);
+      if (video != null) _downloadIdsByVideo.putIfAbsent(video, () => entry.key);
+    }
+  }
+
+  Song? downloadedSongFor(Song song) {
+    final video = _videoIdentity(song);
+    final exact = _downloads[song.id];
+    if (exact != null) {
+      final savedVideo = _videoIdentity(exact);
+      if (video == null || savedVideo == null || video == savedVideo) return exact;
+    }
+    if (video == null) return null;
+    return _downloads[_downloadIdsByVideo[video]];
+  }
+
+  bool isDownloaded(Song song) => downloadedSongFor(song) != null;
   bool isDownloading(Song song) => _inProgress.containsKey(song.id);
 
-  String? resolveLocalPath(Song song) => _downloads[song.id]?.audioUrl;
+  String? resolveLocalPath(Song song) => downloadedSongFor(song)?.audioUrl;
 
   Future<void> setWifiOnly(bool value) async {
     if (_wifiOnly == value) return;
@@ -133,6 +166,7 @@ class DownloadService extends ChangeNotifier {
           _downloads[s.id] = s;
         }
       }
+      _indexDownloadVideos();
       notifyListeners();
       unawaited(_exportExistingDownloads());
     } catch (_) {}
@@ -281,7 +315,7 @@ class DownloadService extends ChangeNotifier {
 
   Future<bool> shareDownload(Song song) async {
     try {
-      final saved = _downloads[song.id];
+      final saved = downloadedSongFor(song);
       if (saved == null || !saved.audioUrl.startsWith('content://')) {
         return false;
       }
@@ -481,13 +515,16 @@ class DownloadService extends ChangeNotifier {
         moodTag: song.moodTag,
         sourceName: provider?.source ?? 'Downloaded Offline',
         localAudioFormat: provider?.codec ?? extension.toUpperCase(),
+        downloadVideoId: _videoIdentity(song) ?? '',
       );
       final exported = await _publish(staged);
       _downloads[song.id] = exported ?? staged;
+      _indexDownloadVideos();
       if (await _save()) {
         if (exported != null) await _deleteStagingFile(filePath);
       } else {
         _downloads.remove(song.id);
+        _indexDownloadVideos();
         if (exported != null) await _deletePublicFiles(exported);
         await _deleteStagingFile(filePath);
         return false;
@@ -524,7 +561,9 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> removeDownload(Song song) async {
-    final existing = _downloads.remove(song.id);
+    final saved = downloadedSongFor(song);
+    final existing = saved == null ? null : _downloads.remove(saved.id);
+    _indexDownloadVideos();
     if (existing != null) {
       if (existing.audioUrl.startsWith('content://')) {
         await _deletePublicFiles(existing);
