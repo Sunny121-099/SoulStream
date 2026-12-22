@@ -186,7 +186,11 @@ class PlaybackCache extends ChangeNotifier {
     final directory = _directory;
     if (directory == null || _limitMb == 0) return;
     final key = _key(song, variant);
-    if (_entries.containsKey(key) || !_queued.add(key)) return;
+    if (_entries.containsKey(key)) return;
+    if (!_queued.add(key)) {
+      await _writes;
+      return;
+    }
 
     await _enqueue(() async {
       try {
