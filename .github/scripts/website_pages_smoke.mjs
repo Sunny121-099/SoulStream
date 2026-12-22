@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const origin='http://127.0.0.1:8080/SoulStream';
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true, ...(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {})});
 try {
   for (const [width,height] of [[1440,900],[390,844],[320,720]]) {
     const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'});
@@ -38,46 +38,41 @@ try {
   const page=await browser.newPage({viewport:{width:1366,height:900}});
   page.on('pageerror', e=>console.log('Flutter browser page error:', String(e)));
   page.on('requestfailed', r=>console.log('Browser request failed:', new URL(r.url()).hostname, r.failure()?.errorText));
-  // Shared link routing uses the actual Flutter web bundle, not a substitute player.
   await page.goto(origin+'/');
-  await page.locator('.secondary-link').click();
-  assert.match(page.url(),/\/player\/$/);
-  await page.waitForSelector('flutter-view',{timeout:60000});
-  assert.match(await page.title(),/SoulStream/);
-  const entry=await page.request.get(origin+'/player/main.dart.js');
-  assert.equal(entry.status(),200);
-  assert.ok((await entry.body()).length>100000);
-  await page.screenshot({path:'marketing-flutter-player.png'});
-  // No intermediate song screen: the OS may intercept a verified App Link;
-  // in a browser without interception the same ID goes straight to Flutter.
+  assert.equal(await page.locator('a[href="player/"]').count(),0);
+  assert.ok(!(await page.locator('body').innerText()).toLowerCase().includes('web player'));
+  await page.goto(origin+'/player/');
+  await page.waitForURL(origin+'/');
+  assert.equal((await page.request.get(origin+'/player/main.dart.js')).status(),404);
   const id='Abcd1234EFg';
-  await page.goto(origin+'/song/?v='+id+'&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
-  await page.waitForURL(origin+'/player/?v='+id,{timeout:20000});
-  await page.waitForSelector('flutter-view',{timeout:60000});
-  const semantics=page.locator('flt-semantics-placeholder').first();
-  if(await semantics.count()) await semantics.evaluate(el=>el.click());
-  await page.waitForFunction(()=>document.body.innerHTML.includes('YouTube video (Abcd1234EFg)'),undefined,{timeout:20000});
-  assert.equal(await page.locator('#title script').count(),0);
-  await page.screenshot({path:'marketing-flutter-shared-track.png'});
-  // Mobile and desktop-mode Brave-like UAs have identical direct routing.
-  for(const userAgent of [
-    'Mozilla/5.0 (Linux; Android 14; SM-A325F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 Brave/1.80',
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Brave/1.80'
-  ]){
-    const browserPage=await browser.newPage({viewport:{width:390,height:844},userAgent});
-    for(const route of ['song','test-song']){
-      await browserPage.goto(origin+'/'+route+'/?v='+id+'&redirect=https://example.invalid');
-      await browserPage.waitForURL(origin+'/player/?v='+id,{timeout:20000});
+  for (const [userAgent,width] of [
+    ['Mozilla/5.0 (Linux; Android 14; SM-A325F) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36 Brave/1.80',320],
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36 Brave/1.80',1366]
+  ]) {
+    const shared=await browser.newPage({viewport:{width,height:844},userAgent});
+    const errors=[];
+    shared.on('pageerror',e=>errors.push(String(e)));
+    for (const route of ['song','test-song']) {
+      await shared.goto(origin+'/'+route+'/?v='+id+'&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example&redirect=https://example.invalid');
+      assert.match(shared.url(),new RegExp('/'+route+'/'));
+      assert.equal(await shared.locator('#title').innerText(),'<script>unsafe</script>');
+      assert.equal(await shared.locator('#title script').count(),0);
+      assert.equal(await shared.locator('#artist').innerText(),'Example');
+      assert.equal(await shared.locator('#track-id').innerText(),'Track ID: '+id);
+      assert.match(await shared.locator('#message').innerText(),/supplied by the sender/);
+      assert.match(await shared.locator('.primary').getAttribute('href'),/releases\/download\/v1\.0\.302\/app-release\.apk$/);
+      assert.ok(await shared.locator('.primary').isVisible());
+      assert.equal(await shared.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await shared.screenshot({path:'marketing-shared-'+route+'-'+width+'.png'});
+      for(const invalid of ['?v='+id+'&v='+id,'?v=https://example.invalid','?v='+id+'%0A']){
+        await shared.goto(origin+'/'+route+'/'+invalid);
+        assert.match(await shared.locator('#message').innerText(),/invalid or incomplete/);
+        assert.equal(await shared.locator('#track-id').isVisible(),false);
+      }
     }
-    await browserPage.close();
+    assert.deepEqual(errors,[]);
+    await shared.close();
   }
-  for(const route of ['song','test-song']){
-    await page.goto(origin+'/'+route+'/?v='+id+'&v='+id);
-    assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
-    assert.match(page.url(),new RegExp('/'+route+'/'));
-    await page.goto(origin+'/'+route+'/?v=https://example.invalid');
-    assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
-  }
-  console.log('Actual Flutter browser player and shared-song route passed');
+  console.log('Android-only landing, exact shared tracks, safe invalid links, retired player passed');
   await page.close();
 } finally { await browser.close(); }

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, follow">
-  <meta name="description" content="Open the exact shared track in SoulStream.">
-  <title>Opening SoulStream</title>
+  <meta name="description" content="A track shared with you on SoulStream.">
+  <title>Shared track · SoulStream</title>
   <link rel="icon" type="image/svg+xml" href="../brand-icon.svg">
   <link rel="stylesheet" href="../song/song.css">
 </head>
@@ -14,9 +14,18 @@
   <main>
     <a class="brand" href="../"><img src="../brand-icon.svg" alt="" width="42" height="42"> SoulStream</a>
     <div class="card">
-      <h1>Opening SoulStream…</h1>
-      <p id="message" role="status">Opening the exact shared track.</p>
-      <noscript><p>Enable JavaScript to open the shared track in the browser.</p></noscript>
+      <div class="art" aria-hidden="true"><img src="../brand-icon.svg" alt="" width="88" height="88"></div>
+      <p class="eyebrow">SHARED WITH YOU</p>
+      <h1 id="title">Shared track</h1>
+      <p id="artist" hidden></p>
+      <p id="track-id" class="note" hidden></p>
+      <p id="message" role="status">Load this link to view its shared track details.</p>
+      <div class="actions">
+        <a class="primary" href="https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk">Download SoulStream for Android ↓</a>
+        <a class="secondary" href="../">Explore SoulStream</a>
+      </div>
+      <p class="note">Shared track links require a compatible version of SoulStream.</p>
+      <noscript><p>Enable JavaScript to view the shared track details.</p></noscript>
     </div>
   </main>
   <script src="../song/song.js" type="module"></script>

@@ -14,62 +14,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
-      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Guard website branch and check Flutter materialization
-        id: materialize
+      - name: Guard website branch
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'Sunny121-099/SoulStream'
           test "$GITHUB_REF" = 'refs/heads/website/soulstream-pages'
-          if [[ -s docs/player/main.dart.js ]]; then
-            echo 'needed=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'needed=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Verify exact reviewed build and browser test run
-        if: steps.materialize.outputs.needed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api 'repos/Sunny121-099/SoulStream/actions/artifacts/17538338716' > "$RUNNER_TEMP/player-artifact.json"
-          jq -e '.name == "SoulStream-Flutter-web-review" and .expired == false and .digest == "sha256:cbee53456971e34b139d872d30b7ccb6e40aeca632dcb58beb51dc735af904ce" and .workflow_run.id == 51038275821 and .workflow_run.head_sha == "29669df4df4ddcc03d8e6655115b7c0e689911c9"' "$RUNNER_TEMP/player-artifact.json" >/dev/null
-          gh api 'repos/Sunny121-099/SoulStream/actions/runs/51039452434' | jq -e '.head_sha == "a67d3ae33e1059cf01b83d99532aec5bddbe8af3" and .conclusion == "success"' >/dev/null
-      - uses: actions/download-artifact@v4
-        if: steps.materialize.outputs.needed == 'true'
-        with:
-          name: SoulStream-Flutter-web-review
-          path: .verified-flutter-player
-          run-id: 51038275821
-          github-token: ${{ github.token }}
-      - name: Replace only the public browser player
-        if: steps.materialize.outputs.needed == 'true'
-        run: |
-          set -euo pipefail
-          test -s .verified-flutter-player/main.dart.js
-          grep -F '<base href="/SoulStream/player/">' .verified-flutter-player/index.html
-          test -s .verified-flutter-player/assets/AssetManifest.bin
-          test -s .verified-flutter-player/assets/assets/soulstream_logo.svg
-          test -d .verified-flutter-player/canvaskit
-          test -z "$(find .verified-flutter-player -type l -print)"
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          bundle=Path('.verified-flutter-player/main.dart.js').read_text()
-          assert not re.search(r'AIza[A-Za-z0-9_-]{35}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|soulstream-analytics',bundle), 'Private credential marker unexpectedly present'
-          PY
-          rm -rf docs/player
-          mv .verified-flutter-player docs/player
-          git diff --exit-code -- docs ':!docs/player'
+          test ! -e docs/player/main.dart.js
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright
       - run: npx playwright install --with-deps chromium
-      - name: Verify landing, responsive layout and real Flutter shared-song routes
+      - name: Verify landing, responsive layout and Android shared-song routes
         run: |
           mkdir -p /tmp/pages-site
           ln -s "$PWD/docs" /tmp/pages-site/SoulStream
@@ -78,17 +37,6 @@ jobs:
           trap 'kill "$server" || true' EXIT
           for i in {1..20}; do curl --fail --silent http://127.0.0.1:8080/SoulStream/ > /dev/null && break || sleep 1; done
           node .github/scripts/website_pages_smoke.mjs
-      - name: Persist only verified generated browser player on website branch
-        if: steps.materialize.outputs.needed == 'true'
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = 'refs/heads/website/soulstream-pages'
-          git add -A -- docs/player
-          git diff --cached --name-only | grep -v '^docs/player/' && exit 1 || true
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Materialize verified actual Flutter web player only'
-          git push origin HEAD:refs/heads/website/soulstream-pages
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -111,6 +59,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/configure-pages@v5
-      - name: Deploy verified website with actual Flutter player
+      - name: Deploy verified Android website
         id: deployment
         uses: actions/deploy-pages@v4
