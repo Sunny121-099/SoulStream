@@ -1,0 +1,28 @@
+name: Verify browser player
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/web-player-305']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 --directory docs &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..20}; do curl --fail --silent http://127.0.0.1:8080/player/ > /dev/null && break || sleep 1; done
+          node tool/web_player_smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-preview-evidence
+          path: web-player-*.png
