@@ -110,9 +110,15 @@ try {
   assert(frame, 'The actual official YouTube iframe must mount for the selected video');
   const button = frame.getByRole('button', { name: 'Play', exact: true }).first();
   let playback = 'not confirmed (provider/network may block embed)';
-  if (await button.isVisible().catch(() => false)) {
-    await button.click({ timeout: 3000 }).catch(() => {});
-    await share.waitForTimeout(5000);
+  {
+    if (await button.isVisible().catch(() => false)) {
+      await button.click({ timeout: 3000 }).catch(() => {});
+    } else {
+      // Screenshot and official iframe both confirmed this visible Play button.
+      await share.mouse.click(683,349);
+    }
+    await share.waitForTimeout(8000);
+    await share.screenshot({ path: 'build/web-smoke/official-embed-after-play.png' });
     const video = frame.locator('video').first();
     if (await video.count()) {
       const state = await video.evaluate(v => ({ currentTime: v.currentTime, paused: v.paused })).catch(() => null);
@@ -144,11 +150,22 @@ try {
   await mock.waitForSelector('flutter-view',{timeout:60000});
   await mock.locator('flt-semantics-placeholder').first().evaluate(el => el.click()).catch(() => {});
   await mock.waitForTimeout(3000);
+  await mock.screenshot({ path: 'build/web-smoke/mock-home.png' });
+  console.log('Mock browser key seeded:', await mock.evaluate(() => localStorage.getItem('flutter.youtube_data_api_key') !== null));
+  console.log('Mock initial official requests:', officialRequests);
   await mock.mouse.click(1135,25);
-  await mock.waitForTimeout(500);
+  await mock.waitForTimeout(1000);
+  await mock.mouse.click(420,84);
+  await mock.keyboard.press('Control+A');
   await mock.keyboard.type('Mock verified search');
   await mock.keyboard.press('Enter');
-  await mock.waitForFunction(() => document.body.innerHTML.includes('Mock verified catalog track'), undefined, {timeout:20000});
+  try {
+    await mock.waitForFunction(() => document.body.innerHTML.includes('Mock verified catalog track'), undefined, {timeout:20000});
+  } finally {
+    console.log('Mock observed calls:', officialRequests);
+    console.log('Mock semantics:', await mock.locator('[aria-label]').evaluateAll(es => es.map(e => e.getAttribute('aria-label'))));
+    await mock.screenshot({ path: 'build/web-smoke/mock-search-observed.png' });
+  }
   assert(officialRequests > 0, 'Documented YouTube search endpoint was intercepted');
   console.log('Mock official Data API requests:', officialRequests);
   await mock.screenshot({ path: 'build/web-smoke/mock-official-search.png' });

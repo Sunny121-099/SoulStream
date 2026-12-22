@@ -633,7 +633,7 @@ class YouTubeApiService {
       final key = await loadApiKey();
       if (key.isEmpty) return const YouTubeSearchResult(error:
           'Connect a restricted YouTube Data API key in Settings to search by name, or paste a YouTube video link.');
-      return searchMusicVideos(query: query, apiKey: key);
+      return searchMusicVideos(query: query, apiKey: key, browserOnly: true);
     }
     try {
       final response = await searchYouTubeMusic(query);
@@ -1095,11 +1095,13 @@ class YouTubeApiService {
     required String query,
     required String apiKey,
     String backendUrl = '',
+    bool browserOnly = false,
   }) async {
+    final browser = kIsWeb || browserOnly;
     query = query.trim();
     if (query.isEmpty) return const YouTubeSearchResult();
 
-    final normalizedBackend = kIsWeb ? '' : _normalizeBaseUrl(backendUrl);
+    final normalizedBackend = browser ? '' : _normalizeBaseUrl(backendUrl);
     if (normalizedBackend.isNotEmpty) {
       final backendResult = await _searchViaBackend(query, normalizedBackend);
       if (backendResult.items.isNotEmpty || apiKey.trim().isEmpty) {
@@ -1109,7 +1111,7 @@ class YouTubeApiService {
 
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
-      if (kIsWeb) return const YouTubeSearchResult(error: 'YouTube Data API key required.');
+      if (browser) return const YouTubeSearchResult(error: 'YouTube Data API key required.');
       final youtube = YoutubeExplode();
       try {
         final videos = await youtube.search
@@ -1140,8 +1142,8 @@ class YouTubeApiService {
         'part': 'snippet',
         'type': 'video',
         'videoCategoryId': '10',
-        if (kIsWeb) 'videoEmbeddable': 'true',
-        if (kIsWeb) 'videoSyndicated': 'true',
+        if (browser) 'videoEmbeddable': 'true',
+        if (browser) 'videoSyndicated': 'true',
         'maxResults': '20',
         'q': query.trim(),
         'key': trimmedKey,
@@ -1152,7 +1154,7 @@ class YouTubeApiService {
 
       if (resp.statusCode != 200) {
         final err = body is Map ? body['error'] : null;
-        final apiMsg = !kIsWeb && err is Map ? err['message']?.toString() : null;
+        final apiMsg = !browser && err is Map ? err['message']?.toString() : null;
         return YouTubeSearchResult(
           error: apiMsg ?? 'YouTube Data API error (${resp.statusCode}).',
         );
