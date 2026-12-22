@@ -37,11 +37,41 @@ class DownloadService extends ChangeNotifier {
   final Map<String, Song> _downloads = {};
   final _coverReads = <String, Future<Uint8List?>>{};
   final Map<String, double?> _inProgress = {};
+  final Map<String, int> _downloadBytes = {};
+  final Map<String, int> _downloadRate = {};
+  final Set<String> _saving = {};
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   List<Song> get active => List.unmodifiable(_activeSongs.values);
   final Map<String, Song> _activeSongs = {};
   double? progress(Song song) => _inProgress[song.id];
+  String downloadStatus(Song song) {
+    if (_saving.contains(song.id)) return 'Saving…';
+    final fraction = progress(song);
+    if (fraction != null) return 'Downloading ${(fraction * 100).floor()}%';
+    final bytes = _downloadBytes[song.id] ?? 0;
+    if (bytes >= 1024 * 1024) {
+      return 'Downloading ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+    }
+    if (bytes >= 1024) return 'Downloading ${bytes ~/ 1024} KiB';
+    if (bytes > 0) return 'Downloading $bytes B';
+    return 'Preparing…';
+  }
+
+  String? downloadRateLabel(Song song) {
+    final rate = _downloadRate[song.id];
+    if (rate == null || _saving.contains(song.id)) return null;
+    if (rate >= 1024 * 1024) return '${(rate / (1024 * 1024)).toStringAsFixed(1)} MiB/s';
+    return '${(rate / 1024).toStringAsFixed(1)} KiB/s';
+  }
+
+  void _resetTransferProgress(Song song) {
+    _inProgress[song.id] = null;
+    _downloadBytes.remove(song.id);
+    _downloadRate.remove(song.id);
+    _saving.remove(song.id);
+    notifyListeners();
+  }
 
   static const _extensions = {
     'audio/mpeg': 'mp3',
@@ -307,15 +337,13 @@ class DownloadService extends ChangeNotifier {
     if (!supported || !song.isYouTubeMusic || !AiCatalogPolicy.allowsSong(song)) {
       return false;
     }
-    final sources = AudioSources.instance;
-    await sources.ready;
     return _download(song, (dir) async {
+      final sources = AudioSources.instance;
+      await sources.ready;
       final quality = sources.downloadQuality;
       await for (final audio in sources.candidates(song, quality,
           lookupBudget: const Duration(seconds: 6))) {
         if (!_canDownloadUri(audio.uri)) continue;
-        _inProgress[song.id] = null;
-        notifyListeners();
         if (await _saveAudio(song, audio.uri, dir, provider: audio)) {
           return true;
         }
@@ -373,14 +401,13 @@ class DownloadService extends ChangeNotifier {
 
   Future<bool> _download(
       Song song, Future<bool> Function(String) transfer) async {
-    await _ready;
     if (isDownloading(song) || isDownloaded(song)) return false;
-    if (_wifiOnly && !await isOnWifi()) return false;
-
     _inProgress[song.id] = null;
     _activeSongs[song.id] = song;
     notifyListeners();
     try {
+      await _ready;
+      if (isDownloaded(song) || (_wifiOnly && !await isOnWifi())) return false;
       final dir = await _channel.invokeMethod<String>('getDownloadsDir');
       final saved = dir != null && dir.isNotEmpty && await transfer(dir);
       if (!saved) Diagnostics.record(DiagnosticEvent.download);
@@ -390,6 +417,9 @@ class DownloadService extends ChangeNotifier {
       return false;
     } finally {
       _inProgress.remove(song.id);
+      _downloadBytes.remove(song.id);
+      _downloadRate.remove(song.id);
+      _saving.remove(song.id);
       _activeSongs.remove(song.id);
       notifyListeners();
     }
@@ -397,6 +427,7 @@ class DownloadService extends ChangeNotifier {
 
   Future<bool> _saveAudio(Song song, Uri uri, String dirPath,
       {ProviderAudio? provider, http.StreamedResponse? media}) async {
+    _resetTransferProgress(song);
     final client = http.Client();
     File? partial;
     try {
@@ -442,18 +473,37 @@ class DownloadService extends ChangeNotifier {
       final output = await partial.open(mode: FileMode.write);
       var total = 0;
       try {
-        var nextUpdate = 0;
+        final pending = BytesBuilder(copy: false);
+        final updates = Stopwatch()..start();
+        final transferClock = Stopwatch()..start();
+        if (length != null && length > 0) {
+          _inProgress[song.id] = 0;
+          notifyListeners();
+        }
         await for (final bytes
             in response.stream.timeout(const Duration(seconds: 25))) {
           total += bytes.length;
-          if (total > maximumBytes) return false;
-          await output.writeFrom(bytes);
-          if (length != null && length > 0 && total >= nextUpdate) {
-            _inProgress[song.id] = (total / length).clamp(0, 1);
-            nextUpdate = total + 262144;
+          if (total > maximumBytes ||
+              (length != null && total > length)) return false;
+          pending.add(bytes);
+          if (pending.length >= 128 * 1024) {
+            await output.writeFrom(pending.takeBytes());
+          }
+          if ((_downloadBytes[song.id] ?? 0) == 0 ||
+              updates.elapsedMilliseconds >= 250) {
+            _downloadBytes[song.id] = total;
+            if (transferClock.elapsedMilliseconds >= 250) {
+              _downloadRate[song.id] =
+                  (total * 1000 / transferClock.elapsedMilliseconds).round();
+            }
+            if (length != null && length > 0) {
+              _inProgress[song.id] = (total / length).clamp(0.0, 1.0);
+            }
+            updates.reset();
             notifyListeners();
           }
         }
+        if (pending.isNotEmpty) await output.writeFrom(pending.takeBytes());
       } finally {
         await output.close();
       }
@@ -468,6 +518,10 @@ class DownloadService extends ChangeNotifier {
           await sample.close();
         }
       }
+      _downloadBytes[song.id] = total;
+      _saving.add(song.id);
+      _inProgress[song.id] = null;
+      notifyListeners();
       await partial.rename(filePath);
 
       final staged = Song(
