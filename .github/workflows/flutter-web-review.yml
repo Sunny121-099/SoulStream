@@ -28,6 +28,11 @@ jobs:
           flutter build web --release --base-href /SoulStream/player/
           test -s build/web/main.dart.js
           grep -F '<base href="/SoulStream/player/">' build/web/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-Flutter-web-review
+          path: build/web/
+          if-no-files-found: error
       - name: Smoke actual built Flutter app on Chromium
         run: |
           npm install --no-save playwright
@@ -44,8 +49,3 @@ jobs:
           name: Flutter-web-smoke-evidence
           path: build/web-smoke/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SoulStream-Flutter-web-review
-          path: build/web/
-          if-no-files-found: error

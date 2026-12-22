@@ -36,7 +36,13 @@ try {
   await page.goto('http://127.0.0.1:8766/SoulStream/player/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('flutter-view', { timeout: 60000 });
   const semantics = page.locator('flt-semantics-placeholder').first();
-  if (await semantics.count()) await semantics.click({ force: true, timeout: 10000 });
+  if (await semantics.count()) {
+    await semantics.evaluate(el => el.click());
+    if (await semantics.count()) {
+      await semantics.focus();
+      await page.keyboard.press('Enter');
+    }
+  }
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'build/web-smoke/home.png' });
   await click('Search songs or artists');
