@@ -70,6 +70,41 @@ class PlayerManager extends ChangeNotifier {
   final DownloadService _downloadService = DownloadService();
   final _playbackCache = PlaybackCache.instance;
   Uri? _cachedSource;
+  String? _readySeekVariant;
+  bool _localSeekable = false;
+
+  bool get _entireTrackAvailable =>
+      _localSeekable ||
+      (_readySeekVariant != null && _playbackCache.limitMb > 0);
+
+  void _publishBuffered(Duration nativePosition) {
+    _buffered.value = _entireTrackAvailable && _duration > Duration.zero
+        ? _duration
+        : nativePosition;
+  }
+
+  void _cacheSettingsChanged() {
+    if (_playbackCache.limitMb == 0 && _readySeekVariant != null) {
+      _readySeekVariant = null;
+      if (_cachedSource == null) _playbackCache.keepInUse(null);
+    }
+    if (_hasLoadedTrack) _publishBuffered(_audioPlayer.bufferedPosition);
+  }
+
+  Future<void> _cacheForCurrentSeek(
+      Song song, String variant, ProviderAudio audio, int request) async {
+    await _playbackCache.remember(song, variant, audio);
+    if (request != _playbackRequest || !_hasLoadedTrack) return;
+    final cached = await _playbackCache.find(song, variant);
+    if (request != _playbackRequest || !_hasLoadedTrack ||
+        cached == null || _playbackCache.limitMb == 0) {
+      return;
+    }
+    // Keep the verified full recording available while the current stream plays.
+    _playbackCache.keepInUse(cached.uri);
+    _readySeekVariant = variant;
+    _publishBuffered(_audioPlayer.bufferedPosition);
+  }
   bool _downloadsReady = false;
   bool _audioSourcesReady = false;
   AudioQuality? _loadedStreamQuality;
@@ -366,6 +401,7 @@ class PlayerManager extends ChangeNotifier {
       unawaited(syncPlaybackEngine());
     });
     artwork.addListener(_artworkChanged);
+    _playbackCache.addListener(_cacheSettingsChanged);
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _bindActivePlayerListeners();
@@ -638,7 +674,7 @@ class PlayerManager extends ChangeNotifier {
     _playerListeners.add(
       player.bufferedPositionStream.listen((duration) {
         if (identical(player, _audioPlayer) && _hasLoadedTrack) {
-          _buffered.value = duration;
+          _publishBuffered(duration);
         }
       }),
     );
@@ -682,6 +718,7 @@ class PlayerManager extends ChangeNotifier {
         if (!identical(player, _audioPlayer)) return;
         if (dur != null && (_hasLoadedTrack || _isLoadingTrack)) {
           _duration = dur;
+          if (_hasLoadedTrack) _publishBuffered(player.bufferedPosition);
           notifyListeners();
         }
       }),
@@ -1830,6 +1867,7 @@ class PlayerManager extends ChangeNotifier {
     bool crossfadeIncoming = false,
     bool steppingBack = false,
     bool startPlaying = true,
+    String? seekCacheVariant,
   }) async {
     if (!AiCatalogPolicy.allowsSong(song)) return;
     if (queue != null && queue.any((item) => !AiCatalogPolicy.allowsSong(item))) {
@@ -1894,6 +1932,8 @@ class PlayerManager extends ChangeNotifier {
     _currentSong = song;
     _resumePosition = startPosition;
     _duration = song.duration;
+    _readySeekVariant = null;
+    _localSeekable = false;
     _buffered.value = Duration.zero;
     _position.value = startPosition ?? Duration.zero;
     streamBitrate = null;
@@ -1967,7 +2007,7 @@ class PlayerManager extends ChangeNotifier {
       final cached = variant == null || !PlaybackCache.supported
           ? null
           : await _loadCachedAudio(
-              song, variant, mediaItem, startPosition, request);
+              song, seekCacheVariant ?? variant, mediaItem, startPosition, request);
       if (request != _playbackRequest) return;
       ProviderAudio? selected = cached;
 
@@ -2101,8 +2141,10 @@ class PlayerManager extends ChangeNotifier {
       }
       if (request != _playbackRequest) return;
       _hasLoadedTrack = true;
+      _localSeekable = cached != null || localOverride != null ||
+          song.isAsset || song.isLocalDevice;
       artwork.recoverIfMissing(song);
-      _buffered.value = _audioPlayer.bufferedPosition;
+      _publishBuffered(_audioPlayer.bufferedPosition);
       _isLoadingTrack = false;
       _resumePosition = null;
       unawaited(_savePlayback(position: startPosition));
@@ -2112,7 +2154,7 @@ class PlayerManager extends ChangeNotifier {
           selected != null &&
           variant != null &&
           !_dataSaverMode) {
-        unawaited(_playbackCache.remember(song, variant, selected));
+        unawaited(_cacheForCurrentSeek(song, variant, selected, request));
       }
       if (!_recordedCurrentTrack) {
         _recordedCurrentTrack = true;
@@ -2428,6 +2470,14 @@ class PlayerManager extends ChangeNotifier {
     if (position.isNegative) position = Duration.zero;
     if (_duration > Duration.zero && position > _duration) position = _duration;
     if (_hasLoadedTrack) {
+      final readyVariant = _readySeekVariant;
+      if (readyVariant != null && _playbackCache.limitMb > 0) {
+        // Switch on an explicit seek, not during uninterrupted playback.
+        await _playSong(_currentSong!, queue: _queue, startAt: position,
+            reuseCurrent: true, startPlaying: _playWhenReady,
+            seekCacheVariant: readyVariant);
+        return;
+      }
       await _audioPlayer.seek(position);
       if (request == _playbackRequest) _position.value = _audioPlayer.position;
     } else {
@@ -2458,6 +2508,8 @@ class PlayerManager extends ChangeNotifier {
     _isLoadingTrack = false;
     _requestedYouTubeSong = null;
     _resumePosition = keepSelection ? position : null;
+    _readySeekVariant = null;
+    _localSeekable = false;
     _buffered.value = Duration.zero;
     _position.value = keepSelection ? position : Duration.zero;
     if (!keepSelection) {
@@ -2539,6 +2591,7 @@ class PlayerManager extends ChangeNotifier {
     _lyricsRequest++;
     _lyricsService.cancel();
     _outputRefresh?.cancel();
+    _playbackCache.removeListener(_cacheSettingsChanged);
     artwork.dispose();
     lossless.dispose();
     _playbackLifecycle.dispose();
