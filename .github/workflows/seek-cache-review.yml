@@ -1,0 +1,19 @@
+name: Verify active cache seeks
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/seek-cache-305']
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test
+      - run: flutter test --no-pub test/playback_cache_test.dart test/player_and_transitions_test.dart
