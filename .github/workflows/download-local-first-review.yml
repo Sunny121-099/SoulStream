@@ -1,0 +1,19 @@
+name: Offline identity review
+permissions:
+  contents: read
+on:
+  push:
+    branches: [ 'verify/download-local-first-305' ]
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib/models/song.dart lib/services/download_service.dart lib/services/player_manager.dart test/download_service_test.dart test/player_and_transitions_test.dart
+      - run: flutter test --no-pub test/download_service_test.dart test/player_and_transitions_test.dart
