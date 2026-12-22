@@ -147,8 +147,18 @@ jobs:
           fi
           test "$home" = true
           # Only synthetic IDs; no network or playback required.
+          # Some Android emulator images have no telephony service; airplane
+          # mode is the portable radio-isolation command. Verify it actually
+          # took effect rather than ignoring the failed shell command.
+          adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
-          adb shell svc data disable
+          for i in {1..5}; do
+            if [[ "$(adb shell settings get global airplane_mode_on | tr -d '\r')" == 1 &&
+                  "$(adb shell settings get global wifi_on | tr -d '\r')" == 0 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          test "$(adb shell settings get global wifi_on | tr -d '\r')" = 0
           wait_for_shared_song() {
             for i in {1..8}; do
               sleep 3
