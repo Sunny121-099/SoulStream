@@ -71,7 +71,23 @@ void main() {
               track('youtube', 'https://music.youtube.com/watch?v=test')),
           isFalse);
       expect(await downloads.downloadSong(errorPage), isFalse);
-      expect(await downloads.downloadSong(sample), isTrue);
+      final statuses = <String>[];
+      void listener() {
+        if (downloads.isDownloading(sample)) {
+          statuses.add(downloads.downloadStatus(sample));
+        }
+      }
+      downloads.addListener(listener);
+      final saving = downloads.downloadSong(sample);
+      expect(downloads.isDownloading(sample), isTrue);
+      expect(downloads.downloadStatus(sample), 'Preparing…');
+      expect(await downloads.downloadSong(sample), isFalse);
+      expect(await saving, isTrue);
+      downloads.removeListener(listener);
+      expect(statuses, containsAllInOrder([
+        'Preparing…', 'Downloading 0%', 'Downloading 100%', 'Saving…'
+      ]));
+      expect(downloads.progress(sample), isNull);
       final savedPath = downloads.resolveLocalPath(sample)!;
       expect(savedPath, endsWith('.wav'));
       expect(await File(savedPath).readAsBytes(), bytes);
