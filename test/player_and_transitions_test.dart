@@ -178,6 +178,7 @@ void main() {
     offlineFixtures = List.generate(3, (i) => Song(
       id: 'download-fixture-$i',
       title: 'Offline fixture $i',
+      downloadVideoId: i == 1 ? 'Abcd1234EFg' : '',
       artist: '',
       album: '',
       imageUrl: '',
@@ -264,6 +265,32 @@ void main() {
     expect(lastLoadUri?.scheme, 'file');
     await player.stopPlayback();
     await PlaybackCache.instance.setLimitMb(0);
+  });
+
+  test('Online selection of downloaded video loads local file immediately', () async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    player.setAutoPlayMix(false);
+    final saved = offlineFixtures[1];
+    final online = Song.fromJson({
+      ...saved.toJson(),
+      'id': 'different-home-card',
+      'downloadVideoId': '',
+      'youtubeVideoId': 'Abcd1234EFg',
+      'audioUrl': 'https://music.youtube.com/watch?v=Abcd1234EFg',
+    });
+    try {
+      final loads = mediaLoads;
+      await player.playSong(online);
+      expect(player.currentSong?.id, online.id);
+      expect(lastLoadUri?.scheme, 'file');
+      expect(lastLoadUri?.toFilePath(), saved.audioUrl);
+      expect(player.streamSource, 'Downloaded Offline');
+      expect(mediaLoads, loads + 1);
+    } finally {
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    }
   });
 
   testWidgets('Downloads row starts at selection and preserves the offline queue',
