@@ -16,6 +16,8 @@ class Song {
   final String localCoverUri;
   final String localDetailsUri;
   final String localAudioFormat;
+  /// Exact source video identity for offline files; does not change playback type.
+  final String downloadVideoId;
 
   const Song({
     required this.id,
@@ -34,6 +36,7 @@ class Song {
     this.localCoverUri = '',
     this.localDetailsUri = '',
     this.localAudioFormat = '',
+    this.downloadVideoId = '',
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
@@ -74,6 +77,7 @@ class Song {
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
         'youtubeVideoId': youtubeVideoId,
+        if (downloadVideoId.isNotEmpty) 'downloadVideoId': downloadVideoId,
         if (localCoverUri.isNotEmpty) 'localCoverUri': localCoverUri,
         if (localDetailsUri.isNotEmpty) 'localDetailsUri': localDetailsUri,
         if (localAudioFormat.isNotEmpty) 'localAudioFormat': localAudioFormat,
@@ -97,5 +101,6 @@ class Song {
         localCoverUri: (json['localCoverUri'] ?? '').toString(),
         localDetailsUri: (json['localDetailsUri'] ?? '').toString(),
         localAudioFormat: (json['localAudioFormat'] ?? '').toString(),
+        downloadVideoId: (json['downloadVideoId'] ?? '').toString(),
       );
 }
