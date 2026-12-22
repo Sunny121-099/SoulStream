@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -349,6 +350,7 @@ class DownloadService extends ChangeNotifier {
         }
       }
       final lowQuality = quality == AudioQuality.low;
+      _resetTransferProgress(song);
       if (await _saveDirectMusic(song, dir, lowQuality: lowQuality)) {
         return true;
       }
@@ -484,7 +486,9 @@ class DownloadService extends ChangeNotifier {
             in response.stream.timeout(const Duration(seconds: 25))) {
           total += bytes.length;
           if (total > maximumBytes ||
-              (length != null && total > length)) return false;
+              (length != null && total > length)) {
+            return false;
+          }
           pending.add(bytes);
           if (pending.length >= 128 * 1024) {
             await output.writeFrom(pending.takeBytes());
