@@ -652,9 +652,11 @@ class _MiniBarContent extends StatelessWidget {
                 ).createShader(bounds),
                 blendMode: BlendMode.dstIn,
                 child: Text(
-                  song.artist.isNotEmpty
-                      ? '${song.title} • ${song.artist}'
-                      : song.title,
+                  DownloadService().isDownloading(song)
+                      ? '${DownloadService().downloadStatus(song)} • ${song.title}'
+                      : song.artist.isNotEmpty
+                          ? '${song.title} • ${song.artist}'
+                          : song.title,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.clip,
