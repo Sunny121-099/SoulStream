@@ -41,9 +41,18 @@ class DownloadsScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.downloading),
                   title: Text(song.title),
-                  subtitle: LinearProgressIndicator(
-                    value: service.progress(song),
-                    semanticsLabel: 'Download progress',
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text([service.downloadStatus(song),
+                        if (service.downloadRateLabel(song) case final rate?) rate,
+                      ].join(' · ')),
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(
+                        value: service.progress(song),
+                        semanticsLabel: 'Download progress',
+                      ),
+                    ],
                   ),
                 ),
               for (final song in songs)
