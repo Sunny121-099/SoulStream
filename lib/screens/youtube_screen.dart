@@ -105,6 +105,11 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   CatalogKind? _directory;
   List<CatalogEntry> _entries = [];
   Timer? _searchDebounce;
+  final _songSearchReuse = ExactSearchReuse<YouTubeSearchResult>();
+
+  Future<YouTubeSearchResult> _lookupSongs(String query) =>
+      _songSearchReuse.load(query, () => _apiService.searchCatalog(query),
+          reusable: (result) => result.items.isNotEmpty && result.error == null);
 
   Future<void> _loadEntries(String query, int version) async {
     final kind = _directory;
@@ -155,6 +160,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   void _chooseMode(SoulSearchMode mode, [CatalogKind? kind]) {
     if (mode == _searchMode && kind == _directory) return;
     _searchDebounce?.cancel();
+    _songSearchReuse.clear();
     _searchVersion++;
     setState(() {
       _searchMode = mode;
@@ -274,6 +280,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     final input = raw.trim();
     if (input.isEmpty) {
+      _songSearchReuse.clear();
       _resultQuery = '';
       _searchVersion++;
       setState(() {
@@ -313,7 +320,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       }
       if (input.length > 1) unawaited(_loadEntries(input, version));
       publishSongSearch<YouTubeSearchResult, YouTubeSuggestionsResult>(
-        searchSongs: () => _apiService.searchCatalog(input),
+        searchSongs: () => _lookupSongs(input),
         searchSuggestions: () => _apiService.searchSuggestions(input),
         isCurrent: () => mounted && version == _searchVersion,
         onSongs: (result) {
@@ -344,12 +351,14 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
 
     final version = ++_searchVersion;
+    final retainExact = _directory == null && _searchMode == SoulSearchMode.song &&
+        _resultQuery == input && _results.isNotEmpty;
     setState(() {
       _isSearching = true;
-      _results = [];
+      if (!retainExact) _results = [];
       _trackSuggestions = [];
       _querySuggestions = [];
-      _entries = [];
+      if (!retainExact) _entries = [];
       _showSuggestions = false;
       _showLyrics = false;
       _hasSearchError = false;
@@ -373,12 +382,12 @@ class YouTubeScreenState extends State<YouTubeScreen> {
         ? input
         : await listening.musicSearchQuery(input, mode, artists);
     if (!mounted || version != _searchVersion) return;
-    var searchResult = await _apiService.searchCatalog(query);
+    var searchResult = await _lookupSongs(query);
     if (!direct && mode == SoulSearchMode.song && searchResult.items.isEmpty &&
         searchResult.error == null && mounted && version == _searchVersion) {
       final revised = await listening.musicSearchQuery(input, mode, artists);
       if (!mounted || version != _searchVersion) return;
-      if (revised != input) searchResult = await _apiService.searchCatalog(revised);
+      if (revised != input) searchResult = await _lookupSongs(revised);
     }
     if (!mounted || version != _searchVersion) return;
 
