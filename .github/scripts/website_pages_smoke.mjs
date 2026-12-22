@@ -17,6 +17,16 @@ try {
     for (const cta of await page.locator('.download-link').all()) assert.match(await cta.getAttribute('href'),/releases\/download\/v1\.0\.302\/app-release\.apk$/);
     const sticky=page.locator('.download-link.small');
     assert.ok(await hero.isVisible());
+    const ratios=await page.evaluate(()=>{
+      const rgb=s=>s.match(/[0-9.]+/g).slice(0,3).map(Number);
+      const luminance=c=>rgb(c).map(v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[0.2126,0.7152,0.0722][i],0);
+      const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)};
+      const b=getComputedStyle(document.querySelector('.hero .hero-download'));
+      const heading=getComputedStyle(document.querySelector('.player-copy h2'));
+      const section=getComputedStyle(document.querySelector('.player-section'));
+      return [ratio(b.color,b.backgroundColor),ratio(heading.color,section.backgroundColor)];
+    });
+    assert.ok(ratios.every(r=>r>=4.5),'text contrast too low: '+ratios);
     const initial=await hero.boundingBox();
     assert.ok(initial.y>=0 && initial.y+initial.height<=height,'hero APK link must be above fold');
     assert.ok(await sticky.isVisible());
