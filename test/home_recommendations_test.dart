@@ -7,6 +7,7 @@ import 'package:soulstream/models/song.dart';
 import 'package:soulstream/services/home_recommendations.dart';
 import 'package:soulstream/services/recommendation_filter.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
+import 'package:soulstream/services/weather_discovery.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
@@ -252,10 +253,11 @@ void main() {
 
   test('Home keeps the existing filters and rotates mood searches within budget', () {
     expect(HomeMood.values.map((m) => m.label), [
-      'Quick Picks', 'Romance', 'Feel good', 'Party', 'Energize', 'Commute',
+      'Quick Picks', 'Weather', 'Romance', 'Feel good', 'Party', 'Energize', 'Commute',
       'Focus', 'Workout', 'Chill', 'Sleep',
     ]);
-    for (final mood in HomeMood.values.skip(1)) {
+    expect(HomeMood.weather.searches(0, dataSaver: false), isEmpty);
+    for (final mood in HomeMood.values.skip(2)) {
       final normal = mood.searches(0, dataSaver: false);
       final refreshed = mood.searches(1, dataSaver: false);
       expect(normal, [mood.query, mood.alternate]);
@@ -304,6 +306,51 @@ void main() {
     await tester.pump();
     await tester.tap(chip);
   }
+
+  testWidgets('New artists uses visible music and Weather loads only on demand',
+      (tester) async {
+    final tracks = _songs(5);
+    final calls = <WeatherSound>[];
+    final rain = Completer<List<Song>>();
+    final played = <String>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: SizedBox(width: 340, child: SingleChildScrollView(
+        child: HomeRecommendations(
+          picks: tracks, refreshCount: 0,
+          unfamiliar: {tracks[1].id, tracks[3].id},
+          program: (scene: 'Rain', match: WeatherSound.window,
+              contrast: WeatherSound.movement),
+          loadWeather: (sound) {
+            calls.add(sound);
+            return sound == WeatherSound.window
+                ? rain.future : Future.value(_songs(2, 'Dance'));
+          },
+          loadMood: (_) async => [],
+          onPlay: (_, queue, title, origin) => played.addAll(queue.map((s) => s.id)),
+          onMore: (_) {},
+        ),
+      )),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New artists'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('quick_picks_play_all')));
+    expect(played, [tracks[1].id, tracks[3].id]);
+    expect(calls, isEmpty);
+    await select(tester, 'Weather');
+    await tester.pump();
+    expect(find.text('Rain · Acoustic soul'), findsOneWidget);
+    await tester.tap(find.text('Lift it'));
+    await tester.pumpAndSettle();
+    rain.complete(_songs(2, 'Acoustic'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dance 0'), findsOneWidget);
+    expect(find.text('Acoustic 0'), findsNothing);
+    await tester.tap(find.text('Match sky'));
+    await tester.pumpAndSettle();
+    expect(find.text('Acoustic 0'), findsOneWidget);
+    expect(calls, [WeatherSound.window, WeatherSound.movement]);
+  });
 
   for (final reduced in [false, true]) {
     testWidgets('One pill follows rapid taps with reduced motion $reduced', (tester) async {

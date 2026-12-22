@@ -19,6 +19,8 @@ import '../services/listening_context.dart';
 import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
 import '../services/weather_atmosphere.dart';
+import '../services/weather_discovery.dart';
+import '../services/session_discovery.dart' as discovery;
 import '../widgets/design_effects.dart';
 import '../widgets/cloudy_night.dart' show LakeSkyContinuation, lakeSceneSkyColors;
 import '../widgets/home_recommendations.dart';
@@ -401,12 +403,15 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   List<String> _recommendationArtists() {
     if (!_player.personalizedRecommendations) return const [];
     final scores = <String, int>{};
-    for (final song in _player.history.take(15).followedBy(_player.favorites)) {
+    void count(Song song, int weight) {
       final artist = song.artist.trim();
-      if (!song.isYouTubeMusic || artist.isEmpty || artist == 'YouTube Music') {
-        continue;
-      }
-      scores.update(artist, (score) => score + 1, ifAbsent: () => 1);
+      if (!song.isYouTubeMusic || artist.isEmpty || artist == 'YouTube Music') return;
+      scores.update(artist, (score) => score + weight, ifAbsent: () => weight);
+    }
+    for (final song in _player.favorites.take(80)) { count(song, 6); }
+    for (final song in _player.recentSearchPlays.take(6)) { count(song, 4); }
+    for (final song in _player.history.take(15)) {
+      count(song, _player.playCountFor(song).clamp(1, 3));
     }
     final artists = scores.keys.toList()
       ..sort((a, b) {
@@ -895,35 +900,49 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final hasLocalTaste = _hasLocalTaste;
     final artistSeeds = _artists;
     final rotation = rotationOverride ?? _refreshCount;
+    // Share radio responses between this refresh and Discover. Do not
+    // retain requests across accounts, manual refreshes or privacy changes.
+    final radios = <String, Future<List<YouTubeVideoItem>>>{};
+    Future<List<YouTubeVideoItem>> radio(YouTubeVideoItem seed) =>
+        radios.putIfAbsent(seed.videoId, () => boundedHomePart(
+          _catalog.fetchUpNextMix(seed.videoId,
+              fallbackQuery: '${seed.channelTitle} ${seed.title}'),
+          const <YouTubeVideoItem>[], optional: true,
+        ));
     final forgottenQuery = artistSeeds.isNotEmpty
         ? '${artistSeeds.last} classic hits'
         : 'evergreen Bollywood Hindi hits';
-    if (!signedIn) {
+    if (!signedIn || !personalized) {
       if (!hasLocalTaste) {
         final mixesFuture = boundedHomePart(
           _catalog.explorePlaylists('Song mixes', 'Hindi English Punjabi song mix'),
           const <YouTubePlaylist>[], optional: true,
         );
+        const guestSearches = [
+          ['Hindi indie acoustic songs', 'English pop singles', 'Punjabi folk pop'],
+          ['Hindi film songs', 'indie pop new artists', 'Punjabi dance songs'],
+          ['Indian indie singles', 'English acoustic songs', 'Bengali indie pop'],
+        ];
+        final queries = guestSearches[rotation % guestSearches.length];
         final searchResults = await Future.wait([
-          boundedHomePart(_catalog.searchCatalog('Hindi Bollywood top hits'), const YouTubeSearchResult()),
-          boundedHomePart(_catalog.searchCatalog('English pop top hits'), const YouTubeSearchResult()),
-          boundedHomePart(_catalog.searchCatalog('Punjabi top hits'), const YouTubeSearchResult()),
+          for (final query in queries)
+            boundedHomePart(_catalog.searchCatalog(query), const YouTubeSearchResult()),
           boundedHomePart(_catalog.searchCatalog(forgottenQuery), const YouTubeSearchResult()),
         ]);
         final songMixes = await mixesFuture;
         final hindiItems = RecommendationFilter.filterVideos(searchResults[0].items);
         final englishItems = RecommendationFilter.filterVideos(searchResults[1].items);
-        final punjabiItems = RecommendationFilter.filterVideos(searchResults[2].items);
+        final regionalItems = RecommendationFilter.filterVideos(searchResults[2].items);
         final forgottenItems = RecommendationFilter.filterVideos(searchResults[3].items);
         final maxLen = [
           hindiItems.length,
           englishItems.length,
-          punjabiItems.length,
+          regionalItems.length,
         ].reduce(max);
         final interleaved = <YouTubeVideoItem>[];
         final interleavedSeen = <String>{};
         for (var i = 0; i < maxLen; i++) {
-          for (final list in [hindiItems, englishItems, punjabiItems]) {
+          for (final list in [hindiItems, englishItems, regionalItems]) {
             if (i < list.length && interleavedSeen.add(list[i].videoId)) {
               interleaved.add(list[i]);
             }
@@ -949,10 +968,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         final loveSeeds = <YouTubeVideoItem>[
           if (hindiItems.isNotEmpty) hindiItems.first,
           if (englishItems.isNotEmpty) englishItems.first,
-          if (punjabiItems.isNotEmpty) punjabiItems.first,
+          if (regionalItems.isNotEmpty) regionalItems.first,
         ];
         final discover = await _weeklyDiscover(
-          'weekly_discover_starter_v2',
+          'weekly_discover_starter_v2', radio,
           loveSeeds,
           {...quickSeen},
         );
@@ -968,16 +987,15 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         );
       }
 
-      final localSeedSeen = <String>{};
-      final localSeeds = <YouTubeVideoItem>[
+      final localSeeds = distinctSeeds([
         for (final song in [
+          ..._player.recentSearchPlays.take(1),
+          ..._player.favorites.take(8),
           ..._player.mostPlayedLovedSongs,
-          ..._player.favorites,
           ..._player.history,
         ])
-          if (song.isYouTubeMusic && localSeedSeen.add(song.youtubeVideoId))
-            YouTubeVideoItem.fromSong(song),
-      ].where(RecommendationFilter.isEligibleVideo).toList();
+          if (song.isYouTubeMusic) YouTubeVideoItem.fromSong(song),
+      ], 3);
       final mixesFuture = boundedHomePart(
         _catalog.explorePlaylists(
           'Song mixes',
@@ -987,16 +1005,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         ),
         const <YouTubePlaylist>[], optional: true,
       );
-      final upNextFuture = Future.wait(
-        localSeeds.take(2).map(
-              (seed) => boundedHomePart(
-                _catalog.fetchUpNextMix(
-                  seed.videoId, fallbackQuery: '${seed.channelTitle} ${seed.title}',
-                ),
-                const <YouTubeVideoItem>[], optional: true,
-              ),
-            ),
-      );
+      final upNextFuture = Future.wait(localSeeds.take(_player.dataSaverMode ? 1 : 2).map(radio));
       final artistSearchFuture = boundedHomePart(
         _catalog.searchCatalog(artistSeeds.isNotEmpty
             ? '${artistSeeds.first} top songs'
@@ -1010,7 +1019,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       final songMixes = await mixesFuture;
 
       final relatedTracks = RecommendationFilter.filterVideos([
-        for (final list in upNextLists) ...list,
+        for (var i = 0; i < 20; i++)
+          for (final list in upNextLists)
+            if (i < list.length) list[i],
       ]);
       final artistSearchItems = RecommendationFilter.filterVideos(artistSearch.items);
       final forgottenSearchItems = RecommendationFilter.filterVideos(forgottenSearch.items);
@@ -1056,7 +1067,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       ].take(10).toList();
       final heard = _player.history.map((song) => song.youtubeVideoId);
       final discover = await _weeklyDiscover(
-        'weekly_discover_local_$personalized',
+        'weekly_discover_local_$personalized', radio,
         localSeeds,
         {...quickSeen, ...heard},
       );
@@ -1172,7 +1183,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       ...trendingForYou.take(2),
     ]);
     final discover = await _weeklyDiscover(
-      'weekly_discover_${signedIn}_$personalized',
+      'weekly_discover_${signedIn}_$personalized', radio,
       loveSeeds,
       {...quickSeen, ...heard},
     );
@@ -1203,6 +1214,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
 
   Future<List<_DiscoverPick>> _weeklyDiscover(
     String key,
+    Future<List<YouTubeVideoItem>> Function(YouTubeVideoItem) radio,
     List<YouTubeVideoItem> seeds,
     Set<String> excluded,
   ) async {
@@ -1233,24 +1245,14 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       previous = [];
     }
 
-    final discoverSeedSeen = <String>{};
-    final chosenSeeds = RecommendationFilter.filterVideos(seeds)
-        .where((seed) => discoverSeedSeen.add(seed.videoId))
-        .take(3)
-        .toList();
+    final chosenSeeds = distinctSeeds(seeds, _player.dataSaverMode ? 1 : 3);
     final discoverSeen = {
       ...excluded,
       for (final pick in previous) pick.track.videoId,
     };
     final discover = <_DiscoverPick>[];
     if (chosenSeeds.isNotEmpty) {
-      final similarLists = await Future.wait(
-        chosenSeeds.map((seed) => boundedHomePart(
-          _catalog.fetchUpNextMix(seed.videoId,
-              fallbackQuery: '${seed.channelTitle} ${seed.title}'),
-          const <YouTubeVideoItem>[], optional: true,
-        )),
-      );
+      final similarLists = await Future.wait(chosenSeeds.map(radio));
       for (var s = 0; s < chosenSeeds.length; s++) {
         final seed = chosenSeeds[s];
         final list = RecommendationFilter.filterVideos(similarLists[s]);
@@ -1342,6 +1344,10 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                   ? _applyPendingRecommendations : null,
                               onDismissPending: _dismissPendingRecommendations,
                               loadMood: _loadMood,
+                              program: weatherProgram(weather.conditions,
+                                  hour: clock.hour, day: report?.isDaytimeAt(clock) ?? atmosphere.isDaytime(instant)),
+                              loadWeather: _loadWeather,
+                              unfamiliar: _unfamiliar,
                               onPlay: (song, queue, title, origin) => _player.playSong(
                                 song, queue: queue, queueTitle: title, origin: origin,
                               ),
@@ -1420,6 +1426,8 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     );
   }
 
+  Set<String> _unfamiliar = const {};
+
   List<Song> _rank(
     List<List<YouTubeVideoItem>> sources, {
     HomeMood mood = HomeMood.picks,
@@ -1433,18 +1441,26 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       ],
     };
     return homeRecommendations(
-      sources.map(RecommendationFilter.filterVideos).toList(),
+      sources,
+      evidence: _personalized ? HomeEvidence(
+        favorites: _player.favorites,
+        searches: _player.recentSearchPlays,
+        history: _player.history,
+        related: _lastShelves?.discover.map((entry) => entry.track) ?? const [],
+        personalized: _lastShelves?.personal ?? const [],
+      ) : null,
       preferredArtists: artists,
-      recentSongs: _personalized
-          ? _player.history.where((song) => song.isYouTubeMusic).take(12)
-          : const [],
+      recentSongs: _personalized ? [
+        ..._player.history.where((song) => song.isYouTubeMusic).take(36),
+        ...?_lastShelves?.accountTaste.map((item) => item.toSong()),
+      ] : const [],
       previousPicks: _previousPicks[mood] ?? const [],
       rotation: _refreshCount,
     );
   }
 
   List<Song> _rankQuickPicks(_HomeShelves shelves, YouTubeHomeShelf? context) {
-    return _rank([
+    final ranked = _rank([
       shelves.quickPicks,
       if (context case final shelf?) shelf.items,
       if (_personalized) shelves.personal,
@@ -1453,6 +1469,22 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       shelves.forgottenFavorites,
       for (final shelf in shelves.ytmHome.take(3)) shelf.items,
     ]);
+    final familiar = <String>{
+      if (_personalized) ...[
+        for (final s in _player.favorites.followedBy(_player.history))
+          ...discovery.credits(s.artist),
+        for (final item in shelves.accountTaste) ...discovery.credits(item.channelTitle),
+        if (_listeningContext.enabled)
+          for (final artist in _listeningContext.preferredArtists) ...discovery.credits(artist),
+      ],
+    };
+    _unfamiliar = {
+      if (familiar.isNotEmpty)
+        for (final song in ranked)
+          if (discovery.credits(song.artist).isNotEmpty &&
+              !discovery.credits(song.artist).any(familiar.contains)) song.id,
+    };
+    return ranked;
   }
 
   List<Song> _quickPicks(_HomeShelves shelves) {
@@ -1466,6 +1498,23 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     return ranked;
   }
 
+  Future<List<Song>> _loadWeather(WeatherSound sound) async {
+    final epoch = _visibleFeedEpoch;
+    final session = _seenAccountSession;
+    final personalized = _personalized;
+    final matches = sound.complement(_visibleQuickPicks ?? const []);
+    final result = await boundedHomePart(_catalog.searchCatalog(sound.query),
+        const YouTubeSearchResult(), budget: const Duration(milliseconds: 2400));
+    if (!mounted || session != _seenAccountSession || personalized != _personalized ||
+        epoch != _visibleFeedEpoch) return const [];
+    final songs = _rank([
+      result.items,
+      matches.map(YouTubeVideoItem.fromSong).toList(),
+    ], mood: HomeMood.weather);
+    return songs.where((song) => !AppPreferences.instance.hideVideosFromHome ||
+        !PlayerManager.isLikelyMusicVideo(song)).toList();
+  }
+
   Future<List<Song>> _loadMood(HomeMood mood) async {
     final epoch = _visibleFeedEpoch;
     final rotation = _refreshCount;
@@ -1473,7 +1522,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final personalized = _personalized;
     final results = await Future.wait([
       for (final query in mood.searches(rotation, dataSaver: _player.dataSaverMode))
-        _catalog.searchCatalog(query),
+        boundedHomePart(_catalog.searchCatalog(query), const YouTubeSearchResult(), optional: true),
     ]);
     if (!mounted || epoch != _visibleFeedEpoch ||
         signedIn != _signedIn || personalized != _personalized) {

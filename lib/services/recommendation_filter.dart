@@ -75,6 +75,7 @@ class RecommendationFilter {
   /// Fall back to the music catalog if a radio mix has no eligible new songs.
   static Future<List<YouTubeVideoItem>> autoPlayCandidates({
     Song? seed,
+    bool keepRadioOrder = false,
     required Future<List<YouTubeVideoItem>> Function() mix,
     required Future<List<YouTubeVideoItem>> Function() fallback,
     required bool Function(YouTubeVideoItem) isQueued,
@@ -104,7 +105,9 @@ class RecommendationFilter {
           if (catalogFallback && affinity == 0) continue;
           ranked.add((affinity * 2 + (seedLanguage != null && seedLanguage == language ? 1 : 0), index, item));
         }
-        ranked.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : b.$1.compareTo(a.$1));
+        if (!keepRadioOrder || catalogFallback) {
+          ranked.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : b.$1.compareTo(a.$1));
+        }
         return ranked.map((entry) => entry.$3).toList(growable: false);
       } catch (_) {
         return const [];

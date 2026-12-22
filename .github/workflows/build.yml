@@ -1,22 +1,23 @@
-name: Build and verify Galaxy A32 Preview
+name: Verify SoulStream discovery Preview
 permissions:
   contents: read
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/downloads-continuous-304' ]
+    branches: [ 'preview/session-discovery' ]
 jobs:
   preview:
-    if: github.ref == 'refs/heads/verify/downloads-continuous-304'
+    if: github.ref == 'refs/heads/preview/session-discovery'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       SOULSTREAM_PREVIEW: 'true'
-      APP_BASELINE: '018f48a03b9f48c6e8c2123478180d74d6f643a5'
+      APP_BASELINE: '47034a11bcf2991decce2cfd88cb4050e1f2b979'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify isolated build baseline
         run: |
           set -euo pipefail
@@ -40,30 +41,32 @@ jobs:
           # Live provider probe is outside this app-only Preview verification.
           mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
           test "${#files[@]}" -gt 0
-          flutter test --no-pub "${files[@]}"
+          flutter test --no-pub --reporter expanded "${files[@]}"
       - name: Build isolated Preview
         run: |
           set -euo pipefail
-          keystore="$RUNNER_TEMP/soulstream-a32-preview.p12"
+          keystore="$RUNNER_TEMP/soulstream-discovery-preview.p12"
           pass=$(openssl rand -hex 24)
-          alias=soulstream-a32-preview
+          alias=soulstream-discovery-preview
           keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass "$pass" \
             -keypass "$pass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 \
-            -dname 'CN=SoulStream A32 Preview, O=Preview CI'
+            -dname 'CN=SoulStream Discovery Preview, O=Preview CI'
           keytool -exportcert -keystore "$keystore" -storepass "$pass" -alias "$alias" \
             | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/expected-preview-sha256.txt"
+          echo "::add-mask::$pass"
+          trap 'rm -f "$keystore"' EXIT
           export SOULSTREAM_ANDROID_KEYSTORE_PATH="$keystore"
           export SOULSTREAM_ANDROID_KEYSTORE_PASSWORD="$pass"
           export SOULSTREAM_ANDROID_KEY_ALIAS="$alias"
           export SOULSTREAM_ANDROID_KEY_PASSWORD="$pass"
-          flutter build apk --release --build-name="1.0.303-a32.$GITHUB_RUN_NUMBER" \
+          flutter build apk --release --build-name="1.0.305-discovery.$GITHUB_RUN_NUMBER" \
             --build-number="$PREVIEW_VERSION_CODE" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true
           mkdir -p build/preview
-          cp build/app/outputs/flutter-apk/app-release.apk "build/preview/SoulStream-A32-Preview-$GITHUB_RUN_NUMBER.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "build/preview/SoulStream-Discovery-Preview-$GITHUB_RUN_NUMBER.apk"
       - name: Verify APK package, label, version and preview-only signer
         run: |
           set -euo pipefail
-          apk="build/preview/SoulStream-A32-Preview-$GITHUB_RUN_NUMBER.apk"
+          apk="build/preview/SoulStream-Discovery-Preview-$GITHUB_RUN_NUMBER.apk"
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -n "$tools"
           expected="com.soulstream.app.preview.b${PREVIEW_VERSION_CODE}a${GITHUB_RUN_ATTEMPT}"
@@ -78,15 +81,16 @@ jobs:
           [[ "$expected_cert" =~ ^[a-f0-9]{64}$ ]]
           test "$actual" = "$expected_cert"
           test "$actual" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
+          sha256sum "$apk"
           echo "Verified isolated package $package, build $PREVIEW_VERSION_CODE, runner-only preview signer $actual."
       - name: Upload signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-A32-Preview-APK
+          name: SoulStream-Discovery-Preview-APK
           path: build/preview/*.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Install and open Home on Android 13
+      - name: Open Home on Android 13 with 2 cores, 2 GiB RAM and 3G latency
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -95,16 +99,16 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           image='system-images;android-33;google_apis;x86_64'
           sdkmanager --install emulator "$image" >/dev/null
-          avdmanager create avd -n a32-preview -k "$image" -d pixel -p "$ANDROID_AVD_HOME/a32-preview.avd" --force
-          test -f "$ANDROID_AVD_HOME/a32-preview.avd/config.ini"
-          if [[ ! -s "$ANDROID_AVD_HOME/a32-preview.ini" ]]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s/a32-preview.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/a32-preview.ini"
+          avdmanager create avd -n discovery-preview -k "$image" -d pixel -p "$ANDROID_AVD_HOME/discovery-preview.avd" --force
+          test -f "$ANDROID_AVD_HOME/discovery-preview.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/discovery-preview.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/discovery-preview.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/discovery-preview.ini"
           fi
           if [[ ! -w /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd a32-preview -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd discovery-preview -cores 2 -memory 2048 -netdelay umts -netspeed umts -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
           for i in {1..60}; do
@@ -115,7 +119,7 @@ jobs:
             fi
             sleep 3
           done
-          apk="build/preview/SoulStream-A32-Preview-$GITHUB_RUN_NUMBER.apk"
+          apk="build/preview/SoulStream-Discovery-Preview-$GITHUB_RUN_NUMBER.apk"
           pkg="com.soulstream.app.preview.b${PREVIEW_VERSION_CODE}a${GITHUB_RUN_ATTEMPT}"
           adb install "$apk"
           adb shell pm path "$pkg" | grep '^package:'
@@ -137,7 +141,11 @@ jobs:
               fi
             fi
           done
-          adb exec-out screencap -p > build/preview-smoke/SoulStream-A32-Preview-Home.png
+          adb shell dumpsys meminfo "$pkg" > build/preview-smoke/Memory.txt
+          adb shell dumpsys gfxinfo "$pkg" > build/preview-smoke/Frames.txt
+          adb shell cat /proc/meminfo | head -2 || true
+          adb shell nproc || true
+          adb exec-out screencap -p > build/preview-smoke/SoulStream-Discovery-Preview-Home.png
           adb shell dumpsys activity activities > build/preview-smoke/Android-activities.txt
           grep -E 'topResumedActivity|mResumedActivity' build/preview-smoke/Android-activities.txt | grep -F "$pkg"
           if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $pkg,"; then
@@ -149,6 +157,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-A32-Preview-Smoke
+          name: SoulStream-Discovery-Preview-Smoke
           path: build/preview-smoke/
           if-no-files-found: ignore
