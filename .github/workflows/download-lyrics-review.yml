@@ -1,0 +1,19 @@
+name: Verify offline downloaded lyrics
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/download-lyrics-305']
+jobs:
+  lyrics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib/services/download_lyrics_store.dart lib/services/download_service.dart lib/services/player_manager.dart test/download_lyrics_store_test.dart
+      - run: flutter test --no-pub test/download_lyrics_store_test.dart test/download_service_test.dart
