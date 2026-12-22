@@ -307,6 +307,59 @@ void main() {
     }
   });
 
+  test('A completed current-track cache drives truthful seekable progress and local seeks', () async {
+    final player = PlayerManager();
+    final cache = PlaybackCache.instance;
+    final before = cache.limitMb;
+    const song = Song(
+      id: 'active-seek-cache', title: 'Active seek cache', artist: '',
+      album: '', imageUrl: '', audioUrl: 'https://example.test/seek-cache.mp3',
+      duration: Duration(seconds: 12),
+    );
+    final requests = <Uri>[];
+    final response = Completer<http.Response>();
+    await cache.setLimitMb(128);
+    try {
+      await http.runWithClient(() async {
+        await player.playSong(song, queue: const [song, queuedSong],
+            queueTitle: 'Seek fixture');
+        expect(lastLoadUri?.scheme, 'https');
+        expect(player.bufferedListenable.value, lessThan(song.duration));
+        response.complete(http.Response.bytes([0xff, 0xfb, 0x90, 0x64], 200,
+            headers: {'content-type': 'audio/mpeg'}));
+        for (var i = 0; i < 100 &&
+            player.bufferedListenable.value != song.duration; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(player.bufferedListenable.value, song.duration);
+        await player.pausePlayback();
+        await player.seek(const Duration(seconds: 8));
+        expect(lastLoadUri?.scheme, 'file');
+        expect(lastLoadPosition, const Duration(seconds: 8));
+        expect(player.isPlaying, isFalse);
+        expect(player.queue.map((s) => s.id), [song.id, queuedSong.id]);
+        expect(player.queueTitle, 'Seek fixture');
+        expect(player.bufferedListenable.value, song.duration);
+        await player.seek(const Duration(seconds: 2));
+        expect(player.bufferedListenable.value, song.duration);
+        expect(lastLoadUri?.scheme, 'file');
+      }, () => MockClient((request) async {
+        if (request.url == Uri.parse(song.audioUrl)) {
+          requests.add(request.url);
+          return response.future;
+        }
+        return http.Response('', 503);
+      }));
+      expect(requests, hasLength(1));
+    } finally {
+      if (!response.isCompleted) {
+        response.complete(http.Response('', 503));
+      }
+      await player.stopPlayback();
+      await cache.setLimitMb(before);
+    }
+  });
+
   test('Switching tracks and replaying uses complete cached audio offline',
       () async {
     final player = PlayerManager();
