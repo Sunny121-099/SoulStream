@@ -1,0 +1,97 @@
+name: Verify Song Share review
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/song-share-305']
+  workflow_dispatch:
+jobs:
+  share:
+    if: github.ref == 'refs/heads/verify/song-share-305'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scope guard
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 47034a11bcf2991decce2cfd88cb4050e1f2b979 HEAD
+          git diff --exit-code 47034a11bcf2991decce2cfd88cb4050e1f2b979 HEAD -- 'lib/screens/spotify*' 'lib/services/spotify*' '.github/workflows/pages.yml'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test test/song_share_web_test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - name: Targeted and deterministic Flutter tests
+        run: |
+          set -euo pipefail
+          flutter test --no-pub test/song_share_link_test.dart test/shared_song_screen_test.dart
+          mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
+          flutter test --no-pub "${files[@]}"
+      - name: Compile Android debug APK (test-only, not uploaded)
+        run: flutter build apk --debug
+      - name: Android 13 cold and warm URI smoke
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-33;google_apis;x86_64'
+          sdkmanager --install emulator "$image" >/dev/null
+          avdmanager create avd -n share-review -k "$image" -d pixel -p "$ANDROID_AVD_HOME/share-review.avd" --force
+          test -f "$ANDROID_AVD_HOME/share-review.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/share-review.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/share-review.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/share-review.ini"
+          fi
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd share-review -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || [[ $i == 60 ]]; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            sleep 3
+          done
+          pkg=com.soulstream.app
+          adb install build/app/outputs/flutter-apk/app-debug.apk
+          adb shell pm path "$pkg" | grep '^package:'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          # Deep link test does not play a track or require a live provider.
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb logcat -c
+          wait_for_shared_song() {
+            for i in {1..8}; do
+              sleep 3
+              if timeout 14 adb shell uiautomator dump /sdcard/share-ui.xml >/dev/null 2>&1; then
+                if adb shell cat /sdcard/share-ui.xml | grep -Fq 'Shared song'; then return 0; fi
+              fi
+            done
+            return 1
+          }
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -a android.intent.action.VIEW -d 'soulstream://song/?v=12345678901' -p "$pkg"
+          wait_for_shared_song
+          adb shell input keyevent KEYCODE_BACK
+          sleep 3
+          adb shell am start -W -a android.intent.action.VIEW -d 'soulstream://song/?v=00000000000' -p "$pkg"
+          wait_for_shared_song
+          if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $pkg,"; then exit 1; fi
+          echo 'Cold and warm native links opened Shared song on Android 13 (no playback initiated).'

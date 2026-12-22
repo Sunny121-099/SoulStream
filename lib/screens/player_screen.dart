@@ -20,6 +20,7 @@ import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
+import '../services/song_share_link.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/sweet_buttons.dart';
@@ -325,7 +326,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       case 'Like': if (player.isCurrentSong(song)) player.toggleFavorite(song);
       case 'Share':
-        final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
+        final text = SongShareLink.shareText(song);
         try {
           await playerChannel.invokeMethod<void>('shareTrack', {'text': text});
         } on MissingPluginException {

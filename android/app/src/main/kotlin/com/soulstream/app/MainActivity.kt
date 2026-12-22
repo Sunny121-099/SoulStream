@@ -44,6 +44,30 @@ import kotlin.math.log10
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
+    private var sharedTrackChannel: MethodChannel? = null
+    private var pendingSharedTrack: String? = null
+
+    private fun captureSharedTrack(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        if (!uri.isHierarchical || uri.userInfo != null || uri.fragment != null) return
+        val native = uri.scheme == "soulstream" && uri.host == "song" &&
+            uri.port == -1 && (uri.path.isNullOrEmpty() || uri.path == "/")
+        if (!native) return
+        val ids = uri.getQueryParameters("v")
+        if (ids.size != 1 || !ids.single().matches(Regex("^[A-Za-z0-9_-]{11}$"))) return
+        pendingSharedTrack = ids.single()
+        // Consume the external URI rather than re-opening on Activity recreation.
+        incoming.data = null
+        sharedTrackChannel?.invokeMethod("sharedTrackPending", null)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedTrack(intent)
+    }
+
     private val permissionRequestCode = 4109
     private val adminCredentialRequestCode = 4110
     private val playbackPulseRequestCode = 4111
@@ -148,6 +172,8 @@ class MainActivity : AudioServiceActivity() {
     private var verifiedBitPerfectEncoding: String? = null
 
     override fun onDestroy() {
+        sharedTrackChannel?.setMethodCallHandler(null)
+        sharedTrackChannel = null
         removeCallObserver?.invoke()
         removeVolumeObserver?.invoke()
         audioDeviceCallback?.let { cb ->
@@ -170,6 +196,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureSharedTrack(intent)
         volumeControlStream = AudioManager.STREAM_MUSIC
         removeLegacyGeminiKey()
         enableHighRefreshRate()
@@ -212,6 +239,17 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 
         super.configureFlutterEngine(flutterEngine)
+        sharedTrackChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/shared_track"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "takePendingSharedTrack") {
+                    val track = pendingSharedTrack
+                    pendingSharedTrack = null
+                    result.success(track)
+                } else result.notImplemented()
+            }
+        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/media_volume")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
