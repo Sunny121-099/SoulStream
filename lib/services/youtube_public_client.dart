@@ -47,6 +47,10 @@ Future<http.Response> browseTimedLyrics(String browseId) =>
 
 Future<http.Response> _catalogRequest(
     String endpoint, Map<String, Object?> fields, {bool timedLyrics = false}) async {
+  if (const bool.fromEnvironment('dart.library.js_interop')) {
+    // The browser port uses only the documented Data API and visible iframe.
+    return http.Response('{}', 501);
+  }
   final catalogHeaders = await youtubeMusicCatalogHeaders();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http

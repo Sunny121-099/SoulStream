@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'browser_audio_files_stub.dart'
+    if (dart.library.js_interop) 'browser_audio_files_web.dart';
 import '../models/song.dart';
 
 class LocalAudioScanResult {
@@ -16,6 +19,10 @@ class LocalAudioService {
   static const MethodChannel _channel = MethodChannel('com.soulstream.app/local_audio');
 
   Future<LocalAudioScanResult> scanDeviceMusic({bool requestAgain = false}) async {
+    if (kIsWeb) {
+      return LocalAudioScanResult(songs: requestAgain
+          ? await chooseBrowserAudioFiles() : currentBrowserAudioFiles());
+    }
     try {
       final raw = await _channel.invokeMethod<List<dynamic>>('scanLocalAudio', {
         'localMusic': true,

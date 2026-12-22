@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/playlist.dart';
 import '../models/playback_origin.dart';
@@ -1124,8 +1125,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
         backgroundColor: Colors.black,
         actions: [
           IconButton(
-            tooltip: 'Rescan device audio',
-            onPressed: _rescan,
+            tooltip: kIsWeb ? 'Choose audio files' : 'Rescan device audio',
+            onPressed: () => _rescan(requestAgain: kIsWeb),
             icon: const Icon(Icons.refresh_rounded, color: Colors.white),
           ),
         ],
@@ -1156,14 +1157,16 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
                         color: Colors.white38, size: 56),
                     const SizedBox(height: 12),
                     const Text(
-                      'No local audio files found on this device',
+                      kIsWeb
+                          ? 'Choose audio files you own. They play locally in this browser and must be picked again after reload.'
+                          : 'No local audio files found on this device',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white70, fontSize: 15),
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
-                      onPressed: _rescan,
-                      child: const Text('Scan again'),
+                      onPressed: () => _rescan(requestAgain: kIsWeb),
+                      child: const Text(kIsWeb ? 'Choose audio files' : 'Scan again'),
                     ),
                   ],
                 ),

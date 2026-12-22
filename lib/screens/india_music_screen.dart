@@ -1384,7 +1384,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                               _offlineSongShelf(context, _offlineLocalSongs),
                             SoulStreamErrorState(
                               compact: _offlineLocalSongs.isNotEmpty,
-                              message: ErrorHumor.nextFeedLine(),
+                              message: kIsWeb
+                                  ? 'Online catalog needs a restricted YouTube Data API key. Open Settings to connect it, or Search to paste a YouTube link.'
+                                  : ErrorHumor.nextFeedLine(),
                               onRetry: () => _refresh(rotate: true),
                             ),
                           ] else ...[
@@ -1409,7 +1411,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                               ),
                             _mixShelf(context, 'Mix playlists', shelves.songMixes),
                           ],
-                          if (!_auth.isSignedIn)
+                          if (!_auth.isSignedIn && !kIsWeb)
                             TextButton.icon(
                               onPressed: _openSignIn,
                               icon: const Icon(Icons.account_circle_outlined),

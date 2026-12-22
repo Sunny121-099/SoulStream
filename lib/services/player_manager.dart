@@ -1198,7 +1198,17 @@ class PlayerManager extends ChangeNotifier {
   Future<void> _saveList(String key, List<Map<String, dynamic>> data) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key, jsonEncode(data));
+      // Browser object URLs expire when this page closes; never persist them
+      // in favorites, history, search history or playlists.
+      final durable = kIsWeb
+          ? data.where((row) => !(row['audioUrl']?.toString().startsWith('blob:') ?? false))
+            .map((row) => row['songs'] is List
+                ? <String, dynamic>{...row, 'songs': (row['songs'] as List)
+                    .where((s) => s is! Map || !(s['audioUrl']?.toString().startsWith('blob:') ?? false))
+                    .toList()}
+                : row).toList()
+          : data;
+      await prefs.setString(key, jsonEncode(durable));
     } catch (_) {}
   }
 
@@ -1216,7 +1226,10 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _savePlayback({Duration? position}) {
     final song = _currentSong;
-    if (song == null || _isLoadingTrack) return _checkpointWrite;
+    if (song == null || _isLoadingTrack ||
+        (kIsWeb && (song.isBrowserFile || _queue.any((s) => s.isBrowserFile)))) {
+      return _checkpointWrite;
+    }
     _checkpointClock.reset();
     final snapshot = jsonEncode({
       'song': song.toJson(),
@@ -1300,7 +1313,7 @@ class PlayerManager extends ChangeNotifier {
     if (_history.length > _maxHistoryItems) {
       _history = _history.sublist(0, _maxHistoryItems);
     }
-    if (song.id.isNotEmpty) {
+    if (song.id.isNotEmpty && !song.isBrowserFile) {
       _playCounts.update(song.id, (c) => c + 1, ifAbsent: () => 1);
       unawaited(_savePlayCounts());
     }
@@ -1914,7 +1927,7 @@ class PlayerManager extends ChangeNotifier {
     _bufferTimer = null;
     lossless.cancel();
     final request = ++_playbackRequest;
-    if (song.isYouTube && !song.isYouTubeMusic) {
+    if (song.isYouTube && (kIsWeb || !song.isYouTubeMusic)) {
       if (_audioPlayer.playing) {
         await _audioPlayer.pause();
       }

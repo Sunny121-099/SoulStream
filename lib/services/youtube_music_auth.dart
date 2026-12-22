@@ -94,6 +94,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
   Future<void> ensureLoaded() => _loadFuture ??= _load();
 
   Future<void> _load() async {
+    if (kIsWeb) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       if (_sessionChange != 0) return;

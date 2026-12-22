@@ -41,7 +41,10 @@ class Song {
 
   /// Returns true when [audioUrl] points to an Android MediaStore content URI.
   bool get isLocalDevice =>
-      audioUrl.startsWith('content://') || audioUrl.startsWith('/');
+      audioUrl.startsWith('content://') || audioUrl.startsWith('/') ||
+      audioUrl.startsWith('blob:');
+
+  bool get isBrowserFile => audioUrl.startsWith('blob:');
 
   /// Returns true when this track plays via the Official YouTube IFrame Player.
   bool get isYouTube => youtubeVideoId.isNotEmpty;

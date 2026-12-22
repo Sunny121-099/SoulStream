@@ -91,7 +91,12 @@ class SoulStreamApp extends StatelessWidget {
         ),
         child: _PlaybackErrorOverlay(
           child: WeatherAtmosphereOverlay(
-            child: child ?? const SizedBox.shrink(),
+            child: kIsWeb
+                ? Center(child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 980),
+                    child: child ?? const SizedBox.shrink(),
+                  ))
+                : child ?? const SizedBox.shrink(),
           ),
         ),
       ),
@@ -394,6 +399,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   }
 
   void _expandPlayer() {
+    _searchScreen.currentState?.pauseVisibleWebVideo();
     if (!mounted || _playerManager.currentSong == null) return;
     final reduced =
         MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
@@ -474,6 +480,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       _currentIndex = index;
       _visitedTabs.add(index);
       if (_searchOpen) {
+        _searchScreen.currentState?.pauseVisibleWebVideo();
         _searchOpen = false;
         _searchFocus.unfocus();
         _searchPortalCtrl.reverse();
@@ -655,6 +662,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   void _closeSearch() {
     if (!_searchOpen) return;
+    _searchScreen.currentState?.pauseVisibleWebVideo();
     _searchScreen.currentState?.dismissKeyboard();
     setState(() => _searchOpen = false);
     final reduced =
@@ -681,7 +689,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
     _playerManager.addListener(_onPlayerUpdate);
     _rootPageDepth.addListener(_syncAtmosphereSurface);
-    _sharedTrackChannel.setMethodCallHandler((call) async {
+    if (!kIsWeb) _sharedTrackChannel.setMethodCallHandler((call) async {
       if (call.method == 'sharedTrackPending') {
         unawaited(_openPendingSharedTrack());
       }
@@ -690,7 +698,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       if (!mounted) return;
       _syncAtmosphereSurface();
       unawaited(resumeSpotifyBrowserSignIn(context));
-      unawaited(_openPendingSharedTrack());
+      if (!kIsWeb) unawaited(_openPendingSharedTrack());
     });
     _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
     _updatePromptTimer = Timer(const Duration(seconds: 3), () {
@@ -710,7 +718,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
-    _sharedTrackChannel.setMethodCallHandler(null);
+    if (!kIsWeb) _sharedTrackChannel.setMethodCallHandler(null);
     if (!kDebugMode) {
       SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
     }

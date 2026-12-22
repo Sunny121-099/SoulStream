@@ -94,6 +94,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   Stream<YoutubeVideoState>? _videoStateStream;
 
   String _backendUrl = '';
+  AppLifecycleListener? _webLifecycle;
   bool _isSearching = false;
   bool _showSuggestions = false;
   int _searchVersion = 0;
@@ -150,6 +151,17 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _playerManager.addListener(_onPlayerManagerChanged);
     widget.searchRequest?.addListener(_onSearchRequest);
     _loadStoredSettings();
+    if (kIsWeb) {
+      _webLifecycle = AppLifecycleListener(
+        onStateChange: (state) {
+          if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused ||
+              state == AppLifecycleState.detached) pauseVisibleWebVideo();
+        },
+      );
+    }
+    if (kIsWeb) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onPlayerManagerChanged();
+    });
   }
 
   void _chooseMode(SoulSearchMode mode, [CatalogKind? kind]) {
@@ -192,6 +204,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
 
   @override
   void dispose() {
+    _webLifecycle?.dispose();
     _lyricsService.cancel();
     _searchDebounce?.cancel();
     widget.searchRequest?.removeListener(_onSearchRequest);
@@ -210,6 +223,13 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _searchMode = SoulSearchMode.song;
     _inputController.text = query;
     _handleSubmit(query);
+  }
+
+  void pauseVisibleWebVideo() {
+    if (kIsWeb) {
+      final controller = _ytController;
+      if (controller != null) unawaited(controller.pauseVideo().catchError((Object _) {}));
+    }
   }
 
   void _onPlayerManagerChanged() {
@@ -250,9 +270,19 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     setState(() {
       _activeVideo = item;
       _lyrics = const LyricsResult();
-      _isLoadingLyrics = true;
+      _isLoadingLyrics = !kIsWeb;
     });
 
+    if (kIsWeb) {
+      // Keep official YouTube controls/branding and require a visible manual
+      // Play action. Do not load extracted audio or start hidden playback.
+      try {
+        await ytController.cueVideoById(videoId: item.videoId);
+      } catch (_) {
+        if (mounted) setState(() => _statusMessage = 'Official player unavailable. Open this video on YouTube.');
+      }
+      return;
+    }
     await ytController.loadVideoById(videoId: item.videoId);
 
     if (!mounted || _activeVideo?.videoId != item.videoId) return;
@@ -306,6 +336,10 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       _statusMessage = null;
     });
 
+    if (kIsWeb) {
+      setState(() => _isSearching = false);
+      return;
+    }
     _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
       if (_directory != null) {
         await _loadEntries(input, version);
@@ -389,7 +423,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       _hasSearchError =
           searchResult.items.isEmpty && _entries.isEmpty && searchResult.error != null;
       _statusMessage = _hasSearchError
-          ? ErrorHumor.nextFeedLine()
+          ? (kIsWeb ? searchResult.error : ErrorHumor.nextFeedLine())
           : (searchResult.items.isEmpty && _entries.isEmpty ? 'No matching songs found.' : null);
     });
   }
@@ -699,25 +733,34 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(children: [
                     _filter('Songs', SoulSearchMode.song),
-                    _filter('Artists', SoulSearchMode.song, CatalogKind.artist),
-                    _filter('Albums', SoulSearchMode.song, CatalogKind.album),
+                    if (!kIsWeb) _filter('Artists', SoulSearchMode.song, CatalogKind.artist),
+                    if (!kIsWeb) _filter('Albums', SoulSearchMode.song, CatalogKind.album),
                     _filter('Activity', SoulSearchMode.activity),
                     _filter('Mood', SoulSearchMode.mood),
                   ]),
                 ),
               ),
+              if (kIsWeb)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: Text('YouTube • Browser playback uses the visible official video player. Paste a YouTube link or connect catalog search in Settings.',
+                      style: TextStyle(color: Colors.white60, fontSize: 12)),
+                ),
               if (_activeVideo != null && _ytController != null) ...[
                 Offstage(
-                  offstage: keyboardOpen,
+                  offstage: keyboardOpen && !kIsWeb,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: YoutubePlayer(
-                        controller: _ytController!,
-                        aspectRatio: 16 / 9,
+                    child: Center(child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: kIsWeb ? 500 : double.infinity),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: YoutubePlayer(
+                          controller: _ytController!,
+                          aspectRatio: kIsWeb ? 1.55 : 16 / 9,
+                        ),
                       ),
-                    ),
+                    )),
                   ),
                 ),
                 if (!keyboardOpen)

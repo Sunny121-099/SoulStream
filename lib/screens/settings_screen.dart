@@ -17,6 +17,7 @@ import '../services/player_manager.dart';
 import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
+import '../services/youtube_api_service.dart';
 import '../services/listening_context.dart';
 import '../widgets/app_update_tile.dart';
 import '../widgets/audio_quality_tile.dart';
@@ -91,6 +92,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
+  Future<void> _configureWebCatalog(BuildContext context) async {
+    final api = YouTubeApiService();
+    final key = await api.loadApiKey();
+    if (!context.mounted) return;
+    final field = TextEditingController(text: key);
+    await showDialog<void>(context: context, builder: (dialog) => AlertDialog(
+      title: const Text('YouTube catalog search'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Use a YouTube Data API v3 key restricted to this browser website and API only. Stored in this browser, not uploaded to SoulStream. Search quota applies. Direct video links work without a key. Refresh Home after saving.'),
+        const SizedBox(height: 12),
+        TextField(controller: field, obscureText: true,
+          decoration: const InputDecoration(labelText: 'Restricted API key')),
+      ]),
+      actions: [
+        TextButton(onPressed: () async {
+          await api.clearApiKey();
+          if (dialog.mounted) Navigator.pop(dialog);
+        }, child: const Text('Clear')),
+        TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+        FilledButton(onPressed: () async {
+          await api.saveApiKey(field.text);
+          if (dialog.mounted) Navigator.pop(dialog);
+        }, child: const Text('Save')),
+      ],
+    ));
+    field.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = PlayerManager();
@@ -136,7 +165,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _sectionHeader('ACCOUNTS'),
               _settingsCard([
                 const SpotifyAccountTile(),
-                ListTile(
+                if (kIsWeb) ListTile(
+                  leading: const Icon(Icons.key_rounded, color: Colors.white),
+                  title: const Text('YouTube catalog search'),
+                  subtitle: const Text('Optional browser-restricted YouTube Data API key. No Android account cookie access.'),
+                  onTap: () => _configureWebCatalog(context),
+                ),
+                if (!kIsWeb) ListTile(
                   leading: const Icon(Icons.account_circle_outlined,
                       color: Colors.white),
                   title: const Text('YouTube Music',

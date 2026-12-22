@@ -44,10 +44,6 @@ class YouTubeVideoItem {
       // YouTube Music search returns small covers with a resizable URL.
       url = url.replaceFirst(RegExp(r'=w\d+-h\d+(?=-|$)'), '=w640-h640');
     }
-    if (kIsWeb && kDebugMode && url.startsWith('https://')) {
-      return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url})
-          .toString();
-    }
     return url;
   }
 
@@ -136,15 +132,13 @@ typedef CatalogPage = ({CatalogEntry entry, List<Song> tracks, List<CatalogEntry
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
   static const String _backendUrlPref = 'youtube_backend_url';
-  static const _webPreview = kIsWeb && kDebugMode;
-  static const _previewHost = '127.0.0.1:8765';
 
   Future<List<YouTubeHomeShelf>> fetchHomeShelves() async {
+    if (kIsWeb) return const [];
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
     try {
-      final contents = await _browseCatalog('FEmusic_home',
-          usePreview: !auth.isSignedIn);
+      final contents = await _browseCatalog('FEmusic_home');
       return parseHomeShelves(contents);
     } catch (_) {}
     return const [];
@@ -153,7 +147,7 @@ class YouTubeApiService {
   Future<List<YouTubeVideoItem>> fetchListeningHistory() async {
     if (!YouTubeMusicAuth().isSignedIn) return const [];
     try {
-      final contents = await _browseCatalog('FEmusic_history', usePreview: false);
+      final contents = await _browseCatalog('FEmusic_history');
       return parseCatalogTracks(contents, fromPlaylist: true).take(20).toList();
     } catch (_) {
       return const [];
@@ -161,6 +155,7 @@ class YouTubeApiService {
   }
 
   Future<YouTubeSearchResult> trendingTracks() async {
+    if (kIsWeb) return searchCatalog('music hits');
     try {
       final contents = await _browseCatalog('FEmusic_charts');
       final tracks = parseCatalogTracks(contents, fromPlaylist: true);
@@ -480,11 +475,12 @@ class YouTubeApiService {
     String fallbackQuery = '',
   }) async {
     if (videoId.isEmpty) return const [];
+    if (kIsWeb) {
+      final result = await searchCatalog(fallbackQuery);
+      return result.items.where((item) => item.videoId != videoId).take(12).toList();
+    }
     try {
-      final response = _webPreview
-          ? await http.get(Uri.http(_previewHost, '/next', {'id': videoId}))
-              .timeout(const Duration(seconds: 10))
-          : await getYouTubeMusicNextMix(videoId);
+      final response = await getYouTubeMusicNextMix(videoId);
       if (response.statusCode == 200) {
         final mix = parseUpNextMix(jsonDecode(response.body), excludeId: videoId);
         if (mix.isNotEmpty) return mix;
@@ -584,7 +580,7 @@ class YouTubeApiService {
   }
 
   Future<List<CatalogEntry>> searchEntries(String query, CatalogKind kind) async {
-    if (query.trim().isEmpty) return [];
+    if (query.trim().isEmpty || kIsWeb) return [];
     final response = await postYouTubeMusic('search', {
       'query': query.trim(),
       'params': kind == CatalogKind.artist ? 'EgWKAQIgAWoMEA4QChADEAQQCRAF'
@@ -624,12 +620,23 @@ class YouTubeApiService {
   Future<YouTubeSearchResult> searchCatalog(String query) async {
     query = query.trim();
     if (query.isEmpty) return const YouTubeSearchResult();
+    if (kIsWeb) {
+      final id = extractBrowserVideoId(query);
+      if (id != null) {
+        // No metadata claim without a provider response. Official iframe
+        // supplies accurate title and playback permissions once it opens.
+        return YouTubeSearchResult(items: [YouTubeVideoItem(
+          videoId: id, title: 'YouTube video ($id)', channelTitle: 'YouTube',
+          thumbnailUrl: 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+        )]);
+      }
+      final key = await loadApiKey();
+      if (key.isEmpty) return const YouTubeSearchResult(error:
+          'Connect a restricted YouTube Data API key in Settings to search by name, or paste a YouTube video link.');
+      return searchMusicVideos(query: query, apiKey: key);
+    }
     try {
-      final response = _webPreview
-          ? await http
-              .get(Uri.http(_previewHost, '/catalog', {'q': query}))
-              .timeout(const Duration(seconds: 12))
-          : await searchYouTubeMusic(query);
+      final response = await searchYouTubeMusic(query);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is Map && data['contents'] is Map) {
@@ -641,22 +648,13 @@ class YouTubeApiService {
       // Preserve the catalog restriction when the service is unavailable.
     }
     return YouTubeSearchResult(
-      error: _webPreview
-          ? 'Could not load music catalog through the local preview server.'
-          : 'Music search is unavailable right now. Please try again.',
+      error: 'Music search is unavailable right now. Please try again.',
     );
   }
 
   Future<Object?> _browseCatalog(String id,
-      {String? params, bool usePreview = true}) async {
-    final response = _webPreview && usePreview
-        ? await http
-            .get(Uri.http(_previewHost, '/browse', {
-              'id': id,
-              if (params != null) 'params': params,
-            }))
-            .timeout(const Duration(seconds: 12))
-        : await browseYouTubeMusic(id, params: params);
+      {String? params}) async {
+    final response = await browseYouTubeMusic(id, params: params);
     if (response.statusCode != 200) {
       throw StateError('YouTube Music browse unavailable');
     }
@@ -710,14 +708,7 @@ class YouTubeApiService {
     } catch (_) {
       _moodCategories = null;
     }
-    final response = _webPreview
-        ? await http
-            .get(Uri.http(_previewHost, '/catalog', {
-              'q': query,
-              'playlists': '1',
-            }))
-            .timeout(const Duration(seconds: 12))
-        : await searchYouTubeMusic(query, playlists: true);
+    final response = await searchYouTubeMusic(query, playlists: true);
     if (response.statusCode != 200) {
       throw StateError('YouTube Music playlists unavailable');
     }
@@ -774,11 +765,7 @@ class YouTubeApiService {
           ?['thumbnails'];
       final url =
           thumbs is List && thumbs.isNotEmpty ? thumbs.last['url'] : null;
-      final artwork = url is String && _webPreview && url.startsWith('https://')
-          ? Uri.http(_previewHost, '/art', {'url': url}).toString()
-          : url is String
-              ? url
-              : '';
+      final artwork = url is String ? url : '';
       playlists.putIfAbsent(
           id,
           () => (
@@ -961,23 +948,12 @@ class YouTubeApiService {
 
   /// Resolves the direct audio stream URL for a given video ID.
   Future<void> warmPreviewStream(String videoId, {bool lowQuality = false}) async {
-    if (videoId.isEmpty || (kIsWeb && !_webPreview)) return;
+    if (videoId.isEmpty || kIsWeb) return;
     try {
-      if (!_webPreview) {
-        await for (final _ in songAudioFormats(videoId, lowQuality: lowQuality)) {
-          return;
-        }
+      await for (final _ in songAudioFormats(videoId, lowQuality: lowQuality)) {
         return;
       }
-      final uri = Uri.http(_previewHost, '/audio', {
-        'id': videoId,
-        if (lowQuality) 'quality': 'low',
-      });
-      await http.get(uri,
-          headers: {'Range': 'bytes=0-0'}).timeout(const Duration(seconds: 36));
-    } catch (_) {
-      // Playback will retry if preloading failed.
-    }
+    } catch (_) {}
   }
 
   Future<String?> getDirectStreamUrl(String videoId,
@@ -990,16 +966,7 @@ class YouTubeApiService {
       {bool musicCatalog = false,
       bool lowQuality = false,
       bool catalogFallbackOnly = false}) async {
-    if (_webPreview) {
-      return (
-        uri: Uri.http(_previewHost, '/audio', {
-          'id': videoId,
-          if (lowQuality) 'quality': 'low',
-        }),
-        bitrate: null,
-        codec: null
-      );
-    }
+    if (kIsWeb) return null;
     if (!kIsWeb && !catalogFallbackOnly) {
       final catalogFuture =
           resolveCatalogAudio(videoId, lowQuality: lowQuality)
@@ -1048,6 +1015,16 @@ class YouTubeApiService {
     if (primary != null) yield primary;
     final fallback = await direct;
     if (fallback != null && fallback.uri != primary?.uri) yield fallback;
+  }
+
+  /// Strict browser route: accept actual YouTube hosts, not suffix lookalikes.
+  static String? extractBrowserVideoId(String input) {
+    final uri = Uri.tryParse(input.trim());
+    if (uri == null || uri.scheme != 'https' ||
+        !{'youtu.be', 'youtube.com', 'www.youtube.com', 'm.youtube.com',
+            'music.youtube.com'}.contains(uri.host.toLowerCase()) ||
+        uri.userInfo.isNotEmpty) return null;
+    return extractVideoId(input);
   }
 
   /// Extracts an 11-character YouTube video ID from URLs or direct IDs.
@@ -1122,7 +1099,7 @@ class YouTubeApiService {
     query = query.trim();
     if (query.isEmpty) return const YouTubeSearchResult();
 
-    final normalizedBackend = _normalizeBaseUrl(backendUrl);
+    final normalizedBackend = kIsWeb ? '' : _normalizeBaseUrl(backendUrl);
     if (normalizedBackend.isNotEmpty) {
       final backendResult = await _searchViaBackend(query, normalizedBackend);
       if (backendResult.items.isNotEmpty || apiKey.trim().isEmpty) {
@@ -1132,6 +1109,7 @@ class YouTubeApiService {
 
     final trimmedKey = apiKey.trim();
     if (trimmedKey.isEmpty) {
+      if (kIsWeb) return const YouTubeSearchResult(error: 'YouTube Data API key required.');
       final youtube = YoutubeExplode();
       try {
         final videos = await youtube.search
@@ -1162,6 +1140,8 @@ class YouTubeApiService {
         'part': 'snippet',
         'type': 'video',
         'videoCategoryId': '10',
+        if (kIsWeb) 'videoEmbeddable': 'true',
+        if (kIsWeb) 'videoSyndicated': 'true',
         'maxResults': '20',
         'q': query.trim(),
         'key': trimmedKey,
@@ -1172,7 +1152,7 @@ class YouTubeApiService {
 
       if (resp.statusCode != 200) {
         final err = body is Map ? body['error'] : null;
-        final apiMsg = err is Map ? err['message']?.toString() : null;
+        final apiMsg = !kIsWeb && err is Map ? err['message']?.toString() : null;
         return YouTubeSearchResult(
           error: apiMsg ?? 'YouTube Data API error (${resp.statusCode}).',
         );
