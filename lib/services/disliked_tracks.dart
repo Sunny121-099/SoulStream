@@ -22,6 +22,8 @@ class DislikedTracks extends ChangeNotifier {
   static const storageKey = 'hidden_recommendation_recordings_v1';
   final _hidden = <String, HiddenRecording>{};
   late final Future<void> ready;
+  bool _isReady = false;
+  bool get isReady => _isReady;
   Future<void> _writes = Future.value();
 
   static final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
@@ -61,6 +63,7 @@ class DislikedTracks extends ChangeNotifier {
     } catch (_) {
       // A malformed preference cannot block music playback.
     }
+    _isReady = true;
     notifyListeners();
   }
 

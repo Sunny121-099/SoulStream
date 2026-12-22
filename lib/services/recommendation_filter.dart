@@ -112,7 +112,9 @@ class RecommendationFilter {
       }
     }
 
-    await DislikedTracks.instance.ready;
+    // The store is normally loaded at app startup. Do not introduce an
+    // async wait into the hot AutoPlay path once it is already ready.
+    if (!DislikedTracks.instance.isReady) await DislikedTracks.instance.ready;
     final related = await load(mix);
     if (related.isNotEmpty) return related;
     return load(fallback, catalogFallback: true);
