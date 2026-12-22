@@ -51,7 +51,7 @@ try {
   await page.goto(origin+'/song/?v=Abcd1234EFg&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
   assert.equal(await page.locator('#title').innerText(),'<script>unsafe</script>');
   assert.equal(await page.locator('#title script').count(),0);
-  assert.match(await page.locator('#open').getAttribute('href'),/^(?:intent:\/\/song\/|soulstream:\/\/song)\?v=Abcd1234EFg/);
+  assert.equal(await page.locator('#open').isVisible(),false,'Android open button stays hidden on desktop');
   assert.equal(await page.locator('#web-player').getAttribute('href'),'../player/?v=Abcd1234EFg');
   await page.locator('#web-player').click();
   assert.match(page.url(),/\/player\/\?v=Abcd1234EFg$/);
