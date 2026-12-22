@@ -1,0 +1,24 @@
+name: Verify deployed actual SoulStream Flutter player
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/flutter-web-live-308']
+  workflow_dispatch:
+jobs:
+  live:
+    if: github.ref == 'refs/heads/verify/flutter-web-live-308'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Read-only live browser verification
+        run: node tool/web_smoke/live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SoulStream-live-flutter-evidence
+          path: build/live-evidence/
+          if-no-files-found: ignore
