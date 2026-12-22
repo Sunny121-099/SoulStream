@@ -18,6 +18,7 @@ import '../services/weak_network_budget.dart';
 import '../services/listening_context.dart';
 import '../services/recommendation_copy.dart';
 import '../services/recommendation_filter.dart';
+import '../services/disliked_tracks.dart';
 import '../services/weather_atmosphere.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/cloudy_night.dart' show LakeSkyContinuation, lakeSceneSkyColors;
@@ -316,6 +317,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     }
     _shelves = isFresh ? Future.value(cached!) : _loadInitialShelves();
     _player.addListener(_updateRecommendations);
+    DislikedTracks.instance.addListener(_hiddenRecommendationsChanged);
     _auth.addListener(_onAuthChanged);
     _listeningContext.addListener(_contextChanged);
     WeatherAtmosphere.instance.addListener(_onWeatherChanged);
@@ -353,7 +355,12 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     RecommendationCopy.instance.removeListener(_copyChanged);
     _auth.removeListener(_onAuthChanged);
     _player.removeListener(_updateRecommendations);
+    DislikedTracks.instance.removeListener(_hiddenRecommendationsChanged);
     super.dispose();
+  }
+
+  void _hiddenRecommendationsChanged() {
+    if (mounted) setState(() => _visibleQuickPicks = null);
   }
 
   void _copyChanged() {
@@ -1708,6 +1715,8 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   }
 
   Widget _offlineSongShelf(BuildContext context, List<Song> songs) {
+    songs = songs.where((s) => !DislikedTracks.instance.hides(s)).toList();
+    if (songs.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
@@ -1909,7 +1918,8 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
         ),
         TextButton(
           onPressed: () {
-            final queue = songs();
+            final queue = songs().where((s) => !DislikedTracks.instance.hides(s)).toList();
+            if (queue.isEmpty) return;
             _player.playSong(queue.first, queue: queue, queueTitle: title);
           },
           child: const Text('Play all'),

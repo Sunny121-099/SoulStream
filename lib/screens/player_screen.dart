@@ -10,6 +10,7 @@ import '../models/playback_origin.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
+import '../widgets/dislike_action.dart';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
@@ -291,6 +292,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ? null : () => player.upgradeCurrent(song),
                       );
                     }),
+                    if (canDislikeRecording(song))
+                      option(dislikeActionLabel(song), dislikeActionIcon(song)),
                     if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
                     option('Add to playlist', Icons.playlist_add),
                     if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
@@ -324,6 +327,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller.returnTo(source);
         }
       case 'Like': if (player.isCurrentSong(song)) player.toggleFavorite(song);
+      case 'Don’t recommend this song' || 'Recommend this song again':
+        await toggleDislikeRecording(context, song);
       case 'Share':
         final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
         try {

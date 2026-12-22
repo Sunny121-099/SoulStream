@@ -6,6 +6,7 @@ import '../models/song.dart';
 import '../models/playback_origin.dart';
 import '../services/app_haptics.dart';
 import '../services/home_recommendations.dart';
+import '../services/disliked_tracks.dart';
 import 'design_effects.dart';
 import 'samsung_weather_canvas.dart';
 
@@ -229,6 +230,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
   }
 
   Widget _results(List<Song> tracks) {
+    tracks = tracks.where((song) => !DislikedTracks.instance.hides(song)).toList();
     if (tracks.isEmpty) return const SizedBox.shrink();
     final covers = tracks.take(tracks.length >= 18 ? 18 : 9).toList();
     final mix = tracks.skip(covers.length).toList();

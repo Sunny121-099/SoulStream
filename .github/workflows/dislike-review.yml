@@ -1,0 +1,26 @@
+name: Verify Dislike review
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/dislike-305']
+jobs:
+  review:
+    if: github.ref == 'refs/heads/verify/dislike-305'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - run: flutter test --no-pub test/disliked_tracks_test.dart
+      - name: Verify deterministic Flutter regressions
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
+          test "${#files[@]}" -gt 0
+          flutter test --no-pub "${files[@]}"

@@ -24,6 +24,7 @@ import '../widgets/listening_context_settings.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import 'local_admin_screen.dart';
+import 'hidden_recommendations_screen.dart';
 import 'soul_ai_activity_screen.dart';
 import 'spotify_account_stub.dart'
     if (dart.library.io) 'spotify_account_screen.dart'
@@ -2170,6 +2171,15 @@ class _RecommendationsSettingsPage extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => SoulAiActivityScreen(listening: ListeningContext.instance),
+            )),
+          ),
+          ListTile(
+            leading: const Icon(Icons.thumb_down_alt_outlined),
+            title: const Text('Hidden recommendations'),
+            subtitle: const Text('Manage recordings hidden on this device'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => const HiddenRecommendationsScreen(),
             )),
           ),
           const ListeningContextSettings(),
