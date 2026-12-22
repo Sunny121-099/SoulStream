@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 
 import '../models/song.dart';
 import '../models/playback_origin.dart';
@@ -28,7 +29,7 @@ class CatalogScreen extends StatefulWidget {
         .map((s) => s.trim()).where((s) => s.isNotEmpty).toSet().toList();
     String name = names.firstOrNull ?? song.artist;
     if (artist && names.length > 1) {
-      final choice = await showModalBottomSheet<String>(
+      final choice = await showSoulGlassSheet<String>(
         context: context, useRootNavigator: true, showDragHandle: true,
         builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
           for (final candidate in names)

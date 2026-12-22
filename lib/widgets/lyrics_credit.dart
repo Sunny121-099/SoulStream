@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_preferences.dart';
@@ -7,10 +8,16 @@ import '../services/lyrics_service.dart';
 
 class LyricsCredit extends StatelessWidget {
   const LyricsCredit(this.result,
-      {super.key, this.showStyle = false, this.compact = false});
+      {super.key, this.showStyle = false, this.compact = false,
+      this.openLink = _openExternal});
   final LyricsResult result;
   final bool showStyle;
   final bool compact;
+  final Future<bool> Function(Uri) openLink;
+  static const double compactFontSize = 11;
+
+  static Future<bool> _openExternal(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
 
   Widget _link(String title, Uri? target) {
     return TextButton(
@@ -25,17 +32,19 @@ class LyricsCredit extends StatelessWidget {
           ? null
           : () async {
               try {
-                await launchUrl(target, mode: LaunchMode.externalApplication);
+                await openLink(target);
               } catch (_) {
                 // The device may have no browser.
               }
             },
-      child: Text(title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: compact ? 11 : 12,
-              decoration: target == null ? null : TextDecoration.underline)),
+      child: compact
+          ? Tooltip(message: title, child: Text(title,
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: compactFontSize,
+                decoration: target == null ? null : TextDecoration.underline)))
+          : Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12,
+                decoration: target == null ? null : TextDecoration.underline)),
     );
   }
 
@@ -43,7 +52,7 @@ class LyricsCredit extends StatelessWidget {
     final appearance = LyricsAppearance.instance;
     final style = await showDialog<LyricsStyle>(
       context: context,
-      builder: (dialog) => SimpleDialog(
+      builder: (dialog) => SoulGlassSimpleDialog(
         title: const Text('Lyrics Style'),
         children: [
           for (final option in LyricsStyle.values)
@@ -69,7 +78,7 @@ class LyricsCredit extends StatelessWidget {
     final preferences = AppPreferences.instance;
     final hinglish = await showDialog<bool>(
       context: context,
-      builder: (dialog) => SimpleDialog(
+      builder: (dialog) => SoulGlassSimpleDialog(
         title: const Text('Lyrics script'),
         children: [
           for (final option in [false, true])
@@ -96,7 +105,7 @@ class LyricsCredit extends StatelessWidget {
     if (!showStyle && !result.needsCredit) return const SizedBox.shrink();
     final attribution = <Widget>[
       if (result.needsCredit) ...[
-        _link(result.creditLabel, result.link),
+        _link(result.creditLabel, result.requiredCreditLink),
         if (result.credit.isNotEmpty) _link(result.credit, result.authorLink),
       ],
     ];

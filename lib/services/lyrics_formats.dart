@@ -23,7 +23,8 @@ class LyricsFormats {
 
   static LyricsResult _result(List<LyricLine> lines, [String plain = '']) {
     lines.sort((a,b) => a.timestamp.compareTo(b.timestamp));
-    return LyricsResult(syncedLines: lines, isSynced: lines.isNotEmpty, plainLyrics: plain);
+    return LyricsService.normalizeTimedResult(LyricsResult(
+        syncedLines: lines, isSynced: lines.isNotEmpty, plainLyrics: plain));
   }
 
   static LyricsResult ttml(String input) {

@@ -107,7 +107,7 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
       if (widget.complete case final complete?) {
         _connecting = true;
         final profile = await complete();
-        if (mounted) setState(() => _profile = profile);
+        if (mounted) { setState(() => _profile = profile); updateSpotifyListenerName(profile); }
       }
     } on FormatException catch (error) {
       if (mounted) setState(() => _message = error.message);
@@ -187,7 +187,7 @@ class _SpotifyWebScreenState extends State<_SpotifyWebScreen> {
                   style: Theme.of(context).textTheme.titleLarge),
             for (final artist in profile.artists) ListTile(title: Text(artist)),
             OutlinedButton(
-                onPressed: () => setState(() => _profile = null),
+                onPressed: () { setState(() => _profile = null); updateSpotifyListenerName(null); },
                 child: const Text('Disconnect')),
           ],
           if (_message case final message?) Text(message),

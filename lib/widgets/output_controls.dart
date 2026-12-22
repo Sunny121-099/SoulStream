@@ -193,7 +193,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
       ]);
     }
     final info = [if (player.lossless.active) player.lossless.codec! else if (player.streamCodec != null) player.streamCodec!,
-      if (player.streamSampleRate != null) '${player.streamSampleRate! / 1000} kHz'];
+      if (player.lossless.active && player.lossless.bitDepth != null) '${player.lossless.bitDepth}-bit',
+      if ((player.lossless.active ? player.lossless.rate : player.streamSampleRate) case final rate?) '${rate / 1000} kHz'];
     return SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Audio output', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),

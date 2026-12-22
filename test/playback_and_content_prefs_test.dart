@@ -375,9 +375,9 @@ void main() {
       expect(prefs.eqBassDb, 0.0);
       expect(prefs.eqTrebleDb, 0.0);
       expect(prefs.eqBalance, 0.0);
-      expect(prefs.preferMusicOnlyVersion, isFalse);
+      expect(prefs.preferMusicOnlyVersion, isTrue);
       expect(prefs.hideRecents, isFalse);
-      expect(prefs.hideVideosFromHome, isFalse);
+      expect(prefs.hideVideosFromHome, isTrue);
       expect(prefs.hideTopPicks, isFalse);
       expect(prefs.squareVideoThumbnails, isFalse);
 
@@ -385,14 +385,16 @@ void main() {
       await prefs.setBitPerfectOutput(true);
       await prefs.setOutputPrecision('float32');
       await prefs.setSquareVideoThumbnails(true);
-      await prefs.setPreferMusicOnlyVersion(true);
+      await prefs.setPreferMusicOnlyVersion(false);
+      await prefs.setHideVideosFromHome(false);
 
       await prefs.init();
       expect(prefs.hideFindYourMood, isFalse);
       expect(prefs.bitPerfectOutput, isTrue);
       expect(prefs.outputPrecision, 'float32');
       expect(prefs.squareVideoThumbnails, isTrue);
-      expect(prefs.preferMusicOnlyVersion, isTrue);
+      expect(prefs.preferMusicOnlyVersion, isFalse);
+      expect(prefs.hideVideosFromHome, isFalse);
     });
 
     test('SettingsRegistry.search finds all key Playback and Content Preferences controls', () {

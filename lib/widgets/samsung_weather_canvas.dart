@@ -2,7 +2,11 @@ import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
+import 'dart:async';
 import '../services/recommendation_copy.dart';
+import '../services/analytics_events.dart';
+import '../services/analytics_runtime.dart';
 
 import '../models/weather_mood.dart';
 import '../services/app_haptics.dart';
@@ -698,8 +702,9 @@ class WeatherSurfaceFrost extends StatelessWidget {
 }
 
 Future<void> showWeatherPreviewSheet(BuildContext context) {
+  AnalyticsRuntime.instance.feature(AnalyticsFeature.weather, AnalyticsAction.open);
   final atmosphere = WeatherAtmosphere.instance;
-  return showModalBottomSheet<void>(
+  return showSoulGlassSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
@@ -750,8 +755,10 @@ Future<void> showWeatherPreviewSheet(BuildContext context) {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: 'Refresh location',
-                    onPressed: () => atmosphere.refresh(
-                        promptPermission: true, force: true),
+                    onPressed: () {
+                      AnalyticsRuntime.instance.feature(AnalyticsFeature.weather, AnalyticsAction.use);
+                      unawaited(atmosphere.refresh(promptPermission: true, force: true));
+                    },
                     icon: const Icon(Icons.refresh_rounded,
                         size: 18, color: Colors.white70),
                   ),
@@ -793,6 +800,7 @@ Future<void> showWeatherPreviewSheet(BuildContext context) {
                         color: Colors.amberAccent)
                     : null,
                 onTap: () {
+                  AnalyticsRuntime.instance.feature(AnalyticsFeature.weather, AnalyticsAction.use);
                   atmosphere.setPreset(preset);
                   Navigator.pop(sheetContext);
                 },

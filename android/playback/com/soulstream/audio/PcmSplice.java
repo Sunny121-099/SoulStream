@@ -7,15 +7,21 @@ import java.nio.ByteOrder;
 // media frames before the single sink's gain, speed and silence processing.
 public final class PcmSplice {
     private final ByteBuffer pcm;
-    private final int rate, channels, stride, frames;
+    private final int rate, channels, stride, frames, sampleBytes;
     private int offset;
     private long nextFrame = -1;
 
     public PcmSplice(ByteBuffer source, int sampleRate, int channelCount) {
+        this(source, sampleRate, channelCount, 2);
+    }
+
+    public PcmSplice(ByteBuffer source, int sampleRate, int channelCount, int bytes) {
+        if (bytes != 2 && bytes != 4) throw new IllegalArgumentException("Unsupported PCM");
         pcm = source.slice().order(ByteOrder.LITTLE_ENDIAN);
         rate = sampleRate;
         channels = channelCount;
-        stride = channels * 2;
+        sampleBytes = bytes;
+        stride = channels * bytes;
         frames = pcm.remaining() / stride;
     }
 
@@ -50,8 +56,11 @@ public final class PcmSplice {
         double xx = 0, yy = 0, xy = 0;
         for (int i = 0; i < count; i += step) {
             for (int channel = 0; channel < channels; ++channel) {
-                double x = ref.getShort(i * stride + channel * 2);
-                double y = pcm.getShort((start + i) * stride + channel * 2);
+                int a = i * stride + channel * sampleBytes;
+                int b = (start + i) * stride + channel * sampleBytes;
+                double x = sampleBytes == 2 ? ref.getShort(a) : 32768.0 * ref.getFloat(a);
+                double y = sampleBytes == 2 ? pcm.getShort(b) : 32768.0 * pcm.getFloat(b);
+                if (Double.isNaN(x) || Double.isInfinite(x) || Double.isNaN(y) || Double.isInfinite(y)) return -1;
                 xx += x*x;
                 yy += y*y;
                 xy += x*y;

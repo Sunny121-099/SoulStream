@@ -1,6 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:soulstream/services/soulmate_firebase_transport.dart';
+import 'package:soulstream/widgets/soulmate_entry.dart';
+import 'package:soulstream/services/soulmate_room_controller.dart';
+import 'package:soulstream/services/soulmate_session.dart';
+import 'package:soulstream/widgets/soulmate_approval_prompt.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +19,21 @@ import 'package:soulstream/services/recommendation_filter.dart';
 import 'package:soulstream/services/youtube_api_service.dart';
 import 'package:soulstream/widgets/output_controls.dart';
 import 'package:soulstream/widgets/track_slider.dart';
+
+class _ApprovalFixture extends SoulmateRoomController {
+  _ApprovalFixture(super.config) { host = true; token = 'fixture-room'; }
+  @override bool get connected => room != null;
+  final decisions = <(String, bool)>[];
+  void requests(Map<String, String> pending) => update(() {
+    room = SoulmateRoom(hostUid: 'host', expiresAtMs: 999999,
+      playback: SoulmatePlayback.idle(serverAtMs: 1), pendingParticipants: pending);
+  });
+  @override Future<void> approve(String pendingUid, bool accept) async {
+    decisions.add((pendingUid, accept));
+    final remaining = Map<String, String>.from(room!.pendingParticipants)..remove(pendingUid);
+    requests(remaining);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -289,6 +310,101 @@ void main() {
       expect(player.autoPlayMix, isFalse);
       expect(prefs.getBool('autoplay_mix_enabled_v1'), isFalse);
     });
+  });
+
+  testWidgets('Soulmate is gated, searchable, and navigates from Settings', (tester) async {
+    registerPlatformMocks();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await AppPreferences.instance.init();
+    const config = SoulmateFirebaseConfig(
+      options: FirebaseOptions(apiKey: 'local-test-placeholder', appId: 'unused',
+        messagingSenderId: 'unused', projectId: 'demo-soulmate-local'),
+      databaseUrl: 'https://demo-soulmate-local.asia-southeast1.firebasedatabase.app',
+    );
+    await tester.pumpWidget(const SoulmateConfigScope(
+      config: config, child: MaterialApp(home: SettingsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('settings-soulmate'));
+    expect(row, soulmateReleaseGate ? findsOneWidget : findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'listen together');
+    await tester.pumpAndSettle();
+    expect(row, soulmateReleaseGate ? findsOneWidget : findsNothing);
+    if (soulmateReleaseGate) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text('Soulmate'), findsOneWidget);
+      expect(find.text('Generate Code'), findsOneWidget);
+      expect(find.text('Join Code'), findsOneWidget);
+      expect(find.text('Listen together'), findsNothing);
+    }
+  });
+
+  testWidgets('Host approval is global, deduplicated and ignores stale requests', (tester) async {
+    registerPlatformMocks();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await AppPreferences.instance.init();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final controller = _ApprovalFixture(const SoulmateFirebaseConfig(
+      options: FirebaseOptions(apiKey: 'placeholder', appId: 'unused',
+        messagingSenderId: 'unused', projectId: 'demo-soulmate-local'),
+      databaseUrl: 'https://demo-soulmate-local.asia-southeast1.firebasedatabase.app',
+    ));
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: navigatorKey,
+      builder: (_, child) => SoulmateApprovalPrompt(navigatorKey: navigatorKey,
+        controller: controller, child: child!),
+      home: const Scaffold(body: Text('Some other screen')),
+    ));
+    controller.requests({'a32': 'A32'});
+    await tester.pumpAndSettle();
+    expect(find.text('Soulmate join request'), findsOneWidget);
+    controller.requests({'a32': 'A32'});
+    await tester.pumpAndSettle();
+    expect(find.text('Soulmate join request'), findsOneWidget);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    controller.requests({'a32': 'A32'});
+    await tester.pumpAndSettle();
+    expect(find.text('Soulmate join request'), findsNothing);
+    controller.requests({'a32': 'A32', 'guest2': 'Friend'});
+    await tester.pumpAndSettle();
+    expect(find.text('Friend wants to join. Approve only if you shared the code.'), findsOneWidget);
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    expect(controller.decisions, [('guest2', true)]);
+    controller.requests({});
+    await tester.pumpAndSettle();
+    controller.requests({'a32': 'A32'});
+    await tester.pumpAndSettle();
+    expect(find.text('Soulmate join request'), findsOneWidget);
+    controller.requests({});
+    await tester.pumpAndSettle();
+    expect(find.text('Soulmate join request'), findsNothing);
+    expect(controller.decisions, [('guest2', true)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('Account groups Spotify and YouTube Music independently of Soulmate', (tester) async {
+    registerPlatformMocks();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await AppPreferences.instance.init();
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Account'), findsOneWidget);
+    expect(find.text('YouTube Music'), findsNothing);
+    expect(find.text('Sign in with Spotify'), findsNothing);
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube Music'), findsOneWidget);
+    expect(find.text('Sign in with Spotify'), findsOneWidget);
+    expect(find.text('Soulmate'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'spotify');
+    await tester.pumpAndSettle();
+    expect(find.text('Account'), findsOneWidget);
   });
 
   group('Settings subpages live switch tapping & persistence', () {

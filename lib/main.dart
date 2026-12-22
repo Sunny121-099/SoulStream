@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:audio_service/audio_service.dart';
 import 'app.dart';
 import 'services/usage_tracker.dart';
+import 'services/analytics_runtime.dart';
+import 'services/analytics_consent.dart';
+import 'services/analytics_transport_config.dart';
+import 'services/soulmate_test_config.dart';
+import 'services/firebase_analytics_adapter.dart';
 import 'services/app_haptics.dart';
 import 'services/player_manager.dart';
 import 'services/soulstream_media_handler.dart';
@@ -10,9 +15,11 @@ import 'services/youtube_music_auth.dart';
 import 'services/app_logo_service.dart';
 import 'services/app_preferences.dart';
 import 'services/lyrics_service.dart';
+import 'services/disliked_tracks.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AnalyticsRuntime.instance.initialize();
   if (!kIsWeb) {
     try {
       await AudioService.init(
@@ -33,5 +40,13 @@ Future<void> main() async {
   await AppLogoService.init();
   await AppPreferences.instance.init();
   await LyricsSourcesConfig.instance.init();
-  runApp(const SoulStreamApp());
+  await DislikedTracks.instance.ready;
+  final soulmate = await SoulmateTestConfig.load();
+  runApp(SoulStreamApp(soulmateConfig: soulmate));
+  if (AnalyticsTransportConfig.available) {
+    FirebaseAnalyticsAdapter.privatePreview(
+      consent: AnalyticsConsent.instance,
+      installSink: AnalyticsRuntime.instance.installSink,
+    ).start();
+  }
 }

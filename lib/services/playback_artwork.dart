@@ -11,19 +11,29 @@ import 'youtube_api_service.dart';
 class PlaybackArtwork extends ChangeNotifier {
   PlaybackArtwork({
     Future<String?> Function(String id)? refresh,
+    Future<String?> Function(String id)? catalogArtwork,
     ImageProvider Function(String url)? network,
   })  : _refresh = refresh ?? _refreshVideo,
+        _catalogArtwork = catalogArtwork == null ? _lookupCatalogArtwork
+            : ((song) => catalogArtwork(song.youtubeVideoId)),
         _network = network ?? _cover;
 
   final Future<String?> Function(String id) _refresh;
+  final Future<String?> Function(Song song) _catalogArtwork;
+  // One exact metadata lookup per recording while it remains in the bounded
+  // room-session cache, shared across retries and revisits. It is artwork
+  // only; a pending network request never delays the audio transport.
+  final _catalogRequests = <String, Future<String?>>{};
   final ImageProvider Function(String url) _network;
   static const _delays = [500, 1500, 4000, 10000, 20000];
   int _revision = 0;
   Timer? _retry;
-  VoidCallback? _detach;
+  final _detaches = <VoidCallback>{};
+  int _priority = -1;
   Song? _song;
   ImageProvider? _image;
   bool _exhausted = false;
+  bool _preferMusicCatalog = false;
   String? _resolvedUrl;
   String? get resolvedUrl => _resolvedUrl;
   ImageProvider? forSong(Song song) => identical(song, _song) ? _image : null;
@@ -37,25 +47,87 @@ class PlaybackArtwork extends ChangeNotifier {
     return item.defaultThumbnail;
   }
 
-  void recoverIfMissing(Song song) {
-    if (_exhausted && identical(song, _song) && _image == null) select(song);
+  static Future<String?> _lookupCatalogArtwork(Song song) =>
+      YouTubeApiService().fetchExactMusicArtwork(song.youtubeVideoId,
+          fallbackQuery: '${song.artist} ${song.title}'.trim());
+
+  Future<String?> _catalogFor(Song song) {
+    final id = song.youtubeVideoId;
+    final existing = _catalogRequests[id];
+    if (existing != null) return existing;
+    if (_catalogRequests.length >= 32) _catalogRequests.remove(_catalogRequests.keys.first);
+    final request = (() async {
+      try {
+        return await _catalogArtwork(song).timeout(const Duration(seconds: 9));
+      } catch (_) { return null; }
+    })();
+    _catalogRequests[id] = request;
+    return request;
   }
 
-  void select(Song? song) {
+  void _cancelResolves() {
+    for (final cancel in List<VoidCallback>.of(_detaches)) { cancel(); }
+    _detaches.clear();
+  }
+
+  // oEmbed supplies a video frame; only this fallback (or missing art)
+  // needs the extra catalog lookup. Already-resizable album art is fine.
+  static bool _needsCatalogArtwork(Song song) {
+    if (!song.isYouTubeMusic ||
+        !RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(song.youtubeVideoId)) return false;
+    if (song.imageUrl.isEmpty) return true;
+    final uri = Uri.tryParse(song.imageUrl);
+    return uri != null &&
+        (uri.host == 'img.youtube.com' || uri.host.endsWith('.ytimg.com')) &&
+        uri.pathSegments.length >= 3 &&
+        const {'vi', 'vi_webp'}.contains(uri.pathSegments.first) &&
+        uri.pathSegments[1] == song.youtubeVideoId;
+  }
+
+  void recoverIfMissing(Song song) {
+    if (_exhausted && identical(song, _song) && _image == null) {
+      select(song, preferMusicCatalog: _preferMusicCatalog);
+    }
+  }
+
+  void select(Song? song, {bool preferMusicCatalog = false}) {
     final ticket = ++_revision;
     _retry?.cancel();
-    _detach?.call();
+    _cancelResolves();
+    _priority = -1;
     _song = song;
+    _preferMusicCatalog = preferMusicCatalog;
     _image = null;
     _exhausted = false;
     _resolvedUrl = null;
     notifyListeners();
     if (song == null || song.isAsset) return;
+    unawaited(_initialArtwork(song, ticket));
+  }
+
+  Future<void> _initialArtwork(Song song, int ticket) async {
+    if (!_preferMusicCatalog || !_needsCatalogArtwork(song)) {
+      await _attempt(song, ticket, song.imageUrl, 0);
+      return;
+    }
+    // Display the recording's existing frame immediately. Catalog metadata
+    // and the square image decode happen independently, without blanking a
+    // working preview while a weak network completes the lookup.
     unawaited(_attempt(song, ticket, song.imageUrl, 0));
+    try {
+      final fresh = await _catalogFor(song);
+      if (ticket != _revision) return;
+      if (fresh != null && fresh != song.imageUrl && fresh.startsWith('https://')) {
+        await _resolve(_network(fresh), ticket, fresh,
+            priority: 1, budget: const Duration(seconds: 4));
+      }
+    } catch (_) {
+      // Keep only the existing recording frame if catalog/CDN lookup fails.
+    }
   }
 
   Future<void> _attempt(Song song, int ticket, String url, int attempt) async {
-    if (ticket != _revision) return;
+    if (ticket != _revision || _priority > 0) return;
     final canRefresh =
         RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(song.youtubeVideoId);
     if (song.localCoverUri.isNotEmpty) {
@@ -71,7 +143,7 @@ class PlaybackArtwork extends ChangeNotifier {
         // Network artwork can still be available for a downloaded song.
       }
     }
-    if (ticket != _revision) return;
+    if (ticket != _revision || _priority > 0) return;
     if (url.isEmpty && canRefresh) {
       url = 'https://i.ytimg.com/vi/${song.youtubeVideoId}/hqdefault.jpg';
     }
@@ -86,7 +158,7 @@ class PlaybackArtwork extends ChangeNotifier {
     } else if (!canRefresh && song.localCoverUri.isEmpty) {
       return;
     }
-    if (ticket != _revision) return;
+    if (ticket != _revision || _priority > 0) return;
     if (attempt >= _delays.length) {
       _exhausted = true;
       return;
@@ -96,7 +168,7 @@ class PlaybackArtwork extends ChangeNotifier {
     final expired = const [401, 403, 404, 410].contains(status);
     if (expired && !canRefresh && song.localCoverUri.isEmpty) return;
     _retry = Timer(Duration(milliseconds: _delays[attempt]), () async {
-      if (ticket != _revision) return;
+      if (ticket != _revision || _priority > 0) return;
       if (canRefresh && (attempt == 1 || (attempt == 0 && expired))) {
         try {
           final fresh = await _refresh(song.youtubeVideoId)
@@ -106,19 +178,26 @@ class PlaybackArtwork extends ChangeNotifier {
           // Keep retrying the original recording's URL on metadata failure.
         }
       }
-      if (ticket == _revision) {
+      if (ticket == _revision && _priority < 1) {
         unawaited(_attempt(song, ticket, url, attempt + 1));
       }
     });
   }
 
   Future<Object?> _resolve(
-      ImageProvider provider, int ticket, String? url) async {
+      ImageProvider provider, int ticket, String? url,
+      {int priority = 0, Duration budget = const Duration(seconds: 7)}) async {
     final done = Completer<Object?>();
     final stream = provider.resolve(ImageConfiguration.empty);
     final listener = ImageStreamListener((frame, _) {
+      final w = frame.image.width;
+      final h = frame.image.height;
       frame.dispose();
-      if (!done.isCompleted) done.complete();
+      // An exact CDN track thumbnail may still be a wide video frame. Do
+      // not pass a mislabeled landscape/portrait frame off as square art.
+      if (!done.isCompleted) done.complete(priority > 0 &&
+          ((w - h).abs() > (w < h ? w : h) * .12)
+          ? StateError('Catalog artwork is not square') : null);
     }, onError: (error, _) {
       if (!done.isCompleted) done.complete(error);
     });
@@ -126,10 +205,10 @@ class PlaybackArtwork extends ChangeNotifier {
       if (!done.isCompleted) done.complete();
     }
 
-    _detach = cancel;
+    _detaches.add(cancel);
     stream.addListener(listener);
     try {
-      final error = await done.future.timeout(const Duration(seconds: 7),
+      final error = await done.future.timeout(budget,
           onTimeout: () => TimeoutException('Artwork timeout'));
       if (ticket != _revision) return null;
       if (error != null) {
@@ -137,13 +216,17 @@ class PlaybackArtwork extends ChangeNotifier {
         await provider.evict();
         return error;
       }
-      _resolvedUrl = url;
-      _image = provider;
-      notifyListeners();
+      if (priority >= _priority) {
+        _priority = priority;
+        if (priority > 0) _retry?.cancel();
+        _resolvedUrl = url;
+        _image = provider;
+        notifyListeners();
+      }
       return null;
     } finally {
       stream.removeListener(listener);
-      if (ticket == _revision) _detach = null;
+      _detaches.remove(cancel);
     }
   }
 
@@ -152,7 +235,8 @@ class PlaybackArtwork extends ChangeNotifier {
     _revision++;
     _resolvedUrl = null;
     _retry?.cancel();
-    _detach?.call();
+    _cancelResolves();
+    _catalogRequests.clear();
     super.dispose();
   }
 }

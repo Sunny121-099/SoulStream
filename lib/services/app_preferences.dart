@@ -34,6 +34,7 @@ class AppPreferences extends ChangeNotifier {
 
   // Content preferences (14-19)
   static const _preferMusicOnlyVersionKey = 'content_prefer_music_only_v1';
+  static const _preferOriginalRecordingsKey = 'content_prefer_original_recordings_v1';
   static const _hideRecentsKey = 'content_hide_recents_v1';
   static const _hideVideosFromHomeKey = 'content_hide_videos_home_v1';
   static const _hideTopPicksKey = 'content_hide_top_picks_v1';
@@ -53,10 +54,19 @@ class AppPreferences extends ChangeNotifier {
   bool _hideStatusBarInPlayer = false;
   bool get hideStatusBarInPlayer => _hideStatusBarInPlayer;
 
-  bool _liquidGlass = true;
+  bool _liquidGlass = false;
   bool get liquidGlass => _liquidGlass;
   bool _glassPerformance = false;
   bool get glassPerformance => _glassPerformance;
+  bool _adaptiveGlassPerformance = false;
+  bool get effectiveGlassPerformance =>
+      _glassPerformance || _adaptiveGlassPerformance;
+
+  void useLighterGlassForSession() {
+    if (_adaptiveGlassPerformance) return;
+    _adaptiveGlassPerformance = true;
+    if (!_glassPerformance) notifyListeners();
+  }
   bool _glassProgressiveBlur = true;
   bool get glassProgressiveBlur => _glassProgressiveBlur;
 
@@ -114,13 +124,16 @@ class AppPreferences extends ChangeNotifier {
   String _eqPreset = 'Flat';
   String get eqPreset => _eqPreset;
 
-  bool _preferMusicOnlyVersion = false;
+  bool _preferMusicOnlyVersion = true;
   bool get preferMusicOnlyVersion => _preferMusicOnlyVersion;
+
+  bool _preferOriginalRecordings = false;
+  bool get preferOriginalRecordings => _preferOriginalRecordings;
 
   bool _hideRecents = false;
   bool get hideRecents => _hideRecents;
 
-  bool _hideVideosFromHome = false;
+  bool _hideVideosFromHome = true;
   bool get hideVideosFromHome => _hideVideosFromHome;
 
   bool _hideTopPicks = false;
@@ -136,7 +149,7 @@ class AppPreferences extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _hideStatusBarInPlayer = prefs.getBool(_hideStatusBarKey) ?? false;
-      _liquidGlass = prefs.getBool(_liquidGlassKey) ?? true;
+      _liquidGlass = prefs.getBool(_liquidGlassKey) ?? false;
       _glassPerformance = prefs.getBool(_glassPerformanceKey) ?? false;
       _glassProgressiveBlur = prefs.getBool(_glassProgressiveBlurKey) ?? true;
       _hinglishLyrics = prefs.getBool(_hinglishLyricsKey) ?? true;
@@ -172,9 +185,11 @@ class AppPreferences extends ChangeNotifier {
       _eqPreset = prefs.getString(_eqPresetKey) ?? 'Flat';
 
       _preferMusicOnlyVersion =
-          prefs.getBool(_preferMusicOnlyVersionKey) ?? false;
+          prefs.getBool(_preferMusicOnlyVersionKey) ?? true;
+      _preferOriginalRecordings =
+          prefs.getBool(_preferOriginalRecordingsKey) ?? false;
       _hideRecents = prefs.getBool(_hideRecentsKey) ?? false;
-      _hideVideosFromHome = prefs.getBool(_hideVideosFromHomeKey) ?? false;
+      _hideVideosFromHome = prefs.getBool(_hideVideosFromHomeKey) ?? true;
       _hideTopPicks = prefs.getBool(_hideTopPicksKey) ?? false;
       _hideFindYourMood = prefs.getBool(_hideFindYourMoodKey) ?? true;
       _squareVideoThumbnails =
@@ -339,6 +354,12 @@ class AppPreferences extends ChangeNotifier {
       await prefs.setBool(_preferMusicOnlyVersionKey, value);
     } catch (_) {}
   }
+
+  Future<void> setPreferOriginalRecordings(bool value) => _setAudio(
+        _preferOriginalRecordingsKey, _preferOriginalRecordings, value,
+        (v) => _preferOriginalRecordings = v,
+        (prefs, v) => prefs.setBool(_preferOriginalRecordingsKey, v),
+      );
 
   Future<void> setHideRecents(bool value) async {
     if (_hideRecents == value) return;

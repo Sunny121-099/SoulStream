@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/app_haptics.dart';
@@ -9,6 +10,7 @@ import '../services/app_logo_service.dart';
 import '../services/app_preferences.dart';
 import '../services/lyrics_service.dart';
 import '../services/audio_sources.dart';
+import '../services/navidrome_audio_source.dart';
 import '../services/download_service.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/playback_cache.dart';
@@ -18,12 +20,19 @@ import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../services/youtube_history_sync.dart';
+import '../services/spotify_oauth.dart' show spotifyListenerName;
+import '../services/listening_context.dart';
 import '../widgets/app_update_tile.dart';
+import '../widgets/analytics_consent_card.dart';
 import '../widgets/audio_quality_tile.dart';
 import '../widgets/listening_context_settings.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/samsung_weather_canvas.dart';
+import '../widgets/soulmate_entry.dart';
 import 'local_admin_screen.dart';
+import 'about_soulstream_screen.dart';
+import 'hidden_recommendations_screen.dart';
+import 'soul_ai_activity_screen.dart';
 import 'spotify_account_stub.dart'
     if (dart.library.io) 'spotify_account_screen.dart'
     if (dart.library.js_interop) 'spotify_account_web.dart';
@@ -36,7 +45,7 @@ class SettingsFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context) || !AppHaptics().fluidMotion;
-    final text = 'SoulStream · Crafted for $name by Sunny';
+    final text = 'Crafted for $name by Sunny';
     const style = TextStyle(color: Colors.white60, fontSize: 12);
     const heart = Text('♡', style: TextStyle(color: Colors.white70, fontSize: 15));
     return Semantics(
@@ -117,6 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         listenable: Listenable.merge([
           player,
           ytmAuth,
+          spotifyListenerName,
           haptics,
           audioSources,
           cache,
@@ -133,36 +143,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 18),
               _sectionHeader('ACCOUNTS'),
               _settingsCard([
-                const SpotifyAccountTile(),
-                ListTile(
-                  leading: const Icon(Icons.account_circle_outlined,
-                      color: Colors.white),
-                  title: const Text('YouTube Music',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    ytmAuth.isSignedIn
-                        ? (ytmAuth.accountName.isNotEmpty
-                            ? 'Signed in as ${ytmAuth.accountName}'
-                            : 'Signed in')
-                        : 'Not signed in — tap to sign in',
-                    style: const TextStyle(color: Colors.white54),
-                  ),
-                  trailing: ytmAuth.isSignedIn
-                      ? TextButton(
-                          onPressed: () async {
-                            await ytmAuth.signOut();
-                            await WebViewCookieManager().clearCookies();
-                          },
-                          child: const Text('Sign out'),
-                        )
-                      : const Icon(Icons.chevron_right_rounded,
-                          color: Colors.white54),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<bool>(
-                      builder: (_) => const YouTubeMusicSignInScreen(),
-                    ),
-                  ),
+                _navTile(
+                  icon: Icons.account_circle_outlined,
+                  title: 'Account',
+                  subtitle: 'Spotify & YouTube Music',
+                  onTap: () => _openPage(context, const _AccountSettingsPage()),
                 ),
+                if (SoulmateConfigScope.maybeControllerOf(context) != null)
+                  const SoulmateEntry(),
               ]),
               const SizedBox(height: 22),
               _sectionHeader('MUSIC'),
@@ -202,7 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _navTile(
                   icon: Icons.vibration_rounded,
                   title: 'Feel & Haptics',
-                  subtitle: 'Vibration strength & 120fps fluid motion',
+                  subtitle: 'Vibration strength and playback feedback',
                   onTap: () =>
                       _openPage(context, const _HapticsSettingsPage()),
                 ),
@@ -227,6 +215,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _openPage(context, const _RecommendationsSettingsPage()),
                 ),
                 _navTile(
+                  icon: Icons.privacy_tip_outlined,
+                  title: 'Privacy & analytics',
+                  subtitle: 'Optional usage statistics & local consent',
+                  onTap: () => _openPage(context, const AnalyticsPrivacyScreen()),
+                ),
+                _navTile(
                   icon: Icons.more_horiz_rounded,
                   title: 'Miscellaneous',
                   subtitle: 'App icon themes & app updates',
@@ -234,7 +228,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
               const SizedBox(height: 28),
-              SettingsFooter(name: ytmAuth.listenerName),
+              const SoulStreamAboutFooter(),
+              const SizedBox(height: 6),
+              SettingsFooter(name: ytmAuth.listenerName != 'you' ? ytmAuth.listenerName : spotifyListenerName.value),
             ],
           );
         },
@@ -276,13 +272,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildSearchResults(BuildContext context, String q) {
     final matches = SettingsRegistry.search(q);
+    final showSoulmate = SoulmateConfigScope.maybeControllerOf(context) != null &&
+        SoulmateEntry.matchesQuery(q);
+    final showAccount = <String>['account','accounts','spotify','youtube music','youtube','sign in','sign out','login'].any((word) => word.contains(q));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 175),
       children: [
         _buildSearchBar(),
         const SizedBox(height: 18),
-        if (matches.isEmpty)
+        if (matches.isEmpty && !showSoulmate && !showAccount)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 40),
             child: Center(
@@ -294,7 +293,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           )
         else
           _settingsCard([
-            for (final entry in matches)
+            if (showAccount) _navTile(icon: Icons.account_circle_outlined, title: 'Account',
+                subtitle: 'Spotify & YouTube Music', onTap: () => _openPage(context, const _AccountSettingsPage())),
+            if (showSoulmate) const SoulmateEntry(),
+          for (final entry in matches)
               _navTile(
                 icon: _iconForCategory(entry.category),
                 title: entry.title,
@@ -330,6 +332,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _openCategoryForEntry(BuildContext context, SettingsControlEntry entry) {
+    if (entry.id == 'analytics_privacy') {
+      _openPage(context, const AnalyticsPrivacyScreen());
+      return;
+    }
+    if (entry.id == 'about_soulstream') {
+      _openPage(context, const AboutSoulStreamScreen());
+      return;
+    }
     switch (entry.category) {
       case SettingsCategory.playback:
         _openPage(context, _PlaybackSettingsPage(highlightId: entry.id));
@@ -354,6 +364,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _openPage(BuildContext context, Widget page) {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+}
+
+class _AccountSettingsPage extends StatelessWidget {
+  const _AccountSettingsPage();
+  @override
+  Widget build(BuildContext context) {
+    final ytmAuth = YouTubeMusicAuth();
+    return _SettingsSubPageScaffold(
+      title: 'Account',
+      listenable: ytmAuth,
+      childrenBuilder: (context) => [_settingsCard([
+                const SpotifyAccountTile(),
+                ListTile(
+                  leading: const Icon(Icons.account_circle_outlined,
+                      color: Colors.white),
+                  title: const Text('YouTube Music',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    ytmAuth.isSignedIn
+                        ? (ytmAuth.accountName.isNotEmpty
+                            ? 'Signed in as ${ytmAuth.accountName}'
+                            : 'Signed in')
+                        : 'Not signed in — tap to sign in',
+                    style: const TextStyle(color: Colors.white54),
+                  ),
+                  trailing: ytmAuth.isSignedIn
+                      ? TextButton(
+                          onPressed: () async {
+                            await ytmAuth.signOut();
+                            await WebViewCookieManager().clearCookies();
+                          },
+                          child: const Text('Sign out'),
+                        )
+                      : const Icon(Icons.chevron_right_rounded,
+                          color: Colors.white54),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<bool>(
+                      builder: (_) => const YouTubeMusicSignInScreen(),
+                    ),
+                  ),
+                ),
+      ])],
+    );
   }
 }
 
@@ -382,9 +436,117 @@ class _SourcesSettingsPage extends StatelessWidget {
                   color: Colors.white54),
               onTap: () => _editAudioEndpoint(context, audioSources, type),
             ),
+          if (audioSources.supportsPersonalLossless)
+            ListTile(
+              leading: const Icon(Icons.library_music_outlined, color: Colors.white),
+              title: const Text('Navidrome / OpenSubsonic',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                audioSources.navidrome.connected
+                    ? '${audioSources.navidrome.server!.host} · session connected'
+                    : 'Optional personal FLAC library · HTTPS only',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded,
+                  color: Colors.white54),
+              onTap: () => _editNavidrome(context, audioSources.navidrome),
+            ),
         ]),
       ],
     );
+  }
+
+  Future<void> _editNavidrome(
+      BuildContext context, NavidromeAudioSource source) async {
+    final form = GlobalKey<FormState>();
+    var address = source.server?.toString() ?? '';
+    var apiKey = '';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => SoulGlassAlertDialog(
+        title: const Text('Navidrome / OpenSubsonic'),
+        content: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Connect a library you own or are authorized to access. '
+                  'In Lossless mode YouTube remains first; original FLAC from '
+                  'this library is an optional fallback. The connection and '
+                  'API key are kept only until you disconnect or restart the app. '
+                  'Create a revocable API key in Navidrome’s Players & API keys.',
+                ),
+                TextFormField(
+                  initialValue: address,
+                  decoration: const InputDecoration(
+                    labelText: 'HTTPS server base URL',
+                    hintText: 'https://music.example.com',
+                  ),
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (value) => address = value,
+                  validator: (value) =>
+                      NavidromeAudioSource.parseServer(value ?? '') == null
+                          ? 'Enter your HTTPS server base URL.'
+                          : null,
+                ),
+                TextFormField(
+                  decoration: const InputDecoration(
+                    labelText: 'Revocable API key (not password)',
+                  ),
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  onChanged: (value) => apiKey = value,
+                  validator: (value) =>
+                      NavidromeAudioSource.validApiKey(value?.trim() ?? '')
+                          ? null
+                          : 'Enter a valid API key.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          if (source.connected)
+            TextButton(
+              onPressed: () {
+                source.disconnect();
+                Navigator.of(dialogContext).pop(false);
+              },
+              child: const Text('Disconnect'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.of(dialogContext).pop(true);
+              }
+            },
+            child: const Text('Connect'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      final connected = await source.connect(address, apiKey);
+      apiKey = '';
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(connected
+              ? 'Personal library connected for this session.'
+              : 'Could not connect. Check HTTPS and the API key.'),
+        ));
+      }
+    }
+    apiKey = '';
   }
 
   Future<void> _editAudioEndpoint(
@@ -393,7 +555,7 @@ class _SourcesSettingsPage extends StatelessWidget {
     var input = sources.endpoint(type)?.toString() ?? '';
     final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SoulGlassAlertDialog(
         title: Text(type.label),
         content: Form(
           key: form,
@@ -587,6 +749,22 @@ class _ContentPreferencesPage extends StatelessWidget {
               ),
               value: prefs.preferMusicOnlyVersion,
               onChanged: (v) => _runToggleAction(context, () => prefs.setPreferMusicOnlyVersion(v), readError: () => prefs.saveError),
+            ),
+          ),
+          _HighlightableSetting(
+            settingId: 'content_prefer_original_recordings',
+            highlightId: highlightId,
+            child: SwitchListTile(
+              secondary: const Icon(Icons.album_outlined, color: Colors.white),
+              title: const Text('Prefer original recordings',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'Prefer originals in recommendations and AutoPlay; labeled covers, remixes and edits remain available in Search.',
+                style: TextStyle(color: Colors.white54),
+              ),
+              value: prefs.preferOriginalRecordings,
+              onChanged: (v) => _runToggleAction(context,
+                  () => prefs.setPreferOriginalRecordings(v), readError: () => prefs.saveError),
             ),
           ),
           _HighlightableSetting(
@@ -1196,7 +1374,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
 
   void _showEqualizerSheet(BuildContext context, PlayerManager player) {
     final prefs = AppPreferences.instance;
-    showModalBottomSheet<void>(
+    showSoulGlassSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF12121A),
@@ -1463,16 +1641,16 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
   }
 
   void _showSleepTimerSheet(BuildContext context, PlayerManager playerManager) {
-    showModalBottomSheet<void>(
+    showSoulGlassSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF12121A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) {
+      builder: (sheetContext) {
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: ListView(
+            shrinkWrap: true,
             children: [
               const Padding(
                 padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
@@ -1494,7 +1672,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     style: TextStyle(color: Colors.white)),
                 onTap: () {
                   playerManager.setSleepTimer(const Duration(minutes: 15));
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                 },
               ),
               ListTile(
@@ -1503,7 +1681,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     style: TextStyle(color: Colors.white)),
                 onTap: () {
                   playerManager.setSleepTimer(const Duration(minutes: 30));
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                 },
               ),
               ListTile(
@@ -1516,7 +1694,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     : null,
                 onTap: () {
                   playerManager.toggleStopAfterTrack();
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                 },
               ),
               ListTile(
@@ -1525,7 +1703,7 @@ class _PlaybackSettingsPageState extends State<_PlaybackSettingsPage> {
                     style: TextStyle(color: Colors.redAccent)),
                 onTap: () {
                   playerManager.cancelSleepTimer();
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                 },
               ),
             ],
@@ -1801,7 +1979,7 @@ class _AppearanceSettingsPage extends StatelessWidget {
 }
 
 void _showLyricsSourcesSheet(BuildContext context) {
-  showModalBottomSheet<void>(
+  showSoulGlassSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: const Color(0xFF141418),
@@ -2026,16 +2204,6 @@ class _HapticsSettingsPage extends StatelessWidget {
                 ? null
                 : haptics.setPlayerVibration,
           ),
-          SwitchListTile(
-            secondary: const Icon(Icons.speed_rounded, color: Colors.white),
-            title: const Text('120fps fluid animations',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text(
-                'Silky high-refresh spring curves & gesture feel',
-                style: TextStyle(color: Colors.white54)),
-            value: haptics.fluidMotion,
-            onChanged: haptics.setFluidMotion,
-          ),
         ]),
       ],
     );
@@ -2204,6 +2372,24 @@ class _RecommendationsSettingsPage extends StatelessWidget {
                 );
               },
             ),
+          ListTile(
+            leading: const Icon(Icons.monitor_heart_outlined, color: Colors.white),
+            title: const Text('Soul AI activity'),
+            subtitle: const Text('Searches, response times and errors for this session'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => SoulAiActivityScreen(listening: ListeningContext.instance),
+            )),
+          ),
+          ListTile(
+            leading: const Icon(Icons.thumb_down_alt_outlined),
+            title: const Text('Hidden recommendations'),
+            subtitle: const Text('Manage recordings hidden on this device'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => const HiddenRecommendationsScreen(),
+            )),
+          ),
           const ListeningContextSettings(),
           const LocalAdminTile(),
         ]),

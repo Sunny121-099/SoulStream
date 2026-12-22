@@ -21,7 +21,9 @@ internal class SharedDownloadFiles(private val activity: Activity) {
     private val resolver = activity.contentResolver
 
     fun publish(path: String, title: String, artist: String, album: String,
-                artwork: String, fallback: String): Map<String, String>? {
+                artwork: String, fallback: String, quality: String = "",
+                qualityWarning: String = "", source: String = "",
+                recordingVideoId: String = ""): Map<String, String>? {
         if (Build.VERSION.SDK_INT < 29) return null
         val file = File(path).canonicalFile
         val roots = listOfNotNull(activity.filesDir, activity.getExternalFilesDir(Environment.DIRECTORY_MUSIC))
@@ -59,7 +61,13 @@ internal class SharedDownloadFiles(private val activity: Activity) {
         }
         if (file.extension.lowercase() !in setOf("aac", "mp3")) {
             runCatching {
+                // Preserve downloaded lossless bytes and original embedded tags.
+                // Export additional locally measured metadata in the sidecar.
                 val tags = org.json.JSONObject(mapOf("title" to title, "artist" to artist, "album" to album))
+                if (quality.isNotBlank()) tags.put("audioQuality", quality)
+                if (qualityWarning.isNotBlank()) tags.put("qualityWarning", qualityWarning)
+                if (source.isNotBlank()) tags.put("source", source)
+                if (recordingVideoId.isNotBlank()) tags.put("recordingVideoId", recordingVideoId)
                 val actual = resolver.query(audioUri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
                     null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
                 val base = (actual ?: "$name.${file.extension}").substringBeforeLast(".")

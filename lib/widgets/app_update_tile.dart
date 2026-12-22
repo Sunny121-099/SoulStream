@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -233,7 +234,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     final downloading = _state == 'downloading';
     final showAction = !_checking && _update != null;
     final version = _update?.version;
-    return AlertDialog(
+    return SoulGlassAlertDialog(
       title: Text(version == null ? 'App updates' : 'Update available'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

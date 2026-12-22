@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -25,6 +26,7 @@ final class LosslessDecoder {
     private volatile boolean cancelled;
     private final long deadline = SystemClock.elapsedRealtime() + 90000;
     String codec;
+    int bitDepth;
 
     LosslessDecoder(Context context) { this.context = context; }
 
@@ -49,8 +51,9 @@ final class LosslessDecoder {
         return fd;
     }
 
-    ByteBuffer load(String url, int rate, int channels, long durationMs) throws IOException {
-        long bytes = durationMs * rate * channels * 2 / 1000;
+    ByteBuffer load(String url, int rate, int channels, int sampleBytes,
+                    int expectedDepth, long durationMs) throws IOException {
+        long bytes = durationMs * rate * channels * sampleBytes / 1000;
         if (durationMs < 1000 || bytes <= 0 || bytes > LIMIT ||
                 context.getCacheDir().getUsableSpace() < bytes * 2 + 16777216)
             throw new IOException("Not enough temporary space for this recording");
@@ -78,6 +81,14 @@ final class LosslessDecoder {
                 request = null;
             }
             check();
+            LosslessHeader header = LosslessHeader.read(source);
+            bitDepth = header.bits;
+            if (header.rate != rate || header.channels != channels ||
+                    (bitDepth != 16 && bitDepth != 24) ||
+                    (expectedDepth != 0 && expectedDepth != bitDepth) ||
+                    (bitDepth == 24 && sampleBytes != 4))
+                throw new IOException("Source precision or geometry differs");
+            codec = header.codec;
             source.seek(0);
             MediaExtractor extractor = new MediaExtractor();
             try {
@@ -86,16 +97,22 @@ final class LosslessDecoder {
                     throw new IOException("No single authorized lossless track");
                 MediaFormat format = extractor.getTrackFormat(0);
                 String mime = format.getString(MediaFormat.KEY_MIME);
-                checkFormat(format, rate, channels);
+                checkGeometry(format, rate, channels);
                 if (!format.containsKey(MediaFormat.KEY_DURATION) ||
                     Math.abs(format.getLong(MediaFormat.KEY_DURATION) / 1000 - durationMs) > 250)
                     throw new IOException("Recording duration differs");
                 extractor.selectTrack(0);
-                if ("audio/flac".equals(mime)) {
-                    codec = "FLAC";
-                    decodeFlac(extractor, format, decoded.getChannel(), rate, channels);
-                } else if ("audio/raw".equals(mime) && source.readInt() == 0x52494646) {
-                    codec = "WAV";
+                if ("audio/flac".equals(mime) && "FLAC".equals(codec)) {
+                    if (sampleBytes == 4) format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT);
+                    decodeFlac(extractor, format, decoded.getChannel(), rate, channels, sampleBytes);
+                } else if ("audio/raw".equals(mime) && "WAV".equals(codec)) {
+                    int encoding = bitDepth == 24 ? AudioFormat.ENCODING_PCM_24BIT_PACKED
+                        : AudioFormat.ENCODING_PCM_16BIT;
+                    // Extractor output must actually retain the container precision.
+                    if ((!format.containsKey(MediaFormat.KEY_PCM_ENCODING) && bitDepth == 24) ||
+                        (format.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                         format.getInteger(MediaFormat.KEY_PCM_ENCODING) != encoding))
+                        throw new IOException("Native WAV precision was not verified");
                     ByteBuffer sample = ByteBuffer.allocateDirect(262144);
                     while (true) {
                         check();
@@ -104,24 +121,56 @@ final class LosslessDecoder {
                         if (n < 0) break;
                         sample.position(0);
                         sample.limit(n);
-                        append(decoded.getChannel(), sample);
+                        if (sampleBytes == 4) {
+                            sample.order(ByteOrder.LITTLE_ENDIAN);
+                            int inputBytes = bitDepth / 8;
+                            if (n % inputBytes != 0) throw new IOException("Invalid PCM frame");
+                            ByteBuffer converted = ByteBuffer.allocate(n / inputBytes * 4).order(ByteOrder.LITTLE_ENDIAN);
+                            while (sample.hasRemaining()) {
+                                int value = bitDepth == 16 ? sample.getShort() :
+                                    (sample.get() & 255) | ((sample.get() & 255) << 8) | (sample.get() << 16);
+                                converted.putFloat(value / (bitDepth == 16 ? 32768f : 8388608f));
+                            }
+                            converted.flip();
+                            append(decoded.getChannel(), converted);
+                        } else append(decoded.getChannel(), sample);
                         if (!extractor.advance()) break;
                     }
                 } else throw new IOException("Lossless format cannot be verified");
             } finally {
                 extractor.release();
             }
-            if (Math.abs(decoded.length() - bytes) > rate * channels / 2)
+            if (Math.abs(decoded.length() - bytes) > (long)rate * channels * sampleBytes / 4)
                 throw new IOException("Incomplete lossless recording");
-            return decoded.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, decoded.length()).load();
+            ByteBuffer pcm = decoded.getChannel()
+                .map(FileChannel.MapMode.READ_ONLY, 0, decoded.length()).load()
+                .order(ByteOrder.LITTLE_ENDIAN);
+            if (bitDepth == 24) {
+                // Reject a decoder that reports float while only returning
+                // samples on the 16-bit lattice. This is a precision check,
+                // not proof that a source was originally mastered at 24 bit.
+                boolean precision = false;
+                int samples = pcm.remaining() / 4;
+                int step = Math.max(1, samples / 8192);
+                for (int i = 0; i < samples; i += step) {
+                    float sample = pcm.getFloat(i * 4);
+                    if (Float.isNaN(sample) || Float.isInfinite(sample))
+                        throw new IOException("Invalid decoded sample");
+                    double scaled = sample * 32768.0;
+                    if (Math.abs(scaled - Math.rint(scaled)) > 1e-6) {
+                        precision = true;
+                        break;
+                    }
+                }
+                if (!precision) throw new IOException("Higher precision could not be verified");
+            }
+            return pcm;
         }
     }
 
-    private static void checkFormat(MediaFormat format, int rate, int channels) throws IOException {
+    private static void checkGeometry(MediaFormat format, int rate, int channels) throws IOException {
         if (format.getInteger(MediaFormat.KEY_SAMPLE_RATE) != rate ||
-                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) != channels ||
-                (format.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                 format.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT))
+                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) != channels)
             throw new IOException("Sample rate or output format differs");
     }
 
@@ -131,13 +180,13 @@ final class LosslessDecoder {
     }
 
     private void decodeFlac(MediaExtractor extractor, MediaFormat format, FileChannel fd,
-                            int rate, int channels) throws IOException {
+                            int rate, int channels, int sampleBytes) throws IOException {
         MediaCodec decoder = MediaCodec.createDecoderByType("audio/flac");
         try {
             decoder.configure(format, null, null, 0);
             decoder.start();
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            boolean done = false;
+            boolean done = false, outputVerified = false;
             for (;;) {
                 check();
                 int index = done ? -1 : decoder.dequeueInputBuffer(5000);
@@ -153,9 +202,22 @@ final class LosslessDecoder {
                 }
                 int output = decoder.dequeueOutputBuffer(info, done ? 10000 : 0);
                 if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    checkFormat(decoder.getOutputFormat(), rate, channels);
+                    MediaFormat outputFormat = decoder.getOutputFormat();
+                    checkGeometry(outputFormat, rate, channels);
+                    int encoding = outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING) ?
+                        outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) : AudioFormat.ENCODING_PCM_16BIT;
+                    if (encoding != (sampleBytes == 4 ? AudioFormat.ENCODING_PCM_FLOAT : AudioFormat.ENCODING_PCM_16BIT))
+                        throw new IOException("Native FLAC decoder precision differs");
+                    outputVerified = true;
                 } else if (output >= 0) {
-                    if (info.size > 0) append(fd, decoder.getOutputBuffer(output));
+                    if (info.size > 0) {
+                        if (!outputVerified || info.size % (channels * sampleBytes) != 0)
+                            throw new IOException("Unverified PCM output");
+                        ByteBuffer pcm = decoder.getOutputBuffer(output);
+                        pcm.position(info.offset);
+                        pcm.limit(info.offset + info.size);
+                        append(fd, pcm);
+                    }
                     decoder.releaseOutputBuffer(output, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
                 }

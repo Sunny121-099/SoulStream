@@ -20,7 +20,7 @@ void main() {
               ))),
         ));
     void check(String name) {
-      expect(find.bySemanticsLabel('SoulStream · Crafted for $name by Sunny ♡'),
+      expect(find.bySemanticsLabel('Crafted for $name by Sunny ♡'),
           findsOneWidget);
       expect(find.textContaining('Sharma'), findsNothing);
       expect(find.textContaining('@'), findsNothing);
@@ -30,6 +30,9 @@ void main() {
     check('you');
     await auth.saveSession(
         cookie: 'SAPISID=fixture', accountName: '  Rohit Sharma  ');
+    await tester.pump();
+    check('Rohit');
+    await auth.saveSession(cookie:'SAPISID=fixture');
     await tester.pump();
     check('Rohit');
     final tween = find.byKey(const ValueKey('Rohit'));

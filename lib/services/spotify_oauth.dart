@@ -2,9 +2,17 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'youtube_music_auth.dart';
 import 'package:http/http.dart' as http;
 
 typedef SpotifyProfile = ({String name, List<String> artists});
+
+/// The session-only public display name is never sent or saved as analytics.
+final spotifyListenerName = ValueNotifier<String>('you');
+void updateSpotifyListenerName(SpotifyProfile? profile) {
+  spotifyListenerName.value = YouTubeMusicAuth.safeFirstName(profile?.name ?? '') ?? 'you';
+}
 
 class SpotifyOAuth {
   static const clientKey = 'spotify_client_id';

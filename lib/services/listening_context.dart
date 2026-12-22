@@ -95,7 +95,9 @@ class ListeningContext extends ChangeNotifier {
           ? 'http://127.0.0.1:8765'
           : (!kIsWeb ? soulBackendUrl : ''),
     ),
-  }) : _backend = _parseBackend(backendUrl) {
+    Future<bool> Function()? locationPermissionCheck,
+  }) : _backend = _parseBackend(backendUrl),
+       _locationPermissionCheck = locationPermissionCheck ?? _checkLocationPermission {
     ready = _load();
   }
 
@@ -111,8 +113,10 @@ class ListeningContext extends ChangeNotifier {
   );
   ValueListenable<GeminiActivity> get geminiActivity => _geminiActivity;
   Object? _activitySession;
+  bool _activityDetails = false;
 
-  void recordGeminiActivity(bool record) {
+  void recordGeminiActivity(bool record, {bool includeDiagnostics = true}) {
+    _activityDetails = record && includeDiagnostics;
     _activitySession = record ? Object() : null;
     _geminiActivity.value = (recording: record, exchanges: const []);
   }
@@ -125,8 +129,31 @@ class ListeningContext extends ChangeNotifier {
   }
 
   late final Future<void> ready;
-  bool enabled = false;
+  bool enabled = true;
   bool useLocation = false;
+  bool? _locationPreference;
+  final Future<bool> Function() _locationPermissionCheck;
+
+  static Future<bool> _checkLocationPermission() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return false;
+      final permission = await Geolocator.checkPermission();
+      return permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always;
+    } catch (_) { return false; }
+  }
+
+  Future<void> refreshLocationPermission({bool notify = true}) async {
+    final permitted = _locationPreference != false && await _locationPermissionCheck();
+    // User can opt out independently of Android location permission.
+    final next = permitted && _locationPreference != false;
+    if (next == useLocation) return;
+    useLocation = next;
+    _weather = null;
+    _weatherAt = null;
+    _rankedInput = null;
+    if (notify) notifyListeners();
+  }
   List<String> _preferredArtists = const [];
   List<String> get preferredArtists => _preferredArtists;
   bool get hasAiBackend => _backend != null;
@@ -160,8 +187,9 @@ class ListeningContext extends ChangeNotifier {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      enabled = prefs.getBool(_enabledKey) ?? false;
-      useLocation = prefs.getBool(_locationKey) ?? false;
+      enabled = prefs.getBool(_enabledKey) ?? true;
+      _locationPreference = prefs.getBool(_locationKey);
+      await refreshLocationPermission(notify: false);
       _preferredArtists = List.unmodifiable(
           prefs.getStringList(_artistsKey) ?? const <String>[]);
     } catch (_) {}
@@ -227,6 +255,7 @@ class ListeningContext extends ChangeNotifier {
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_locationKey, value);
+    _locationPreference = value;
     useLocation = value;
     _weather = null;
     _weatherAt = null;
@@ -247,6 +276,8 @@ class ListeningContext extends ChangeNotifier {
 
   Future<ListeningSituation?> readSituation() async {
     await ready;
+    if (!enabled) return null;
+    await refreshLocationPermission();
     if (!enabled) return null;
     final now = DateTime.now();
     final deviceInfo = await device();
@@ -334,40 +365,53 @@ class ListeningContext extends ChangeNotifier {
     };
   }
 
-  Future<bool> hummingAvailable() async {
+  Future<bool> songRecognitionAvailable() async {
     final backend = _backend;
     if (backend == null) return false;
     try {
-      final response = await http.get(
-        backend.replace(path: '/v1/auto-moods/humming'),
-      ).timeout(const Duration(seconds: 5));
-      return response.statusCode == 200 && jsonDecode(response.body)['available'] == true;
+      final client = http.Client();
+      try {
+        final request = http.Request(
+          'GET', backend.replace(path: '/v1/auto-moods/song-recognition'),
+        )..followRedirects = false;
+        final response = await client.send(request).then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 5));
+        if (response.statusCode != 200) return false;
+        final data = jsonDecode(response.body);
+        return data['available'] == true && data['provider'] == 'shazamio';
+      } finally {
+        client.close();
+      }
     } catch (_) {
       return false;
     }
   }
 
-  Future<List<({String title, String artist})>> matchHumming(Uint8List clip) async {
+  Future<List<({String title, String artist})>> matchPlayingSong(Uint8List clip) async {
     final backend = _backend;
-    if (backend == null) throw StateError('Voice search is unavailable');
+    if (backend == null) throw StateError('Song recognition is unavailable');
     final client = http.Client();
     try {
       final request = http.Request(
-        'POST', backend.replace(path: '/v1/auto-moods/humming'),
+        'POST', backend.replace(path: '/v1/auto-moods/song-recognition'),
       )
         ..followRedirects = false
         ..headers['content-type'] = 'audio/mp4'
         ..bodyBytes = clip;
       final response = await client.send(request).then(http.Response.fromStream)
           .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 429) {
+        throw StateError('Song recognition is busy. Please try again later.');
+      }
       if (response.statusCode != 200) {
-        throw StateError('Voice search is unavailable');
+        throw StateError('Song recognition is unavailable. Please try again.');
       }
       final matches = jsonDecode(utf8.decode(response.bodyBytes))['matches'] as List;
       return [
         for (final match in matches.take(3))
           if (match case {'title': final String title, 'artist': final String artist})
-            (title: title, artist: artist),
+            if (title.trim().isNotEmpty && title.length <= 160 && artist.length <= 160)
+              (title: title, artist: artist),
       ];
     } finally {
       client.close();
@@ -483,6 +527,17 @@ class ListeningContext extends ChangeNotifier {
     return summary is String && summary.trim().isNotEmpty ? summary : null;
   }
 
+  static String _publicActivityFields(String action, String body,
+      Map<String, dynamic>? reply) {
+    if (action != 'search' && action != 'chat') return '{}';
+    final request = (jsonDecode(body) as Map<String, dynamic>)['request'];
+    final query = reply?['query'];
+    return jsonEncode({
+      if (request is String) 'request': _metadata(request, ''),
+      if (query is String) 'query': _metadata(query, ''),
+    });
+  }
+
   Future<Map<String, dynamic>?> _requestAi(String action, String body,
       {bool requestCopy = false}) async {
     final backend = _backend;
@@ -499,7 +554,9 @@ class ListeningContext extends ChangeNotifier {
       ..followRedirects = false
       ..headers['content-type'] = 'application/json'
       ..body = body;
-    if (session != null) request.headers['x-soulstream-activity'] = '1';
+    if (session != null && _activityDetails) {
+      request.headers['x-soulstream-activity'] = '1';
+    }
     final client = http.Client();
     int? statusCode;
     Map<String, dynamic>? reply;
@@ -525,11 +582,11 @@ class ListeningContext extends ChangeNotifier {
         final exchange = (
           action: action,
           startedAt: startedAt,
-          sent: body,
-          prompt: prompt is String && prompt.isNotEmpty
+          sent: _activityDetails ? body : _publicActivityFields(action, body, reply),
+          prompt: _activityDetails && prompt is String && prompt.isNotEmpty
               ? String.fromCharCodes(prompt.runes.take(16000))
               : null,
-          copy: action == 'rank' && copy is Map && copy.isNotEmpty
+          copy: _activityDetails && action == 'rank' && copy is Map && copy.isNotEmpty
               ? String.fromCharCodes(
                   const JsonEncoder.withIndent('  ')
                       .convert(copy)
@@ -537,7 +594,16 @@ class ListeningContext extends ChangeNotifier {
                       .take(2400),
                 )
               : null,
-          reply: switch ((action, indices, summary)) {
+          reply: !_activityDetails
+              ? switch (action) {
+                  'rank' => indices is List && indices.isNotEmpty ? true : null,
+                  'chat' => reply?['reply'] is String &&
+                          (reply!['reply'] as String).trim().isNotEmpty ? true : null,
+                  'search' => reply?['query'] is String &&
+                          (reply!['query'] as String).trim().isNotEmpty ? true : null,
+                  _ => null,
+                }
+              : switch ((action, indices, summary)) {
             ('rank', List values, _) =>
               values.whereType<int>().take(10).toList(),
             ('diagnostics', _, String text) =>

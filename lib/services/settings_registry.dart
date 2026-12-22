@@ -324,6 +324,13 @@ class SettingsRegistry {
       ],
     ),
     SettingsControlEntry(
+      id: 'content_prefer_original_recordings',
+      title: 'Prefer original recordings',
+      subtitle: 'Prefer originals in recommendations and AutoPlay',
+      category: SettingsCategory.contentPreferences,
+      synonyms: ['original songs', 'remix', 'cover', 'slowed', 'sped up', 'original recording'],
+    ),
+    SettingsControlEntry(
       id: 'content_hide_recents',
       specNumber: 15,
       title: 'Hide Recents',
@@ -519,6 +526,9 @@ class SettingsRegistry {
         'servers',
         'endpoints',
         'youtube music',
+        'navidrome',
+        'opensubsonic',
+        'personal library',
         'streaming',
         'quality',
       ],
@@ -681,6 +691,13 @@ class SettingsRegistry {
 
     // Miscellaneous
     SettingsControlEntry(
+      id: 'analytics_privacy',
+      title: 'Privacy & analytics',
+      subtitle: 'Optional usage statistics & local consent',
+      category: SettingsCategory.misc,
+      synonyms: ['consent', 'analytics', 'privacy', 'usage statistics', 'reset local choice'],
+    ),
+    SettingsControlEntry(
       id: 'misc_hide_status_bar',
       title: 'Hide status bar in player',
       subtitle: 'Hide clock, battery and notification icons in full player',
@@ -714,6 +731,23 @@ class SettingsRegistry {
         'version',
         'release',
         'upgrade',
+      ],
+    ),
+    SettingsControlEntry(
+      id: 'about_soulstream',
+      title: 'About SoulStream',
+      subtitle: 'Developer, credits, links & app version',
+      category: SettingsCategory.misc,
+      synonyms: <String>[
+        'developer',
+        'creator',
+        'Sunny Das',
+        'GitHub',
+        'report a bug',
+        'privacy',
+        'credits',
+        'lyrics attribution',
+        'lyrics providers',
       ],
     ),
   ];

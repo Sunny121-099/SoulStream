@@ -21,3 +21,8 @@ build/
 *.jks
 *.keystore
 local.properties
+
+# Private analytics preview configuration (never commit)
+android/app/google-services.json
+android/app/src/**/google-services.json
+*.private.firebase.json

@@ -181,12 +181,33 @@ class LyricsResult {
   final Uri? link;
   final Uri? authorLink;
 
+  // Optional in-memory compact-only recording alternative. The primary
+  // result remains intact for expanded lyrics and required attribution.
+  final LyricsResult? compactAlternative;
+
+  LyricsResult? get compactPreview => !needsCredit
+      ? this
+      : compactAlternative != null && !compactAlternative!.needsCredit &&
+              compactAlternative!.isSynced
+          ? compactAlternative
+          : null;
+
   // These two catalogues require links where their lyrics are displayed.
   // BiniLyrics can resolve its documents directly through lrc.red.
   String get creditLabel => switch (link?.host) {
     'lrc.red' => 'lrc.red',
     'unison.betterlyrics.org' => 'Lyrics from Unison',
-    _ => '',
+    _ => switch (provider) {
+      LyricsProvider.lrcRed => 'lrc.red',
+      LyricsProvider.unison => 'Lyrics from Unison',
+      _ => '',
+    },
+  };
+  Uri? get requiredCreditLink => switch (creditLabel) {
+    'lrc.red' => link?.host == 'lrc.red' ? link : Uri.https('lrc.red', '/'),
+    'Lyrics from Unison' => link?.host == 'unison.betterlyrics.org'
+        ? link : Uri.https('unison.betterlyrics.org', '/'),
+    _ => null,
   };
   bool get needsCredit => creditLabel.isNotEmpty;
 
@@ -205,6 +226,7 @@ class LyricsResult {
         credit: by ?? credit,
         link: url ?? link,
         authorLink: author ?? authorLink,
+        compactAlternative: compactAlternative,
       );
 
   const LyricsResult({
@@ -216,6 +238,7 @@ class LyricsResult {
     this.credit = '',
     this.link,
     this.authorLink,
+    this.compactAlternative,
   });
 
   bool get isEmpty => syncedLines.isEmpty && plainLyrics.trim().isEmpty;
@@ -275,8 +298,14 @@ class LyricsService {
       return track.title.isNotEmpty && track.artist.isNotEmpty;
     }).toList();
     if (eligible.isEmpty) return const LyricsResult();
+    final available = <LyricsResult>[
+      for (final entry in _cache.entries)
+        if (entry.key.$1 == track) entry.value,
+    ];
     final cached = _cache[key];
-    if (!refresh && cached != null) return cached;
+    if (!refresh && cached != null) {
+      return _withCompactAlternative(cached, available, config);
+    }
 
     final id = _request;
     final revision = _revision;
@@ -285,7 +314,8 @@ class LyricsService {
     final preferWords = rankByRecording || config.prioritizeSyllable;
     Future<LyricsResult> lookup(LyricsProvider source) async {
       try {
-        final result = await sources.get(source).timeout(const Duration(seconds: 4));
+        final result = normalizeTimedResult(
+            await sources.get(source).timeout(const Duration(seconds: 4)));
         if (result.isEmpty) return const LyricsResult();
         if (track.seconds > 0 && result.syncedLines.isNotEmpty) {
           final limit = Duration(seconds: track.seconds + 1);
@@ -296,8 +326,10 @@ class LyricsService {
         }
         final exactVideo = source == LyricsProvider.youtubeCaptions ||
             source == LyricsProvider.youtubeMusic;
-        return result.attributed(source,
+        final attributed = result.attributed(source,
             confidence: exactVideo ? LyricsMatch.recording : result.match);
+        if (id == _request && revision == _revision) available.add(attributed);
+        return attributed;
       } catch (_) {
         // A missing track, malformed document or unavailable mirror is a miss.
         return const LyricsResult();
@@ -305,6 +337,7 @@ class LyricsService {
     }
 
     LyricsResult remember(LyricsResult result) {
+      result = _withCompactAlternative(result, available, config);
       if (!result.isEmpty && id == _request && revision == _revision) {
         if (_cache.length >= 80) _cache.remove(_cache.keys.first);
         _cache[key] = result;
@@ -365,6 +398,42 @@ class LyricsService {
       if (client == null) local.close();
       if (_request == id) _active = null;
     }
+  }
+
+  // Never wait for another provider or replace the expanded primary result.
+  // Only reuse completed/cache-hit candidates for the exact request's track
+  // key. A metadata match also needs a strongly matching verified timeline.
+  static LyricsResult _withCompactAlternative(
+      LyricsResult primary, List<LyricsResult> available,
+      LyricsSourcesConfig config) {
+    if (!primary.needsCredit || !primary.isSynced) return primary;
+    LyricsResult? alternate;
+    for (final candidate in [
+      if (primary.compactAlternative != null) primary.compactAlternative!,
+      ...available,
+    ]) {
+      if (candidate.needsCredit || !candidate.isSynced ||
+          candidate.syncedLines.isEmpty || candidate.provider == null ||
+          !config.isEnabled(candidate.provider!)) continue;
+      // Only an exact video source is independently exact. Other
+      // 'recording' evidence can be metadata+duration, so also compare the
+      // actual lyric timeline to the primary result before displaying it.
+      final exactVideo = candidate.match == LyricsMatch.recording &&
+          (candidate.provider == LyricsProvider.youtubeCaptions ||
+              candidate.provider == LyricsProvider.youtubeMusic);
+      final proven = exactVideo ||
+          (candidate.match != LyricsMatch.query &&
+              primary.match != LyricsMatch.query &&
+              _sameTimeline(candidate, primary));
+      if (!proven) continue;
+      if (alternate == null || candidate._rank > alternate._rank) {
+        alternate = candidate;
+      }
+    }
+    return LyricsResult(match: primary.match, syncedLines: primary.syncedLines,
+      plainLyrics: primary.plainLyrics, isSynced: primary.isSynced,
+      provider: primary.provider, credit: primary.credit, link: primary.link,
+      authorLink: primary.authorLink, compactAlternative: alternate);
   }
 
   // Metadata-free karaoke can still improve a verified line transcript.
@@ -429,11 +498,14 @@ class LyricsService {
           }
         }
       }
-      lines.add(LyricLine(
+      final clean = normalizeTimedLine(LyricLine(
         timestamp: Duration(milliseconds: time.round()),
-        text: text.trim(),
-        words: words.map((word) => word.text).join().trim() == text.trim()
-            ? List.unmodifiable(words)
+        text: text.trim(), words: words,
+      ));
+      if (clean.text.isEmpty) continue;
+      lines.add(LyricLine(timestamp:clean.timestamp,text:clean.text,
+        words: clean.words.map((word) => word.text).join().trim() == clean.text
+            ? List.unmodifiable(clean.words)
             : const [],
       ));
     }
@@ -441,34 +513,175 @@ class LyricsService {
     return LyricsResult(syncedLines: lines, isSynced: lines.isNotEmpty);
   }
 
-  /// Parses `[mm:ss.xx]` LRC timestamps into sorted [LyricLine] entries.
-  static List<LyricLine> parseLrc(String lrc) {
-    if (lrc.trim().isEmpty) return const [];
-    final regex = RegExp(r'\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)');
-    final List<LyricLine> parsed = [];
+  // Only syntactically valid time tags are considered metadata. Ordinary
+  // section labels, years, numbers and spoken clock times remain lyric text.
+  static final _lineTag =
+      RegExp(r'^\[(\d{1,3}):([0-5]\d)(?:\.(\d{1,3}))?\]');
+  static final _wordTag =
+      RegExp(r'<(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)\.(\d{1,3})>');
 
-    for (final rawLine in lrc.split('\n')) {
-      final match = regex.firstMatch(rawLine.trim());
-      if (match == null) continue;
+  static Duration _lineTagTime(Match m) => Duration(
+      minutes: int.parse(m[1]!), seconds: int.parse(m[2]!),
+      milliseconds: int.parse((m[3] ?? '').padRight(3, '0')));
+  static Duration _wordTagTime(Match m) => Duration(
+      hours: int.parse(m[1] ?? '0'), minutes: int.parse(m[2]!),
+      seconds: int.parse(m[3]!),
+      milliseconds: int.parse(m[4]!.padRight(3, '0')));
 
-      final minutes = int.tryParse(match.group(1) ?? '0') ?? 0;
-      final seconds = int.tryParse(match.group(2) ?? '0') ?? 0;
-      final fracRaw = match.group(3) ?? '0';
-      final millis = int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0;
-      final text = (match.group(4) ?? '').trim();
+  static bool _sameOffset(Duration a, Duration b) =>
+      (a - b).abs() <= const Duration(milliseconds: 5);
 
-      if (text.isEmpty) continue;
-
-      parsed.add(LyricLine(
-        timestamp: Duration(
-          minutes: minutes,
-          seconds: seconds,
-          milliseconds: millis,
-        ),
-        text: text,
-      ));
+  /// Remove leaked provider markup only when the structured timing supplies
+  /// evidence that the exact token represents that timing. Do not strip an
+  /// arbitrary bracketed clock time embedded in the actual lyric.
+  static LyricLine normalizeTimedLine(LyricLine line) {
+    String clean(String input, Duration expected, Set<Duration> offsets,
+        {bool trim = false}) {
+      var value = input;
+      final leading = value.trimLeft();
+      final first = _lineTag.firstMatch(leading);
+      if (first != null && _sameOffset(_lineTagTime(first), expected)) {
+        // A repeated leading stamp is also metadata if it is one of the
+        // known offsets. Preserve a different bracketed clock as lyric text.
+        value = leading;
+        while (true) {
+          final tag = _lineTag.firstMatch(value);
+          if (tag == null) break;
+          // Multiple leading fractional stamps are LRC metadata once the
+          // first one is corroborated by the structured line time.
+          if (tag[3] == null &&
+              !offsets.any((at) => _sameOffset(_lineTagTime(tag), at))) break;
+          value = value.substring(tag.end).trimLeft();
+        }
+      }
+      value = value.replaceAllMapped(_wordTag, (tag) =>
+          offsets.any((at) => _sameOffset(_wordTagTime(tag), at)) ? '' : tag[0]!);
+      return trim ? value.trim() : value;
     }
 
+    final offsets = {line.timestamp, ...line.words.map((w) => w.timestamp)};
+    final text = clean(line.text, line.timestamp, offsets, trim: true);
+    final tags = _wordTag.allMatches(line.text).toList(growable: false);
+    final enhanced = tags.isEmpty ? null : tags.first;
+    // Some providers wrap an entire ELRC sequence in a timed span.
+    final orderedChain = tags.length >= 2 &&
+        (_wordTagTime(tags.first) - line.timestamp).abs() <=
+            const Duration(seconds: 2) &&
+        List.generate(tags.length - 1, (i) => i).every((i) =>
+            _wordTagTime(tags[i]) <= _wordTagTime(tags[i + 1]));
+    if (enhanced != null &&
+        line.text.substring(0, enhanced.start).trim().isEmpty &&
+        (orderedChain || (line.words.isEmpty &&
+            _sameOffset(_wordTagTime(enhanced), line.timestamp)))) {
+      final at = line.timestamp;
+      final seconds = (at.inSeconds % 60).toString().padLeft(2,'0');
+      final ms = (at.inMilliseconds % 1000).toString().padLeft(3,'0');
+      final parsed = parseLrc('[${at.inMinutes}:$seconds.$ms]${line.text}');
+      if (parsed.isNotEmpty) return parsed.first;
+    }
+    final words = <LyricWord>[
+      for (final word in line.words)
+        LyricWord(timestamp: word.timestamp,
+          text: clean(word.text, word.timestamp, offsets)),
+    ];
+    return LyricLine(timestamp: line.timestamp, text: text, words: words);
+  }
+
+  /// Apply to provider results (including previously stored synced lyrics)
+  /// without changing line/word offsets, matching evidence, or attribution.
+  static LyricsResult normalizeTimedResult(LyricsResult result) {
+    if (result.syncedLines.isEmpty) return result;
+    // Earlier LRCLIB saves could retain a second leading LRC marker in text.
+    // Re-parse this specific format alongside the stored original timestamp
+    // so the previously lost repeated line timing is restored (not guessed).
+    String lineTag(Duration at) {
+      final seconds = at.inSeconds % 60;
+      return '[${at.inMinutes}:${seconds.toString().padLeft(2,'0')}.'
+          '${(at.inMilliseconds % 1000).toString().padLeft(3,'0')}]';
+    }
+    final lines = <LyricLine>[
+      for (final line in result.syncedLines)
+        if (result.provider == LyricsProvider.lrclib &&
+            line.words.isEmpty &&
+            _lineTag.firstMatch(line.text.trimLeft())?[3] != null)
+          ...parseLrc('${lineTag(line.timestamp)}${line.text}')
+        else
+          normalizeTimedLine(line),
+    ]..sort((a,b) => a.timestamp.compareTo(b.timestamp));
+    final sameTranscript = result.plainLyrics.trim() ==
+        result.syncedLines.map((l) => l.text).join('\n').trim();
+    return LyricsResult(
+      match: result.match, syncedLines: lines,
+      plainLyrics: sameTranscript ? lines.map((l) => l.text).join('\n')
+          : result.plainLyrics,
+      isSynced: result.isSynced, provider: result.provider,
+      credit: result.credit, link: result.link, authorLink: result.authorLink,
+      compactAlternative: result.compactAlternative,
+    );
+  }
+
+  /// Parse every leading LRC timestamp. Enhanced LRC word tags are explicit
+  /// absolute times, not inferred syllable timings. A repeated line with
+  /// earlier word timestamps retains only the valid line-level timing.
+  static List<LyricLine> parseLrc(String lrc) {
+    if (lrc.trim().isEmpty) return const [];
+    final parsed = <LyricLine>[];
+    for (final rawLine in lrc.split('\n')) {
+      var body = rawLine.trimLeft();
+      final stamps = <Duration>[];
+      while (true) {
+        final tag = _lineTag.firstMatch(body);
+        if (tag == null) break;
+        stamps.add(_lineTagTime(tag));
+        final rest = body.substring(tag.end);
+        final next = _lineTag.firstMatch(rest.trimLeft());
+        // An adjacent timestamp is a repeated LRC line; after a separating
+        // space an un-fractioned clock like [12:34] may be the actual lyric.
+        if (rest != rest.trimLeft() && next != null && next[3] == null) {
+          body = rest.trimLeft();
+          break;
+        }
+        body = rest.trimLeft();
+      }
+      if (stamps.isEmpty) continue;
+      final tags = _wordTag.allMatches(body).toList(growable: false);
+      final text = body.replaceAll(_wordTag, '').trim();
+      if (text.isEmpty) continue;
+      final enhanced = <LyricWord>[];
+      // A non-timed prefix cannot be given invented word timing.
+      if (tags.isNotEmpty && body.substring(0, tags.first.start).trim().isEmpty) {
+        for (var i = 0; i < tags.length; i++) {
+          final tag = tags[i];
+          final end = i+1 < tags.length ? tags[i+1].start : body.length;
+          final token = body.substring(tag.end, end);
+          if (token.isNotEmpty) {
+            enhanced.add(LyricWord(timestamp: _wordTagTime(tag), text: token));
+          }
+        }
+      }
+      // The closing ELRC marker often follows a trailing space.
+      while (enhanced.isNotEmpty && enhanced.first.text.trim().isEmpty) {
+        enhanced.removeAt(0);
+      }
+      while (enhanced.isNotEmpty && enhanced.last.text.trim().isEmpty) {
+        enhanced.removeLast();
+      }
+      if (enhanced.isNotEmpty) {
+        final first = enhanced.first;
+        enhanced[0] = LyricWord(timestamp: first.timestamp, text: first.text.trimLeft());
+        final last = enhanced.last;
+        enhanced[enhanced.length - 1] = LyricWord(
+          timestamp: last.timestamp, text: last.text.trimRight());
+      }
+      for (final timestamp in stamps.toSet()) {
+        final line = LyricLine(timestamp:timestamp, text:text, words:enhanced);
+        // Never shift absolute ELRC markers to manufacture a second timeline.
+        final validWords = line.hasWordTiming &&
+            enhanced.map((w) => w.text).join() == text;
+        parsed.add(LyricLine(timestamp:timestamp, text:text,
+          words: validWords ? List.unmodifiable(enhanced) : const []));
+      }
+    }
     parsed.sort((a, b) => a.timestamp.compareTo(b.timestamp));
     return parsed;
   }

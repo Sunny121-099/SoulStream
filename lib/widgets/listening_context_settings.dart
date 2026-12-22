@@ -1,14 +1,61 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 
 import '../services/listening_context.dart';
 import 'auto_moods_control.dart';
 
-class ListeningContextSettings extends StatelessWidget {
-  const ListeningContextSettings({super.key});
+class ListeningContextSettings extends StatefulWidget {
+  const ListeningContextSettings({super.key, this.listening});
+
+  final ListeningContext? listening;
+
+  @override
+  State<ListeningContextSettings> createState() => _ListeningContextSettingsState();
+}
+
+class _ListeningContextSettingsState extends State<ListeningContextSettings>
+    with WidgetsBindingObserver {
+  ListeningContext get listening => widget.listening ?? ListeningContext.instance;
+
+  Future<void> _refreshPermission() async {
+    final current = listening;
+    await current.ready;
+    if (mounted && identical(current, listening)) {
+      await current.refreshLocationPermission();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Permission may have been granted on another tab since startup.
+    unawaited(_refreshPermission());
+  }
+
+  @override
+  void didUpdateWidget(covariant ListeningContextSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.listening, widget.listening)) {
+      unawaited(_refreshPermission());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refreshPermission());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final listening = ListeningContext.instance;
     return ListenableBuilder(
       listenable: listening,
       builder: (context, _) => Column(
@@ -53,7 +100,7 @@ class ListeningContextSettings extends StatelessWidget {
     var value = listening.preferredArtists.join(', ');
     final artists = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
+      builder: (dialog) => SoulGlassAlertDialog(
         title: const Text('Favorite artists for Soul'),
         content: TextFormField(
           initialValue: value,

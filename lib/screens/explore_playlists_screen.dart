@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../services/app_preferences.dart';
+import '../services/disliked_tracks.dart';
+import '../services/recommendation_filter.dart';
+import '../services/original_recording_policy.dart';
 import '../services/player_manager.dart';
 import '../models/playback_origin.dart';
 import '../models/song.dart';
@@ -33,6 +36,20 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
   late var _playlists =
       widget.catalog.explorePlaylists(widget.title, widget.query);
 
+  @override
+  void initState() {
+    super.initState();
+    AppPreferences.instance.addListener(_preferencesChanged);
+  }
+
+  @override
+  void dispose() {
+    AppPreferences.instance.removeListener(_preferencesChanged);
+    super.dispose();
+  }
+
+  void _preferencesChanged() { if (mounted) setState(() {}); }
+
   Future<void> _refresh() async {
     final next = widget.catalog.explorePlaylists(widget.title, widget.query);
     setState(() => _playlists = next);
@@ -54,7 +71,12 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
               !snapshot.hasData) {
             return const GridSkeletonView();
           }
-          final playlists = snapshot.data ?? [];
+          final catalogPlaylists = snapshot.data ?? [];
+          final playlists = AppPreferences.instance.preferOriginalRecordings
+              ? catalogPlaylists.where((playlist) =>
+                  !OriginalRecordingPolicy.isExplicitAlternate(title: playlist.title,
+                      album: playlist.title)).toList()
+              : catalogPlaylists;
           if (playlists.isEmpty) {
             return SoulStreamErrorState(
               message: ErrorHumor.nextFeedLine(),
@@ -87,6 +109,7 @@ class _ExplorePlaylistsScreenState extends State<ExplorePlaylistsScreen> {
                         builder: (_) => PlaylistTracksScreen(
                           catalog: widget.catalog,
                           playlist: playlist,
+                          isRecommendation: true,
                         ),
                       )),
                       child: Column(
@@ -133,10 +156,12 @@ class PlaylistTracksScreen extends StatefulWidget {
     required this.catalog,
     required this.playlist,
     this.isMix = false,
+    this.isRecommendation = false,
     this.initialTracks,
   });
 
   final bool isMix;
+  final bool isRecommendation;
   final YouTubeSearchResult? initialTracks;
 
   final YouTubeApiService catalog;
@@ -150,6 +175,24 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
   late var _tracks = widget.initialTracks == null
       ? widget.catalog.playlistTracks(widget.playlist.id)
       : Future.value(widget.initialTracks!);
+
+  @override
+  void initState() {
+    super.initState();
+    DislikedTracks.instance.addListener(_hiddenChanged);
+    AppPreferences.instance.addListener(_hiddenChanged);
+  }
+
+  @override
+  void dispose() {
+    DislikedTracks.instance.removeListener(_hiddenChanged);
+    AppPreferences.instance.removeListener(_hiddenChanged);
+    super.dispose();
+  }
+
+  void _hiddenChanged() {
+    if (mounted && (widget.isMix || widget.isRecommendation)) setState(() {});
+  }
 
   Future<void> _refresh() async {
     final next = widget.catalog.playlistTracks(widget.playlist.id);
@@ -172,7 +215,13 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
               !snapshot.hasData) {
             return const TrackListSkeleton();
           }
-          final tracks = snapshot.data?.items ?? [];
+          final available = snapshot.data?.items ?? [];
+          final tracks = widget.isMix || widget.isRecommendation
+              ? RecommendationFilter.filterAutomaticVideos(available)
+              : available;
+          if (tracks.isEmpty && available.isNotEmpty) {
+            return const Center(child: Text('No visible recommendations in this mix.'));
+          }
           if (tracks.isEmpty) {
             return SoulStreamErrorState(
               message: ErrorHumor.nextFeedLine(),

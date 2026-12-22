@@ -2,11 +2,16 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/player_manager.dart';
+import '../services/disliked_tracks.dart';
 import 'song_tile.dart';
 
 class MusicShelves extends StatelessWidget {
-  const MusicShelves({super.key, required this.tracks});
+  const MusicShelves({super.key, required this.tracks, this.showFeatured = true,
+    this.showRecents = true, this.hideVideos = false});
   final List<Song> tracks;
+  final bool showFeatured;
+  final bool showRecents;
+  final bool hideVideos;
 
   @override
   Widget build(BuildContext context) {
@@ -16,7 +21,7 @@ class MusicShelves extends StatelessWidget {
     return LayoutBuilder(builder: (context, box) {
       final side = math.min(260.0, box.maxWidth * .68);
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (tracks.isNotEmpty) SizedBox(height: side, child: ListView.separated(
+        if (showFeatured && tracks.isNotEmpty) SizedBox(height: side, child: ListView.separated(
           scrollDirection: Axis.horizontal, itemCount: math.min(tracks.length, 7),
           separatorBuilder: (_, __) => const SizedBox(width: 14),
           itemBuilder: (_, i) {
@@ -45,8 +50,12 @@ class MusicShelves extends StatelessWidget {
             );
           },
         )),
-        ListenableBuilder(listenable: player, builder: (context, _) {
-          final history = player.history.take(24).toList();
+        if (showRecents) ListenableBuilder(
+          listenable: Listenable.merge([player, DislikedTracks.instance]),
+          builder: (context, _) {
+          final history = DislikedTracks.instance.visibleRecents(player.history)
+              .where((song) => !hideVideos ||
+              !PlayerManager.isLikelyMusicVideo(song)).take(24).toList();
           if (history.isEmpty) return const SizedBox.shrink();
           final row = math.max(62.0, scale.scale(31) * 1.35 + 14);
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -76,15 +85,15 @@ class MusicShelves extends StatelessWidget {
                             Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white54)),
                           ])),
-                        IconButton(tooltip: 'Options for ${song.title}', icon: const Icon(Icons.more_vert),
-                          onPressed: () => SongTile.showMenu(context, song: song, playerManager: player)),
+                        Builder(builder: (anchor) => IconButton(tooltip: 'Options for ${song.title}', icon: const Icon(Icons.more_vert),
+                          onPressed: () => SongTile.showMenu(context, song: song, playerManager: player, anchor: anchor))),
                       ]),
                     )),
                 ]),
               )),
           ]);
         }),
-        const SizedBox(height: 18),
+        if (showFeatured || showRecents) const SizedBox(height: 18),
       ]);
     });
   }

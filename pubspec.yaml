@@ -4,12 +4,13 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ">=3.6.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  cached_network_image: 3.4.1
   http: ^1.2.2
   xml: ^6.5.0
   html: ^0.15.4
@@ -24,6 +25,10 @@ dependencies:
   webview_flutter: ^4.10.0
   crypto: ^3.0.6
   web: ^1.1.2
+  firebase_core: 4.15.2
+  firebase_auth: ^6.7.1
+  firebase_database: ^12.6.1
+  firebase_analytics: 12.6.1
 
 dev_dependencies:
   flutter_test:

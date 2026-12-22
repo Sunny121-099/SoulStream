@@ -23,6 +23,18 @@ public final class ContinuityProbe {
         b.flip();
         return b;
     }
+    static ByteBuffer floatAudio(int start, int frames, boolean degraded) {
+        ByteBuffer bytes = ByteBuffer.allocateDirect(frames * 8).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < frames * 2; ++i) {
+            int s = sample(start * 2 + i);
+            // Exact lower eight bits deliberately distinguish 24-bit source
+            // from the reference's rounded/downsampled 16-bit values.
+            int highRes = (s << 8) | ((start * 2 + i) & 255);
+            bytes.putFloat((degraded ? ((s & ~31) << 8) : highRes) / 8388608f);
+        }
+        bytes.flip();
+        return bytes;
+    }
     static long time(int frame) { return Math.round(frame * 1e6 / RATE); }
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -57,6 +69,21 @@ public final class ContinuityProbe {
             audio(82 * RATE, RATE / 2, true), time(pressed)), "Accepted wrong recording");
         check(!new PcmSplice(lossless, RATE, 2).align(
             ByteBuffer.allocate(RATE * 2), time(pressed)), "Silence is not evidence");
-        System.out.println("PASS: 86016 stereo frames, live 94s to 98s handoff, seek, edit and silence rejection");
+        ByteBuffer hiRes = floatAudio(-DELAY, 14 * RATE, false);
+        PcmSplice floating = new PcmSplice(hiRes, RATE, 2, 4);
+        check(floating.align(floatAudio(4 * RATE, RATE / 2, true), time(4 * RATE)),
+            "Float reference misaligned");
+        int frame = 6 * RATE;
+        ByteBuffer output = floating.replace(floatAudio(frame, 1024, true), time(frame));
+        check(output != null && output.remaining() == 8192, "Wrong float buffer");
+        ByteBuffer expected = floatAudio(frame, 1024, false);
+        while (expected.hasRemaining()) {
+            check(Float.floatToIntBits(output.getFloat()) == Float.floatToIntBits(expected.getFloat()),
+                "Lost high precision or switched timestamp");
+        }
+        floating.seek();
+        check(floating.replace(floatAudio(8 * RATE, 1024, true), time(9 * RATE)) == null,
+            "Float wrong recording accepted");
+        System.out.println("PASS: 86016 stereo frames, 24-bit float samples, live handoff, seek, edit and silence rejection");
     }
 }

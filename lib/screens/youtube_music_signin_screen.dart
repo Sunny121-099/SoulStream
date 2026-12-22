@@ -74,30 +74,44 @@ class _YouTubeMusicSignInScreenState extends State<YouTubeMusicSignInScreen> {
       if (YouTubeMusicAuth.extractSapisid(cookie) != null) {
         var accountName = '';
         var givenName = '';
-        try {
-          // Read only the signed-in profile. An arbitrary page image may be
-          // an album or artist, and email is not a substitute for a name.
-          final profile = await _controller.runJavaScriptReturningResult(r"""
-            (() => {
-              if (location.hostname !== 'music.youtube.com') return '{}';
-              const avatar = document.querySelector(
-                'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button-renderer, ytmusic-nav-bar #avatar');
-              const header = document.querySelector('ytmusic-account-header-renderer');
-              const given = avatar?.getAttribute('data-given-name') ||
-                header?.querySelector('[itemprop="givenName"]')?.textContent || '';
-              const display = header?.querySelector('#account-name')?.textContent ||
-                avatar?.querySelector('img[alt]')?.alt || avatar?.getAttribute('alt') || '';
-              return JSON.stringify({given, display});
-            })()
-          """);
-          final raw = jsonDecode(profile.toString());
-          final names = raw is String ? jsonDecode(raw) : raw;
-          if (names is Map) {
-            accountName = names['display']?.toString().trim() ?? '';
-            givenName = names['given']?.toString().trim() ?? '';
-          }
-        } catch (_) {}
-
+        // The authenticated cookie can arrive before the account header
+        // finishes rendering. Give its own profile menu a short chance to load.
+        for (var attempt = 0; attempt < 9 && mounted; attempt++) {
+          try {
+            final profile = await _controller.runJavaScriptReturningResult(r"""
+              (() => {
+                if (location.hostname !== 'music.youtube.com') return '{}';
+                const avatar = document.querySelector(
+                  'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button-renderer, ytmusic-nav-bar #avatar');
+                const header = document.querySelector('ytmusic-account-header-renderer');
+                const given = avatar?.getAttribute('data-given-name') ||
+                  header?.querySelector('[itemprop="givenName"]')?.textContent || '';
+                const display = header?.querySelector('#account-name')?.textContent ||
+                  avatar?.querySelector('img[alt]')?.alt || avatar?.getAttribute('alt') || '';
+                return JSON.stringify({given, display});
+              })()
+            """);
+            final raw = jsonDecode(profile.toString());
+            final names = raw is String ? jsonDecode(raw) : raw;
+            if (names is Map) {
+              accountName = names['display']?.toString().trim() ?? '';
+              givenName = names['given']?.toString().trim() ?? '';
+              if (YouTubeMusicAuth.safeFirstName(givenName) != null ||
+                  YouTubeMusicAuth.safeFirstName(accountName) != null) break;
+            }
+            if (attempt == 2) {
+              await _controller.runJavaScript(r"""
+                (() => {
+                  if (location.hostname === 'music.youtube.com' &&
+                      !document.querySelector('ytmusic-account-header-renderer')) {
+                    document.querySelector('ytmusic-nav-bar #avatar-btn')?.click();
+                  }
+                })()
+              """);
+            }
+          } catch (_) {}
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
         if (!mounted) return;
         await auth.saveSession(cookie: cookie, accountName: accountName, givenName: givenName);
         if (mounted) Navigator.of(context).pop(true);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/spotify_cookie_service.dart';
+import '../services/spotify_oauth.dart' show updateSpotifyListenerName;
 import 'spotify_webview_signin_screen.dart';
 
 class SpotifyAccountTile extends StatefulWidget {
@@ -75,6 +76,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
 
     final spDc = await SpotifyCookieService.getSavedSpDc();
     if (spDc == null) {
+      updateSpotifyListenerName(null);
       if (!mounted) {
         return;
       }
@@ -89,6 +91,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
 
     final profileName = await SpotifyCookieService.fetchUserProfileName();
     final playlists = await SpotifyCookieService.fetchUserPlaylists();
+    updateSpotifyListenerName(profileName == null ? null : (name: profileName, artists: <String>[]));
 
     if (!mounted) {
       return;
@@ -144,6 +147,7 @@ class _SpotifyAccountState extends State<_SpotifyAccountScreen> {
 
   Future<void> _disconnect() async {
     await SpotifyCookieService.disconnect();
+    updateSpotifyListenerName(null);
     if (!mounted) {
       return;
     }

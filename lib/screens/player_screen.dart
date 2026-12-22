@@ -2,17 +2,24 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../widgets/output_controls.dart';
+import '../widgets/lossless_upgrade_feedback.dart';
 import '../widgets/player_title.dart';
 import '../widgets/player_status_text.dart';
+import '../widgets/soulmate_entry.dart';
+import 'soulmate_screen.dart';
 import 'catalog_screen.dart';
 import 'origin_destination.dart';
 import '../models/playback_origin.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
+import '../widgets/dislike_action.dart';
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
+import '../services/analytics_events.dart';
+import '../services/analytics_runtime.dart';
 import '../services/app_preferences.dart';
 import '../services/audio_sources.dart';
 import '../services/download_service.dart';
@@ -20,6 +27,7 @@ import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
+import '../services/song_share_link.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/sweet_buttons.dart';
@@ -67,6 +75,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   LyricsResult? _lastLyrics;
   double _dragOffset = 0.0;
   final _scrub = ValueNotifier<({Song song, Duration at})?>(null);
+  final _upgradeFeedback = LosslessUpgradeFeedback();
   int _seekRevision = 0;
 
   void _preview(Song song, double? ms) {
@@ -125,6 +134,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _snapBackController.dispose();
     _lyricsScrollController.dispose();
     _scrub.dispose();
+    _upgradeFeedback.dispose();
     super.dispose();
   }
 
@@ -204,6 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _panel(bool queue) {
     final next = !_showLyrics || queue != _queueMode;
+    if (next) AnalyticsRuntime.instance.feature(queue ? AnalyticsFeature.queue : AnalyticsFeature.lyrics, AnalyticsAction.open);
     setState(() {
       _queueMode = next && queue;
       _showLyrics = next;
@@ -220,8 +231,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     onPressed: () => _options(player, song),
   );
 
+  void _requestUpgrade(PlayerManager player, Song song) {
+    _upgradeFeedback.request(context,
+      upgrade: player.lossless,
+      currentChanges: player,
+      isCurrent: () => mounted && player.isCurrentSong(song),
+      run: () => player.upgradeCurrent(song),
+    );
+  }
+
   Future<void> _options(PlayerManager player, Song song) async {
     final source = player.origin;
+    final soulmate = SoulmateConfigScope.maybeControllerOf(context);
     final controller = PlayerSheetController.instance;
     bool playlistExists(String id) => player.playlists.any((pl) => pl.id == id);
     bool mixExists(String id) => player.queue.any((s) => s.id == id);
@@ -234,8 +255,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       canReturn: controller.canReturn, playlistExists: playlistExists,
       mixExists: mixExists, catalog: YouTubeApiService(),
     ).catchError((Object _) => null);
-    final action = await showModalBottomSheet<String>(
+    final action = await showSoulGlassSheet<String>(
       context: context, useRootNavigator: true, isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (sheet) {
         Widget option(String name, IconData icon, [String? detail]) => ListTile(
@@ -243,11 +265,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           subtitle: detail == null ? null : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis),
           onTap: () => Navigator.pop(sheet, name),
         );
-        return SafeArea(child: Padding(padding: const EdgeInsets.all(14),
-          child: ClipRRect(borderRadius: BorderRadius.circular(28),
-            child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-              child: Material(color: Colors.black54,
-                child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .82),
+        return SafeArea(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .82),
                   child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(10), children: [
                     Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                       ListenableBuilder(listenable: player, builder: (_, __) {
@@ -274,39 +292,64 @@ class _PlayerScreenState extends State<PlayerScreen>
                       },
                     ),
                     ListenableBuilder(listenable: player, builder: (context, _) {
-                      if (!player.dataSaverMode) return option('Streaming quality', Icons.high_quality_outlined);
                       if (!player.isCurrentSong(song)) return const SizedBox.shrink();
-                      final upgrade = player.lossless;
-                      return ListTile(
-                        leading: upgrade.preparing
-                            ? const SizedBox.square(dimension: 22,
-                                child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Icon(Icons.high_quality_outlined),
-                        title: Text(upgrade.preparing ? 'Preparing lossless…'
-                            : upgrade.active ? 'Lossless' : 'Upgrade quality'),
-                        subtitle: Text(upgrade.reason ?? (upgrade.active
-                            ? 'Playing this song in lossless'
-                            : 'This song only · Data saver stays on')),
-                        onTap: upgrade.preparing || upgrade.active
-                            ? null : () => player.upgradeCurrent(song),
+                      if (soulmate?.connected == true) return const SizedBox.shrink();
+                      return LosslessUpgradeMenuTile(
+                        upgrade: player.lossless,
+                        onTap: () => _requestUpgrade(player, song),
                       );
                     }),
+                    if (soulmate != null)
+                      ListTile(
+                        leading: const SoulmatePairIcon(size: 28),
+                        title: const Text('Soulmate'),
+                        subtitle: Text(soulmate.connected ? 'Open listening room' : 'Listen together'),
+                        onTap: () => Navigator.pop(sheet, 'Soulmate'),
+                      ),
+                    if (canDislikeRecording(song))
+                      option(dislikeActionLabel(song), dislikeActionIcon(song)),
                     if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
                     option('Add to playlist', Icons.playlist_add),
                     if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
                     option('Play next', Icons.queue_play_next),
                     option('Add to queue', Icons.queue_music),
-                    if (DownloadService().canSaveTrack(song)) option('Download', Icons.download),
+                    ListenableBuilder(
+                      listenable: DownloadService(),
+                      builder: (context, _) {
+                        final downloads = DownloadService();
+                        if (downloads.isDownloaded(song)) {
+                          return const ListTile(leading: Icon(Icons.download_done),
+                            title: Text('Downloaded · 100%'));
+                        }
+                        if (!downloads.canSaveTrack(song)) return const SizedBox.shrink();
+                        if (downloads.isDownloading(song)) {
+                          return ListTile(
+                            leading: SizedBox.square(dimension: 22,
+                                child: CircularProgressIndicator(
+                                    value: downloads.progress(song), strokeWidth: 2)),
+                            title: Text(downloadMenuStatus(downloads, song)),
+                          );
+                        }
+                        return option('Download', Icons.download);
+                      },
+                    ),
                     const Divider(),
                     if (song.album.isNotEmpty) option('Open album', Icons.album, song.album),
                     if (song.artist.isNotEmpty) option('Open artist', Icons.mic_none, song.artist),
                     option('Song Info', Icons.info_outline),
                     option('Sleep timer', Icons.bedtime_outlined),
-                  ])))))));
+                  ])));
       },
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case 'Soulmate':
+        if (soulmate != null && !soulmate.disposing) {
+          await Navigator.of(context, rootNavigator: true).push<void>(
+            MaterialPageRoute<void>(builder: (_) => SoulmateScreen(controller: soulmate)),
+          );
+        }
+        return;
       case 'returnToOrigin':
         final target = await destination;
         if (!mounted || target == null || source == null || source != player.origin) return;
@@ -324,8 +367,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller.returnTo(source);
         }
       case 'Like': if (player.isCurrentSong(song)) player.toggleFavorite(song);
+      case 'Don’t recommend this song' || 'Recommend this song again':
+        await toggleDislikeRecording(context, song);
       case 'Share':
-        final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
+        final text = SongShareLink.shareText(song);
         try {
           await playerChannel.invokeMethod<void>('shareTrack', {'text': text});
         } on MissingPluginException {
@@ -344,7 +389,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final uri = Uri.https('www.youtube.com', '/watch', {'v': song.youtubeVideoId});
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       case 'Sleep timer':
-        final minutes = await showModalBottomSheet<int>(context: context, useRootNavigator: true,
+        final minutes = await showSoulGlassSheet<int>(context: context, useRootNavigator: true,
           builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
             for (final m in [15, 30, 45, 60, 0])
               ListTile(title: Text(m == 0 ? 'Turn off timer' : '$m minutes'),
@@ -458,7 +503,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _showQualitySheet(PlayerManager player) async {
     final sources = AudioSources.instance;
-    final quality = await showModalBottomSheet<AudioQuality>(
+    final quality = await showSoulGlassSheet<AudioQuality>(
       context: context,
       useRootNavigator: true,
       showDragHandle: true,
@@ -515,7 +560,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     Song song,
   ) {
     final isOffline = DownloadService().isDownloaded(song);
-    showModalBottomSheet<void>(
+    showSoulGlassSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -589,18 +634,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                     'Source',
                     isOffline
                         ? 'Offline · ${playerManager.streamSource ?? song.displaySource}'
-                        : playerManager.streamSource ?? song.displaySource,
+                        : (playerManager.lossless.active ? playerManager.lossless.source : playerManager.streamSource) ?? song.displaySource,
                   ),
-                  _StatRow('Codec', playerManager.streamCodec ?? 'Unavailable'),
+                  _StatRow('Codec', (playerManager.lossless.active ? playerManager.lossless.codec : playerManager.streamCodec) ?? 'Unavailable'),
                   _StatRow(
                     'Bitrate',
-                    playerManager.streamBitrate == null
+                    playerManager.lossless.active || playerManager.streamBitrate == null
                         ? 'Unavailable'
                         : '${(playerManager.streamBitrate! / 1000).round()} kbps',
                   ),
-                  if (playerManager.streamBitDepth case final depth?)
+                  if ((playerManager.lossless.active ? playerManager.lossless.bitDepth : playerManager.streamBitDepth) case final depth?)
                     _StatRow('Bit depth', '$depth-bit'),
-                  if (playerManager.streamSampleRate case final rate?)
+                  if ((playerManager.lossless.active ? playerManager.lossless.rate : playerManager.streamSampleRate) case final rate?)
                     _StatRow('Sample rate', '${rate / 1000} kHz'),
                   if (song.youtubeVideoId.isNotEmpty)
                     _StatRow('Track ID', song.youtubeVideoId),
@@ -766,7 +811,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final tall = MediaQuery.sizeOf(context).height >= 660;
     final upgrade = playerManager.lossless;
     final qualityText = upgrade.active
-        ? 'Lossless · ${describePlaybackFormat(codec: upgrade.codec, bitDepth: 16, sampleRate: upgrade.rate)}'
+        ? 'Lossless · ${describePlaybackFormat(codec: upgrade.codec, bitDepth: upgrade.bitDepth, sampleRate: upgrade.rate)}'
         : describeMeasuredPlaybackFormat(
             codec: playerManager.streamCodec,
             bitrate: playerManager.streamBitrate,
@@ -855,6 +900,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                           },
                         ),
                       ),
+                      if (SoulmateConfigScope.maybeControllerOf(context)?.connected == true)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 3),
+                          child: SoulmateMiniBadge(key: ValueKey('soulmate-full-player-badge')),
+                        ),
                     ],
                   ),
                 ),
@@ -1013,21 +1063,44 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (_, position, __) {
-                      final lines = playerManager.lyrics.syncedLines;
-                      final i = LyricsService.activeLineIndex(lines, position);
-                      return InkWell(onTap: () => _panel(false),
-                        child: Row(children: [
-                          Expanded(child: InlineLyricStatus(
-                            i < 0 ? 'Lyrics' : AppPreferences.instance.hinglishLyrics
-                                ? HinglishLyrics.line(lines[i]).text : lines[i].text,
-                            key: ObjectKey(song),
-                            line: i,
-                            waveActive: isPlaying && !playerManager.isBuffering,
-                          )),
-                          if (playerManager.lyrics.needsCredit)
-                            Flexible(child: LyricsCredit(playerManager.lyrics, compact: true)),
-                          const Icon(Icons.chevron_right, size: 18),
-                        ]));
+                      return InlineLyricPreview(
+                        key: ObjectKey(song),
+                        lyrics: playerManager.lyrics,
+                        position: position,
+                        hinglish: AppPreferences.instance.hinglishLyrics,
+                        waveActive: isPlaying && !playerManager.isBuffering,
+                        onTap: () => _panel(false),
+                      );
+                    },
+                  ),
+                if (!song.isLiveRadio && (!widget.embedded || TickerMode.of(context)))
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: playerManager.positionListenable,
+                    builder: (context, _, __) {
+                      final connected = SoulmateConfigScope.maybeControllerOf(context)?.connected == true;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && playerManager.isCurrentSong(song)) {
+                          playerManager.checkLosslessOffer(song, roomConnected: connected);
+                        }
+                      });
+                      if (connected || AudioSources.instance.streamQuality != AudioQuality.high ||
+                          !upgrade.available || !playerManager.isCurrentSong(song)) {
+                        return const SizedBox.shrink();
+                      }
+                      return Align(
+                        alignment: Alignment.center,
+                        child: TextButton.icon(
+                          key: const ValueKey('verified_lossless_upgrade'),
+                          onPressed: () => _requestUpgrade(playerManager, song),
+                          icon: const Icon(Icons.high_quality_outlined, size: 16),
+                          label: const Text('Upgrade quality', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                        ),
+                      );
                     },
                   ),
                 if (song.isLiveRadio)

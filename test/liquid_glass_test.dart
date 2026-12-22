@@ -137,7 +137,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = AppPreferences.instance;
     await prefs.init();
-    expect(prefs.liquidGlass, isTrue);
+    expect(prefs.liquidGlass, isFalse);
     await prefs.setLiquidGlass(true);
     await prefs.init();
     expect(prefs.liquidGlass, isTrue);

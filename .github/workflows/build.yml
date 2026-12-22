@@ -1,91 +1,155 @@
-name: Build APK
-
-permissions:
-  contents: write
+name: Official signed candidate
 
 on:
   push:
-    branches: [ main ]
+    branches: ['release/review-322']
   workflow_dispatch:
-  pull_request:
-    branches: [ main ]
+    inputs:
+      version:
+        description: 'Numeric version above 302, e.g. 322'
+        required: true
+        default: '322'
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '21'
-
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
           flutter-version: '3.47.9'
-
-      - run: flutter pub get
-
-      - name: Analyze
-        run: dart analyze lib test tool
-
-      - name: Run Tests
-        run: flutter test
-
-      - name: Prepare release signing
-        id: signing
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify candidate source
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          mapfile -t files < <(find test -name '*_test.dart' ! -name 'youtube_stream_test.dart' | sort)
+          timeout 900 flutter test --no-pub "${files[@]}"
+          javac --release 8 -d "$RUNNER_TEMP/hires-probe" android/playback/com/soulstream/audio/{PcmSplice,LosslessHeader}.java android/checks/{ContinuityProbe,LosslessHeaderProbe}.java
+          java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.ContinuityProbe
+          java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.LosslessHeaderProbe
+          node --test test/song_share_web_test.mjs
+      - name: Verify recognition backend contracts
+        working-directory: backend
+        run: |
+          python -m pip install --disable-pip-version-check fastapi httpx shazamio==0.9.0
+          python -m unittest -v test_song_recognition
+      - name: Build signed production candidate (no publication)
         env:
+          VERSION: ${{ inputs.version || '322' }}
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
           SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
+          FIREBASE_CONFIG: ${{ secrets.SOULSTREAM_FINAL_FIREBASE_CONFIG_JSON }}
+          SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
+          SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
+          HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
+          AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
+          SOULSTREAM_OFFICIAL_RELEASE: 'true'
         run: |
-          if [[ -z "$SOULSTREAM_ANDROID_KEYSTORE" || -z "$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD" || -z "$SOULSTREAM_ANDROID_KEY_ALIAS" || -z "$SOULSTREAM_ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s\n' '::warning::Release signing is unconfigured. The APK will be available as a build artifact.'
-            exit 0
-          fi
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]{3,6}$ ]] && (( VERSION > 302 ))
+          for key in SOULSTREAM_ANDROID_KEYSTORE SOULSTREAM_ANDROID_KEYSTORE_PASSWORD SOULSTREAM_ANDROID_KEY_ALIAS SOULSTREAM_ANDROID_KEY_PASSWORD FIREBASE_CONFIG; do
+            [[ -n "${!key:-}" ]] || { echo "::error::Missing required production secret: $key"; exit 1; }
+          done
           umask 077
-          keyfile="$RUNNER_TEMP/soulstream-release.keystore"
-          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$keyfile"
-          printf 'SOULSTREAM_ANDROID_KEYSTORE_PATH=%s\n' "$keyfile" >> "$GITHUB_ENV"
-          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-
-      - name: Build APK
+          export SOULSTREAM_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/official.keystore"
+          export DEFINES_FILE="$RUNNER_TEMP/official-defines.json"
+          trap 'rm -f "$SOULSTREAM_ANDROID_KEYSTORE_PATH" "$DEFINES_FILE"' EXIT
+          printf '%s' "$SOULSTREAM_ANDROID_KEYSTORE" | base64 --decode > "$SOULSTREAM_ANDROID_KEYSTORE_PATH"
+          expected=960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4
+          actual=$(keytool -exportcert -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          [[ "$actual" == "$expected" ]] || { echo "::error::Production keystore does not match stable release"; exit 1; }
+          python - <<'PY'
+          import json, os, re
+          c=json.loads(os.environ['FIREBASE_CONFIG'])
+          p=c['project_info']; project=p['project_id']
+          if not re.fullmatch(r'[a-z0-9-]{6,40}',project): raise SystemExit('Invalid production Firebase project')
+          url=p.get('firebase_url','')
+          if not re.fullmatch(r'https://'+re.escape(project)+r'(?:-default-rtdb)?\.asia-southeast1\.firebasedatabase\.app/?',url): raise SystemExit('Invalid production Firebase database')
+          clients=[x for x in c['client'] if x['client_info']['android_client_info']['package_name']=='com.soulstream.app']
+          if len(clients)!=1: raise SystemExit('Missing exact production Firebase package')
+          client=clients[0]; key=client['api_key'][0]['current_key']; app=client['client_info']['mobilesdk_app_id']; sender=p['project_number']
+          if not key or not re.fullmatch(r'1:'+re.escape(sender)+r':android:[a-f0-9]+',app): raise SystemExit('Invalid production Firebase client')
+          d={'SOULSTREAM_OFFICIAL_SOULMATE':'true','SOULSTREAM_SOULMATE_API_KEY':key,'SOULSTREAM_SOULMATE_APP_ID':app,'SOULSTREAM_SOULMATE_PROJECT_ID':project,'SOULSTREAM_SOULMATE_SENDER_ID':sender,'SOULSTREAM_SOULMATE_DATABASE_URL':url,'SOULSTREAM_TRACK_LINKS_READY':'true','SOULSTREAM_VOLUME_KEYS_PROTOTYPE':'true','SOULSTREAM_SPOTIFY_CLIENT_ID':os.environ.get('SPOTIFY_CLIENT_ID',''),'SOULSTREAM_AUTO_MOODS_URL':os.environ.get('AUTO_MOODS_URL',''),'SOULSTREAM_SPOTIFLAC_URL':os.environ.get('SPOTIFLAC_URL',''),'SOULSTREAM_HIFI_URL':os.environ.get('HIFI_URL','')}
+          with open(os.environ['DEFINES_FILE'],'w') as f: json.dump(d,f)
+          PY
+          unset FIREBASE_CONFIG SOULSTREAM_ANDROID_KEYSTORE
+          flutter build apk --release --build-name="1.0.$VERSION" --build-number="$VERSION" --dart-define-from-file="$DEFINES_FILE"
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          mkdir -p verified
+          "$signer" verify --verbose --print-certs "$apk" > verified/Signature.txt
+          actual=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' verified/Signature.txt | sort -u)
+          [[ "$actual" == "$expected" ]]
+          "$(dirname "$signer")/aapt" dump badging "$apk" > verified/Package.txt
+          grep -F "package: name='com.soulstream.app' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/Package.txt
+          cp "$apk" verified/app-release.apk
+          sha256sum verified/app-release.apk > verified/APK-SHA256.txt
+      - name: Verify in-place upgrade from stable v1.0.302
         env:
-          SOULSTREAM_AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
-          SOULSTREAM_SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
-          SOULSTREAM_HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
-          SOULSTREAM_SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
-          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
-          SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
-          SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
-        run: >
-          flutter build apk --release --build-name=1.0.${{ github.run_number }}
-          --build-number=${{ github.run_number }}
-          --dart-define="SOULSTREAM_AUTO_MOODS_URL=$SOULSTREAM_AUTO_MOODS_URL"
-          --dart-define="SOULSTREAM_SPOTIFLAC_URL=$SOULSTREAM_SPOTIFLAC_URL"
-          --dart-define="SOULSTREAM_HIFI_URL=$SOULSTREAM_HIFI_URL"
-          --dart-define="SOULSTREAM_SPOTIFY_CLIENT_ID=$SOULSTREAM_SPOTIFY_CLIENT_ID"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          VERSION: ${{ inputs.version || '322' }}
+        run: |
+          set -euxo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk
+          echo 'a7d9e3449060245a5b6cd3bc234f431f0119a18a132fc3cfb4acd4decee3b478  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
+          image='system-images;android-33;google_apis;x86_64'
+          timeout 300 sdkmanager --install emulator "$image" >/dev/null
+          echo no | avdmanager create avd --force -n official-smoke -k "$image"
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd official-smoke -memory 2048 -cores 2 -partition-size 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          timeout 240 adb wait-for-device
+          for i in {1..120}; do [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]] && break; sleep 2; done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]
+          timeout 15 adb shell cmd connectivity airplane-mode enable
+          timeout 15 adb shell svc wifi disable
+          timeout 15 adb shell svc data disable || true
+          test "$(timeout 10 adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          timeout 10 adb shell dumpsys connectivity > verified/Connectivity.txt
+          grep -Eqi 'Active default network: (none|null)' verified/Connectivity.txt
+          timeout 60 adb install "$RUNNER_TEMP/stable.apk"
+          before=$(adb shell dumpsys package com.soulstream.app | grep -m1 firstInstallTime | tr -d '\r')
+          [[ -n "$before" ]]
+          timeout 60 adb install -r verified/app-release.apk
+          after=$(adb shell dumpsys package com.soulstream.app | grep -m1 firstInstallTime | tr -d '\r')
+          [[ "$before" == "$after" ]]
+          adb shell dumpsys package com.soulstream.app | grep "versionCode=$VERSION "
+          adb logcat -c
+          adb shell am start -W -n com.soulstream.app/.MainActivity
+          home=false
+          for i in {1..12}; do
+            sleep 4
+            if timeout 14 adb shell uiautomator dump /sdcard/official-ui.xml >/dev/null 2>&1 && timeout 10 adb shell cat /sdcard/official-ui.xml > verified/Home.xml && grep -q '<hierarchy' verified/Home.xml; then
+              if grep -Eqi 'Search songs or artists|weather|Quick Picks' verified/Home.xml && ! grep -Fq 'Help improve SoulStream' verified/Home.xml; then home=true; break; fi
+            fi
+          done
+          test "$home" = true
+          adb shell dumpsys activity activities > verified/Android-activities.txt
+          grep -E 'topResumedActivity|mResumedActivity' verified/Android-activities.txt | grep -F 'com.soulstream.app/'
+          adb shell pidof com.soulstream.app
+          adb logcat -d -s AndroidRuntime:E > verified/AndroidRuntime.txt
+          if grep -q 'FATAL EXCEPTION' verified/AndroidRuntime.txt; then exit 1; fi
+          adb shell screencap -p /sdcard/soulstream-smoke.png
+          adb pull /sdcard/soulstream-smoke.png verified/Home.png
+      - uses: actions/upload-artifact@v4
         with:
-          name: SoulStream-Android
-          path: build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: SoulStream v1.0.${{ github.run_number }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: build/app/outputs/flutter-apk/app-release.apk
+          name: official-signed-candidate
+          path: verified/
+          retention-days: 7

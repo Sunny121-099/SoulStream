@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 import '../models/song.dart';
 import '../services/player_manager.dart';
 import '../services/youtube_music_auth.dart';
@@ -10,8 +11,11 @@ void showPlaylistPicker(
   Song song,
 ) {
   final controller = TextEditingController();
-  showModalBottomSheet<void>(
+  showSoulGlassSheet<void>(
     context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: const Color(0xFF12121A),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -19,7 +23,7 @@ void showPlaylistPicker(
     builder: (sheetCtx) {
       return SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(sheetCtx).bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

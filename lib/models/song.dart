@@ -16,6 +16,18 @@ class Song {
   final String localCoverUri;
   final String localDetailsUri;
   final String localAudioFormat;
+  /// Measured file metadata for new downloads, not provider quality claims.
+  final int? localAudioBitDepth;
+  final int? localAudioBitrate;
+  final int? localAudioSampleRate;
+  final String localAudioQualityLabel;
+  final String localAudioQualityWarning;
+  /// Exact source video identity for offline files; does not change playback type.
+  final String downloadVideoId;
+  /// Provider disclosure retained independently of metadata and process cache.
+  final bool catalogAiDisclosed;
+  /// Only set by the explicit song-search UI, never automatic catalog picks.
+  final bool explicitSearchSelection;
 
   const Song({
     required this.id,
@@ -34,6 +46,14 @@ class Song {
     this.localCoverUri = '',
     this.localDetailsUri = '',
     this.localAudioFormat = '',
+    this.localAudioBitDepth,
+    this.localAudioBitrate,
+    this.localAudioSampleRate,
+    this.localAudioQualityLabel = '',
+    this.localAudioQualityWarning = '',
+    this.downloadVideoId = '',
+    this.catalogAiDisclosed = false,
+    this.explicitSearchSelection = false,
   });
 
   /// Returns true when [audioUrl] points to a bundled Flutter asset.
@@ -74,9 +94,17 @@ class Song {
         'sourceName': sourceName,
         'isLiveRadio': isLiveRadio,
         'youtubeVideoId': youtubeVideoId,
+        if (downloadVideoId.isNotEmpty) 'downloadVideoId': downloadVideoId,
+        if (catalogAiDisclosed) 'catalogAiDisclosed': true,
+        if (explicitSearchSelection) 'explicitSearchSelection': true,
         if (localCoverUri.isNotEmpty) 'localCoverUri': localCoverUri,
         if (localDetailsUri.isNotEmpty) 'localDetailsUri': localDetailsUri,
         if (localAudioFormat.isNotEmpty) 'localAudioFormat': localAudioFormat,
+        if (localAudioBitDepth != null) 'localAudioBitDepth': localAudioBitDepth,
+        if (localAudioBitrate != null) 'localAudioBitrate': localAudioBitrate,
+        if (localAudioSampleRate != null) 'localAudioSampleRate': localAudioSampleRate,
+        if (localAudioQualityLabel.isNotEmpty) 'localAudioQualityLabel': localAudioQualityLabel,
+        if (localAudioQualityWarning.isNotEmpty) 'localAudioQualityWarning': localAudioQualityWarning,
       };
 
   factory Song.fromJson(Map<String, dynamic> json) => Song(
@@ -97,5 +125,13 @@ class Song {
         localCoverUri: (json['localCoverUri'] ?? '').toString(),
         localDetailsUri: (json['localDetailsUri'] ?? '').toString(),
         localAudioFormat: (json['localAudioFormat'] ?? '').toString(),
+        localAudioBitDepth: json['localAudioBitDepth'] is int ? json['localAudioBitDepth'] as int : null,
+        localAudioBitrate: json['localAudioBitrate'] is int ? json['localAudioBitrate'] as int : null,
+        localAudioSampleRate: json['localAudioSampleRate'] is int ? json['localAudioSampleRate'] as int : null,
+        localAudioQualityLabel: (json['localAudioQualityLabel'] ?? '').toString(),
+        localAudioQualityWarning: (json['localAudioQualityWarning'] ?? '').toString(),
+        downloadVideoId: (json['downloadVideoId'] ?? '').toString(),
+        catalogAiDisclosed: json['catalogAiDisclosed'] == true,
+        explicitSearchSelection: json['explicitSearchSelection'] == true,
       );
 }

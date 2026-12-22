@@ -1,16 +1,40 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
 import 'ai_catalog_policy.dart';
+import 'analytics_events.dart';
+import 'analytics_runtime.dart';
 import 'audio_sources.dart';
 import 'catalog_audio_download.dart';
 import 'diagnostics.dart';
+import 'download_lyrics_store.dart';
+import 'download_audio_inspection.dart';
 import 'youtube_public_client.dart';
+
+/// An available lower-quality file, not a prediction of what might exist.
+/// A provider-reported bitrate is not a local measurement.
+class DownloadFallbackOffer {
+  const DownloadFallbackOffer(this.codec, {this.reportedBitrate, this.staged = false});
+  final String codec;
+  final int? reportedBitrate;
+  final bool staged;
+  String get quality => reportedBitrate == null
+      ? codec
+      : reportedBitrate! > 120000 ? 'High' : 'Low';
+  String get description => [
+    if (quality != codec) quality,
+    codec,
+    if (reportedBitrate != null) '${(reportedBitrate! / 1000).round()} kbps (source reported)',
+  ].join(' · ');
+}
+
+typedef ConfirmDownloadFallback = Future<bool> Function(DownloadFallbackOffer);
 
 /// Downloads permitted audio streams locally for offline playback with metadata.
 class DownloadService extends ChangeNotifier {
@@ -35,13 +59,47 @@ class DownloadService extends ChangeNotifier {
   bool get downloadLiked => _downloadLiked;
 
   final Map<String, Song> _downloads = {};
+  final Map<String, String> _downloadIdsByVideo = {};
   final _coverReads = <String, Future<Uint8List?>>{};
   final Map<String, double?> _inProgress = {};
+  final Map<String, int> _downloadBytes = {};
+  final Map<String, int> _downloadRate = {};
+  final Set<String> _saving = {};
+  final Set<String> _awaitingQuality = {};
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   List<Song> get active => List.unmodifiable(_activeSongs.values);
   final Map<String, Song> _activeSongs = {};
   double? progress(Song song) => _inProgress[song.id];
+  String downloadStatus(Song song) {
+    if (isDownloaded(song) && !isDownloading(song)) return 'Downloaded · 100%';
+    if (_awaitingQuality.contains(song.id)) return 'Choose audio quality…';
+    if (_saving.contains(song.id)) return 'Saving…';
+    final fraction = progress(song);
+    if (fraction != null) return 'Downloading ${(fraction * 100).floor()}%';
+    final bytes = _downloadBytes[song.id] ?? 0;
+    if (bytes >= 1024 * 1024) {
+      return 'Downloading ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+    }
+    if (bytes >= 1024) return 'Downloading ${bytes ~/ 1024} KiB';
+    if (bytes > 0) return 'Downloading $bytes B';
+    return 'Preparing…';
+  }
+
+  String? downloadRateLabel(Song song) {
+    final rate = _downloadRate[song.id];
+    if (rate == null || _saving.contains(song.id)) return null;
+    if (rate >= 1024 * 1024) return '${(rate / (1024 * 1024)).toStringAsFixed(1)} MiB/s';
+    return '${(rate / 1024).toStringAsFixed(1)} KiB/s';
+  }
+
+  void _resetTransferProgress(Song song) {
+    _inProgress[song.id] = null;
+    _downloadBytes.remove(song.id);
+    _downloadRate.remove(song.id);
+    _saving.remove(song.id);
+    notifyListeners();
+  }
 
   static const _extensions = {
     'audio/mpeg': 'mp3',
@@ -84,10 +142,44 @@ class DownloadService extends ChangeNotifier {
 
   List<Song> get downloads => List.unmodifiable(_downloads.values.where(AiCatalogPolicy.allowsSong));
 
-  bool isDownloaded(Song song) => _downloads.containsKey(song.id);
+  /// Only exact IDs are used. Legacy downloads used yt_<videoId>, while
+  /// newly saved files also retain the source identity independently.
+  static final _exactVideoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+  static final _legacyVideoId = RegExp(r'^yt_([A-Za-z0-9_-]{11})$');
+
+  String? _videoIdentity(Song song) {
+    final explicit = song.downloadVideoId.isNotEmpty
+        ? song.downloadVideoId
+        : song.youtubeVideoId;
+    if (_exactVideoId.hasMatch(explicit)) return explicit;
+    return _legacyVideoId.firstMatch(song.id)?.group(1);
+  }
+
+  void _indexDownloadVideos() {
+    _downloadIdsByVideo.clear();
+    for (final entry in _downloads.entries) {
+      final video = _videoIdentity(entry.value);
+      if (video != null) _downloadIdsByVideo.putIfAbsent(video, () => entry.key);
+    }
+  }
+
+  Song? downloadedSongFor(Song song) {
+    final video = _videoIdentity(song);
+    final exact = _downloads[song.id];
+    if (exact != null) {
+      final savedVideo = _videoIdentity(exact);
+      if (video == null || savedVideo == null || video == savedVideo) return exact;
+    }
+    if (video == null) return null;
+    return _downloads[_downloadIdsByVideo[video]];
+  }
+
+  bool isDownloaded(Song song) => downloadedSongFor(song) != null;
   bool isDownloading(Song song) => _inProgress.containsKey(song.id);
 
-  String? resolveLocalPath(Song song) => _downloads[song.id]?.audioUrl;
+  String? resolveLocalPath(Song song) => downloadedSongFor(song)?.audioUrl;
+
+  Song? downloadedSongForLyrics(Song song) => downloadedSongFor(song);
 
   Future<void> setWifiOnly(bool value) async {
     if (_wifiOnly == value) return;
@@ -133,6 +225,7 @@ class DownloadService extends ChangeNotifier {
           _downloads[s.id] = s;
         }
       }
+      _indexDownloadVideos();
       notifyListeners();
       unawaited(_exportExistingDownloads());
     } catch (_) {}
@@ -224,6 +317,10 @@ class DownloadService extends ChangeNotifier {
         'album': song.album,
         'artwork': song.imageUrl,
         'fallback': _fallbackArtwork(song),
+        'quality': song.localAudioQualityLabel,
+        'qualityWarning': song.localAudioQualityWarning,
+        'source': song.sourceName,
+        'recordingVideoId': song.downloadVideoId,
       });
       final uri = entries?['audio'];
       if (uri == null) return null;
@@ -281,7 +378,7 @@ class DownloadService extends ChangeNotifier {
 
   Future<bool> shareDownload(Song song) async {
     try {
-      final saved = _downloads[song.id];
+      final saved = downloadedSongFor(song);
       if (saved == null || !saved.audioUrl.startsWith('content://')) {
         return false;
       }
@@ -296,31 +393,47 @@ class DownloadService extends ChangeNotifier {
   }
 
   /// Downloads [song] into app-private music storage and saves metadata.
-  Future<bool> downloadSong(Song song) {
-    if (song.isYouTubeMusic) return downloadMusicTrack(song);
+  Future<bool> downloadSong(Song song,
+      {ConfirmDownloadFallback? confirmLowerQuality}) {
+    if (song.isYouTubeMusic) {
+      return downloadMusicTrack(song, confirmLowerQuality: confirmLowerQuality);
+    }
     if (!canDownload(song)) return Future.value(false);
-    return _download(
-        song, (dir) => _saveAudio(song, Uri.parse(song.audioUrl), dir));
+    return _download(song, (dir) async {
+      final sources = AudioSources.instance;
+      await sources.ready;
+      return _saveAudio(song, Uri.parse(song.audioUrl), dir,
+          losslessOnly: sources.downloadQuality == AudioQuality.lossless,
+          confirmLowerQuality: confirmLowerQuality);
+    });
   }
 
-  Future<bool> downloadMusicTrack(Song song) async {
+  Future<bool> downloadMusicTrack(Song song,
+      {ConfirmDownloadFallback? confirmLowerQuality}) async {
     if (!supported || !song.isYouTubeMusic || !AiCatalogPolicy.allowsSong(song)) {
       return false;
     }
-    final sources = AudioSources.instance;
-    await sources.ready;
     return _download(song, (dir) async {
+      final sources = AudioSources.instance;
+      await sources.ready;
       final quality = sources.downloadQuality;
       await for (final audio in sources.candidates(song, quality,
-          lookupBudget: const Duration(seconds: 6))) {
+          lookupBudget: const Duration(seconds: 6), strictRecording: true)) {
         if (!_canDownloadUri(audio.uri)) continue;
-        _inProgress[song.id] = null;
-        notifyListeners();
-        if (await _saveAudio(song, audio.uri, dir, provider: audio)) {
+        if (await _saveAudio(song, audio.uri, dir, provider: audio,
+            losslessOnly: quality == AudioQuality.lossless)) {
           return true;
         }
       }
+      if (quality == AudioQuality.lossless) {
+        // Automatic liked-song downloads have no UI confirmation and must
+        // never silently select a lower quality.
+        if (confirmLowerQuality == null) return false;
+        _resetTransferProgress(song);
+        return _offerMusicFallback(song, dir, confirmLowerQuality);
+      }
       final lowQuality = quality == AudioQuality.low;
+      _resetTransferProgress(song);
       if (await _saveDirectMusic(song, dir, lowQuality: lowQuality)) {
         return true;
       }
@@ -339,6 +452,90 @@ class DownloadService extends ChangeNotifier {
     });
   }
 
+  Future<bool> _confirmFallback(Song song, DownloadFallbackOffer offer,
+      ConfirmDownloadFallback? callback) async {
+    if (callback == null) return false;
+    _awaitingQuality.add(song.id);
+    _inProgress[song.id] = null;
+    notifyListeners();
+    try {
+      return await callback(offer);
+    } finally {
+      _awaitingQuality.remove(song.id);
+      notifyListeners();
+    }
+  }
+
+  String _directCodec(ResolvedAudio audio) {
+    final codec = audio.codec?.toLowerCase() ?? '';
+    return switch (codec) {
+      'opus' => 'Opus',
+      'vorbis' => 'Vorbis',
+      _ when codec.startsWith('mp4a') || codec == 'aac' => 'AAC',
+      _ => '',
+    };
+  }
+
+  // Resolve a concrete available lower-quality result *before* asking. A
+  // confirmed transfer attempts that candidate once, never silently reselects
+  // a different format or rewrites the saved Lossless preference.
+  Future<bool> _offerMusicFallback(Song song, String dir,
+      ConfirmDownloadFallback callback) async {
+    ResolvedAudio? direct;
+    try {
+      direct = await resolveYouTubeFormat(song.youtubeVideoId);
+    } catch (_) {}
+    if (direct != null && isGoogleAudioUrl(direct.uri)) {
+      final codec = _directCodec(direct);
+      if (codec.isNotEmpty) {
+        if (!await _confirmFallback(song,
+            DownloadFallbackOffer(codec, reportedBitrate: direct.bitrate), callback)) {
+          return false;
+        }
+        return _saveAudio(song, direct.uri, dir, provider: (
+          uri: direct.uri, source: 'YouTube Music', codec: codec,
+          bitrate: direct.bitrate, bitDepth: null, sampleRate: null,
+        ));
+      }
+    }
+    // The existing unencrypted catalog AAC path is a separate availability
+    // check. Resolve the actual playlist, not a guessed High/Low label.
+    try {
+      final catalog = await resolveCatalogAudio(song.youtubeVideoId);
+      if (!isGoogleAudioUrl(catalog.uri) || _directCodec(catalog) != 'AAC') return false;
+      final client = http.Client();
+      final List<Uri> segments;
+      try {
+        segments = (await readCatalogPlaylist(client, catalog.uri)).segments;
+      } finally {
+        client.close();
+      }
+      if (!await _confirmFallback(song,
+          DownloadFallbackOffer('AAC', reportedBitrate: catalog.bitrate), callback)) {
+        return false;
+      }
+      return await _saveAudio(song, Uri(), dir,
+          provider: (uri: Uri(), source: 'YouTube Music', codec: 'AAC',
+            bitrate: catalog.bitrate, bitDepth: null, sampleRate: null),
+          media: http.StreamedResponse(
+            _readConfirmedSegments(segments), 200,
+            headers: {'content-type': 'audio/aac'}));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Stream<List<int>> _readConfirmedSegments(List<Uri> segments) async* {
+    final client = http.Client();
+    try {
+      await for (final bytes in readCatalogSegments(client, segments)) {
+        yield stripPackedAacMetadata(bytes);
+      }
+    } finally {
+      client.close();
+    }
+  }
+
   Future<bool> _saveDirectMusic(Song song, String dir,
       {required bool lowQuality}) async {
     try {
@@ -346,13 +543,7 @@ class DownloadService extends ChangeNotifier {
           lowQuality: lowQuality);
       final uri = audio.uri;
       if (!isGoogleAudioUrl(uri)) return false;
-      final codec = audio.codec?.toLowerCase() ?? '';
-      final format = switch (codec) {
-        'opus' => 'Opus',
-        'vorbis' => 'Vorbis',
-        _ when codec.startsWith('mp4a') || codec == 'aac' => 'AAC',
-        _ => '',
-      };
+      final format = _directCodec(audio);
       if (format.isEmpty) return false;
       final saved = await _saveAudio(song, uri, dir, provider: (
         uri: uri,
@@ -373,30 +564,46 @@ class DownloadService extends ChangeNotifier {
 
   Future<bool> _download(
       Song song, Future<bool> Function(String) transfer) async {
-    await _ready;
     if (isDownloading(song) || isDownloaded(song)) return false;
-    if (_wifiOnly && !await isOnWifi()) return false;
-
     _inProgress[song.id] = null;
     _activeSongs[song.id] = song;
     notifyListeners();
+    final analytics = AnalyticsRuntime.instance.start(AnalyticsOperation.download);
+    var success = false;
     try {
+      await _ready;
+      if (isDownloaded(song) || (_wifiOnly && !await isOnWifi())) return false;
       final dir = await _channel.invokeMethod<String>('getDownloadsDir');
       final saved = dir != null && dir.isNotEmpty && await transfer(dir);
       if (!saved) Diagnostics.record(DiagnosticEvent.download);
+      if (saved) {
+        final downloaded = _downloads[song.id];
+        if (downloaded != null) {
+          unawaited(DownloadLyricsStore.instance.prefetch(downloaded,
+              stillDownloaded: () => _downloads[song.id]?.id == downloaded.id));
+        }
+      }
+      success = saved;
       return saved;
     } catch (_) {
       Diagnostics.record(DiagnosticEvent.download);
       return false;
     } finally {
+      analytics?.finish(success: success, failure: success ? null : AnalyticsFailure.unknown);
       _inProgress.remove(song.id);
+      _downloadBytes.remove(song.id);
+      _downloadRate.remove(song.id);
+      _saving.remove(song.id);
+      _awaitingQuality.remove(song.id);
       _activeSongs.remove(song.id);
       notifyListeners();
     }
   }
 
   Future<bool> _saveAudio(Song song, Uri uri, String dirPath,
-      {ProviderAudio? provider, http.StreamedResponse? media}) async {
+      {ProviderAudio? provider, http.StreamedResponse? media,
+       bool losslessOnly = false, ConfirmDownloadFallback? confirmLowerQuality}) async {
+    _resetTransferProgress(song);
     final client = http.Client();
     File? partial;
     try {
@@ -436,38 +643,83 @@ class DownloadService extends ChangeNotifier {
         return false;
       }
 
+      var lowerConfirmed = false;
+      // For an explicit direct URL, a known lossy response type can prompt
+      // before the transfer. Ambiguous M4A must be inspected before publishing.
+      if (losslessOnly && !const {'flac', 'wav', 'm4a'}.contains(extension)) {
+        lowerConfirmed = await _confirmFallback(song,
+            DownloadFallbackOffer(extension.toUpperCase()), confirmLowerQuality);
+        if (!lowerConfirmed) return false;
+      }
       final filename = DateTime.now().microsecondsSinceEpoch;
       final filePath = '$dirPath${Platform.pathSeparator}$filename.$extension';
       partial = File('$filePath.part');
       final output = await partial.open(mode: FileMode.write);
       var total = 0;
       try {
-        var nextUpdate = 0;
+        final pending = BytesBuilder(copy: false);
+        final updates = Stopwatch()..start();
+        final transferClock = Stopwatch()..start();
+        if (length != null && length > 0) {
+          _inProgress[song.id] = 0;
+          notifyListeners();
+        }
         await for (final bytes
             in response.stream.timeout(const Duration(seconds: 25))) {
           total += bytes.length;
-          if (total > maximumBytes) return false;
-          await output.writeFrom(bytes);
-          if (length != null && length > 0 && total >= nextUpdate) {
-            _inProgress[song.id] = (total / length).clamp(0, 1);
-            nextUpdate = total + 262144;
+          if (total > maximumBytes ||
+              (length != null && total > length)) {
+            return false;
+          }
+          pending.add(bytes);
+          if (pending.length >= 128 * 1024) {
+            await output.writeFrom(pending.takeBytes());
+          }
+          if ((_downloadBytes[song.id] ?? 0) == 0 ||
+              updates.elapsedMilliseconds >= 250) {
+            _downloadBytes[song.id] = total;
+            if (transferClock.elapsedMilliseconds >= 250) {
+              _downloadRate[song.id] =
+                  (total * 1000 / transferClock.elapsedMilliseconds).round();
+            }
+            if (length != null && length > 0) {
+              _inProgress[song.id] = (total / length).clamp(0.0, .99);
+            }
+            updates.reset();
             notifyListeners();
           }
         }
+        if (pending.isNotEmpty) await output.writeFrom(pending.takeBytes());
       } finally {
         await output.close();
       }
       if (total == 0 || (length != null && total != length)) return false;
-      if (provider != null) {
-        final sample = await partial.open();
-        try {
-          if (!_validAudioHeader(extension, await sample.read(12))) {
-            return false;
-          }
-        } finally {
-          await sample.close();
+      _saving.add(song.id);
+      _inProgress[song.id] = null;
+      notifyListeners();
+      final inspection = await inspectDownloadedAudio(partial, extension);
+      if (inspection == null) return false;
+      if (provider != null &&
+          const {'FLAC', 'ALAC', 'WAV'}.contains(provider.codec)) {
+        if (inspection.codec != provider.codec ||
+            (provider.bitDepth != null && inspection.bitDepth != null &&
+                provider.bitDepth != inspection.bitDepth) ||
+            (provider.sampleRate != null && inspection.sampleRate != null &&
+                provider.sampleRate != inspection.sampleRate) ||
+            (inspection.duration != null && song.duration > Duration.zero &&
+             (inspection.duration! - song.duration).inMilliseconds.abs() > 2000)) {
+          return false;
         }
       }
+      if (losslessOnly && !inspection.lossless && !lowerConfirmed) {
+        if (!await _confirmFallback(song,
+            DownloadFallbackOffer(inspection.codec, staged: true),
+            confirmLowerQuality)) return false;
+      }
+      _downloadBytes[song.id] = total;
+      _saving.add(song.id);
+      _inProgress[song.id] = null;
+      notifyListeners();
       await partial.rename(filePath);
 
       final staged = Song(
@@ -475,19 +727,29 @@ class DownloadService extends ChangeNotifier {
         title: song.title,
         artist: song.artist,
         album: song.album,
+        albumId: song.albumId,
+        artistId: song.artistId,
         imageUrl: song.imageUrl,
         audioUrl: filePath,
         duration: song.duration,
         moodTag: song.moodTag,
         sourceName: provider?.source ?? 'Downloaded Offline',
-        localAudioFormat: provider?.codec ?? extension.toUpperCase(),
+        localAudioFormat: inspection.codec,
+        localAudioBitDepth: inspection.bitDepth,
+        localAudioBitrate: inspection.bitrate,
+        localAudioSampleRate: inspection.sampleRate,
+        localAudioQualityLabel: inspection.label,
+        localAudioQualityWarning: inspection.warning,
+        downloadVideoId: _videoIdentity(song) ?? '',
       );
       final exported = await _publish(staged);
       _downloads[song.id] = exported ?? staged;
+      _indexDownloadVideos();
       if (await _save()) {
         if (exported != null) await _deleteStagingFile(filePath);
       } else {
         _downloads.remove(song.id);
+        _indexDownloadVideos();
         if (exported != null) await _deletePublicFiles(exported);
         await _deleteStagingFile(filePath);
         return false;
@@ -507,25 +769,12 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  bool _validAudioHeader(String extension, List<int> header) {
-    bool has(List<int> bytes, [int offset = 0]) =>
-        header.length >= offset + bytes.length &&
-        listEquals(header.sublist(offset, offset + bytes.length), bytes);
-    return switch (extension) {
-      'flac' => has('fLaC'.codeUnits),
-      'wav' => has('RIFF'.codeUnits) && has('WAVE'.codeUnits, 8),
-      'm4a' => has('ftyp'.codeUnits, 4),
-      'webm' => has(const [0x1a, 0x45, 0xdf, 0xa3]),
-      'ogg' || 'opus' => has('OggS'.codeUnits),
-      'aac' || 'mp3' => has('ID3'.codeUnits) ||
-          (header.length >= 2 && header[0] == 0xff && header[1] & 0xe0 == 0xe0),
-      _ => false,
-    };
-  }
-
   Future<void> removeDownload(Song song) async {
-    final existing = _downloads.remove(song.id);
+    final saved = downloadedSongFor(song);
+    final existing = saved == null ? null : _downloads.remove(saved.id);
+    _indexDownloadVideos();
     if (existing != null) {
+      unawaited(DownloadLyricsStore.instance.remove(existing));
       if (existing.audioUrl.startsWith('content://')) {
         await _deletePublicFiles(existing);
       } else {

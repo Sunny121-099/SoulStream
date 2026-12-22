@@ -13,7 +13,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from song_recognition import router as song_recognition_router
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, debug=False)
+app.include_router(song_recognition_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[os.environ["SOULSTREAM_WEB_ORIGIN"]]

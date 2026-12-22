@@ -20,8 +20,9 @@ class AudioQualityTile extends StatelessWidget {
           (false, AudioQuality.high) => 'Prefer streams above 120 kbps',
           (false, AudioQuality.low) => 'Prefer streams below 120 kbps',
           (false, AudioQuality.lossless) => 'YouTube first, then lossless fallback',
-          (true, AudioQuality.high || AudioQuality.lossless) =>
-            'Prefer FLAC, ALAC or WAV',
+          (true, AudioQuality.high) => 'Prefer high-quality audio',
+          (true, AudioQuality.lossless) =>
+            'Verified lossless format only; ask before saving lower quality',
           (true, AudioQuality.low) => 'Save smaller audio files',
         };
         return ListTile(
@@ -54,7 +55,7 @@ class AudioQualityTile extends StatelessWidget {
               for (final quality in [
                 AudioQuality.low,
                 AudioQuality.high,
-                if (!forDownloads) AudioQuality.lossless
+                AudioQuality.lossless
               ])
                 DropdownMenuItem(value: quality, child: Text(quality.label)),
             ],

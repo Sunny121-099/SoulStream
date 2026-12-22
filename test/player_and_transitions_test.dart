@@ -13,6 +13,7 @@ import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
+import 'package:soulstream/screens/downloads_screen.dart';
 import 'package:soulstream/screens/player_screen.dart';
 import 'package:soulstream/screens/catalog_screen.dart';
 import 'package:soulstream/services/lyrics_appearance.dart';
@@ -21,9 +22,14 @@ import 'package:soulstream/screens/soul_chat_screen.dart';
 import 'package:soulstream/services/audio_sources.dart';
 import 'package:soulstream/services/app_preferences.dart';
 import 'package:soulstream/services/download_service.dart';
+import 'package:soulstream/services/disliked_tracks.dart';
 import 'package:soulstream/services/lyrics_service.dart';
+import 'package:soulstream/services/analytics_consent.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
+import 'package:soulstream/services/soulmate_firebase_transport.dart';
+import 'package:soulstream/services/soulmate_player_bridge.dart';
+import 'package:soulstream/services/soulmate_session.dart';
 import 'package:soulstream/services/player_sheet_controller.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/services/youtube_music_auth.dart';
@@ -34,8 +40,105 @@ import 'package:soulstream/widgets/design_effects.dart';
 import 'package:soulstream/widgets/expandable_player.dart';
 import 'package:soulstream/widgets/humming_search_dialog.dart';
 import 'package:soulstream/widgets/home_recommendations.dart';
+import 'package:soulstream/widgets/song_tile.dart';
+import 'package:soulstream/widgets/music_shelves.dart';
+import 'package:soulstream/screens/youtube_screen.dart';
 
 import 'preview_checks.dart';
+
+class _RecognitionCatalog extends YouTubeApiService {
+  final requestedQueries = <String>[];
+
+  @override
+  Future<YouTubeSearchResult> searchCatalog(String query) async {
+    requestedQueries.add(query);
+    return const YouTubeSearchResult(items: [
+      YouTubeVideoItem(
+        videoId: 'recognize01',
+        title: 'Real song result',
+        channelTitle: 'An artist',
+        thumbnailUrl: '',
+      ),
+    ]);
+  }
+
+  @override
+  Future<List<CatalogEntry>> searchEntries(String query, CatalogKind kind) async => [];
+}
+
+const _bridgeToken = '0123456789abcdef0123456789abcdef';
+
+/// Local fixture exercising the actual bridge and PlayerManager, without
+/// contacting Firebase or the network.
+class _BridgeRoomBackend {
+  _BridgeRoomBackend(SoulmatePlayback initial) : room = makeRoom(initial);
+  SoulmateRoom room;
+  final events = StreamController<SoulmateRoom?>.broadcast();
+  static SoulmateRoom makeRoom(SoulmatePlayback playback) => SoulmateRoom(
+    hostUid:'host', hostDisplayName:'Host', guestUid:'guest',
+    participants:const {'host':'Host','guest':'Guest'}, sharedControls:true,
+    expiresAtMs:DateTime.now().millisecondsSinceEpoch+soulmateLifetimeMs,
+    playback:playback);
+  void update(SoulmatePlayback playback) {
+    room = makeRoom(playback);
+    events.add(room);
+  }
+  void replay(SoulmateRoom old) => events.add(old);
+}
+
+class _BridgeFixtureTransport implements FirebaseSoulmateTransport {
+  _BridgeFixtureTransport(this.uid, this.backend);
+  @override final String uid;
+  final _BridgeRoomBackend backend;
+  @override bool connected = true;
+  @override Stream<bool> get connectivity => const Stream<bool>.empty();
+  @override int get serverNowMs => DateTime.now().millisecondsSinceEpoch;
+  @override Stream<SoulmateRoom?> watchApprovedRoom(String token) =>
+      backend.events.stream;
+  @override Future<void> publish(String token, SoulmatePlayback playback) async {
+    if (uid != 'host' || playback.revision != backend.room.playback.revision + 1) {
+      throw const SoulmateRevisionChanged();
+    }
+    expect(playback.actorUid, isNull);
+    expect(playback.command, isNull);
+    backend.update(SoulmatePlayback.fromMap({
+      ...playback.toMap(), 'serverAtMs':serverNowMs,
+    }));
+  }
+  @override Future<void> command(String token, String action,
+      {String? trackId, int? positionMs}) async {
+    if (uid != 'guest' || !backend.room.sharedControls) throw StateError('Denied');
+    final old = backend.room.playback;
+    var playing = old.playing;
+    var position = old.positionAt(serverNowMs);
+    switch (action) {
+      case 'play':
+        if (playing) throw StateError('Already playing');
+        playing = true;
+      case 'pause':
+        if (!playing) throw StateError('Already paused');
+        playing = false;
+      case 'seek':
+        if (positionMs == null) throw StateError('Missing position');
+        position = positionMs;
+      default: throw StateError('Unsupported fixture action');
+    }
+    backend.update(SoulmatePlayback(provider:old.provider, trackId:old.trackId,
+      positionMs:position, playing:playing, revision:old.revision+1,
+      serverAtMs:serverNowMs, actorUid:uid, command:action));
+  }
+  @override Future<void> close() async { connected = false; }
+  @override dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+Future<void> _waitForBridge(bool Function() condition, String reason) async {
+  for (var i = 0; i < 150; i++) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds:20));
+  }
+  expect(condition(), isTrue, reason:reason);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +168,8 @@ void main() {
   );
   MockStreamHandlerEventSink? callModeEvents;
   Directory? cacheDirectory;
+  String? fixtureDownloadsDirectory;
+  late final List<Song> offlineFixtures;
   Duration? lastLoadPosition;
   Uri? lastLoadUri;
   var failJustAudioLoad = false;
@@ -76,6 +181,15 @@ void main() {
   int durationUs = 12000000;
   bool rejectSpeed = false;
   Completer<void>? heldAudioLoad;
+  Completer<void>? enteredAudioLoad;
+  var holdNativePlayback = false;
+  final pendingNativePlays = <String, Completer<void>>{};
+  void releaseNativePlays() {
+    for (final pending in pendingNativePlays.values.toList()) {
+      if (!pending.isCompleted) pending.complete();
+    }
+    pendingNativePlays.clear();
+  }
 
   void registerPlatformMocks() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -85,7 +199,7 @@ void main() {
         if (denyScan) throw PlatformException(code: 'PERMISSION_DENIED');
       }
       return switch (call.method) {
-        'getDownloadsDir' => '',
+        'getDownloadsDir' => fixtureDownloadsDirectory ?? '',
         'getPlaybackCacheDir' => cacheDirectory?.path,
         'scanLocalAudio' => const <Map<String, dynamic>>[],
         _ => null,
@@ -127,6 +241,23 @@ void main() {
             .setMockMethodCallHandler(
                 MethodChannel('com.ryanheise.just_audio.methods.$id'),
                 (inner) async {
+          // Real just_audio Play stays pending until playback pauses/ends.
+          if (inner.method == 'play' && holdNativePlayback) {
+            final held = Completer<void>();
+            final previous = pendingNativePlays[id];
+            if (previous != null && !previous.isCompleted) previous.complete();
+            pendingNativePlays[id] = held;
+            await held.future;
+            if (identical(pendingNativePlays[id], held)) {
+              pendingNativePlays.remove(id);
+            }
+            return <String, dynamic>{};
+          }
+          if (inner.method == 'pause' || inner.method == 'stop' ||
+              inner.method == 'dispose') {
+            final held = pendingNativePlays[id];
+            if (held != null && !held.isCompleted) held.complete();
+          }
           if (inner.method == 'setSpeed' && rejectSpeed) {
             throw PlatformException(code: 'rejected', message: 'Unsupported speed');
           }
@@ -139,7 +270,12 @@ void main() {
             if (loading) {
               final held = heldAudioLoad;
               heldAudioLoad = null;
-              if (held != null) await held.future;
+              if (held != null) {
+                final entered = enteredAudioLoad;
+                enteredAudioLoad = null;
+                entered?.complete();
+                await held.future;
+              }
               mediaLoads++;
               lastLoadPosition = Duration(microseconds: position);
               lastLoadUri = Uri.tryParse((args['audioSource'] as Map)['uri'] as String? ?? '');
@@ -167,7 +303,24 @@ void main() {
 
   setUpAll(() async {
     cacheDirectory = await Directory.systemTemp.createTemp('soulstream-playback-');
+    offlineFixtures = List.generate(3, (i) => Song(
+      id: 'download-fixture-$i',
+      title: 'Offline fixture $i',
+      downloadVideoId: i == 1 ? 'Abcd1234EFg' : '',
+      artist: '',
+      album: '',
+      imageUrl: '',
+      audioUrl: '${cacheDirectory!.path}/offline-fixture-$i.mp3',
+      duration: const Duration(seconds: 12),
+    ));
+    for (final song in offlineFixtures) {
+      await File(song.audioUrl).writeAsBytes([0xff, 0xfb, 0x90, 0x64]);
+    }
     SharedPreferences.setMockInitialValues({
+      // These are existing-user player/navigation fixtures; first-run analytics
+      // consent has its own dedicated widget tests.
+      AnalyticsConsent.storageKey: false,
+      'downloaded_songs_v1': jsonEncode(offlineFixtures.map((s) => s.toJson()).toList()),
       'last_played_song_v1': jsonEncode({
         'song': resumedSong.toJson(),
         'position': 4200,
@@ -182,6 +335,7 @@ void main() {
           callModeChannel,
           MockStreamHandler.inline(onListen: (_, sink) => callModeEvents = sink),
         );
+    await AnalyticsConsent.instance.ready;
     PlayerManager();
     final cache = PlaybackCache.instance;
     await http.runWithClient(
@@ -212,6 +366,10 @@ void main() {
     scans.clear();
     denyScan = false;
     heldAudioLoad = null;
+    enteredAudioLoad = null;
+    holdNativePlayback = false;
+    releaseNativePlays();
+    fixtureDownloadsDirectory = null;
     SharedPreferences.setMockInitialValues({});
     registerPlatformMocks();
   });
@@ -244,15 +402,268 @@ void main() {
     await PlaybackCache.instance.setLimitMb(0);
   });
 
-  testWidgets('Humming opens Google Song Search when Soul matching is unavailable',
+  test('Online selection of downloaded video loads local file immediately', () async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    player.setAutoPlayMix(false);
+    final saved = offlineFixtures[1];
+    final online = Song.fromJson({
+      ...saved.toJson(),
+      'id': 'different-home-card',
+      'downloadVideoId': '',
+      'youtubeVideoId': 'Abcd1234EFg',
+      'audioUrl': 'https://music.youtube.com/watch?v=Abcd1234EFg',
+    });
+    try {
+      final loads = mediaLoads;
+      await player.playSong(online);
+      expect(player.currentSong?.id, online.id);
+      expect(lastLoadUri?.scheme, 'file');
+      expect(lastLoadUri?.toFilePath(), saved.audioUrl);
+      expect(player.streamSource, 'Downloaded Offline');
+      expect(mediaLoads, loads + 1);
+    } finally {
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    }
+  });
+
+  for (final hostRole in [true, false]) {
+    test('Soulmate ${hostRole ? "host" : "guest"} repeats Pause Play Seek with pending native Play', () async {
+      final player = PlayerManager();
+      final oldAuto = player.autoPlayMix;
+      final online = Song.fromJson({
+        ...offlineFixtures[1].toJson(), 'id':'yt_Abcd1234EFg',
+        'downloadVideoId':'', 'youtubeVideoId':'Abcd1234EFg',
+        'audioUrl':'https://music.youtube.com/watch?v=Abcd1234EFg',
+      });
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+      holdNativePlayback = true;
+      SoulmatePlayerBridge? bridge;
+      _BridgeRoomBackend? backend;
+      StreamSubscription<String>? failureSub;
+      try {
+        await player.playSong(online);
+        await _waitForBridge(() => player.audioPlayer.playing &&
+          pendingNativePlays.isNotEmpty, 'initial native Play is pending');
+        final room = _BridgeRoomBackend(SoulmatePlayback(provider:'youtubeMusic',
+          trackId:online.youtubeVideoId, positionMs:0, playing:true, revision:1,
+          serverAtMs:DateTime.now().millisecondsSinceEpoch));
+        backend = room;
+        final guest = _BridgeFixtureTransport('guest',room);
+        final active = SoulmatePlayerBridge(player,
+          hostRole ? _BridgeFixtureTransport('host',room) : guest,
+          _bridgeToken, host:hostRole);
+        bridge = active;
+        final failures = <String>[];
+        failureSub = active.failures.listen(failures.add);
+        await active.start();
+        room.replay(room.room);
+        await _waitForBridge(() => player.isPlaying &&
+          player.audioPlayer.playing && pendingNativePlays.isNotEmpty,
+          'accepted initial Play on current role');
+
+        Future<void> control(String action, {int? position}) async {
+          if (hostRole) {
+            // Actual host bridge receives a server-authorized guest command.
+            await guest.command(_bridgeToken,action,positionMs:position);
+          } else if (action == 'seek') {
+            // Actual guest UI interception sends a room command, not local seek.
+            await player.seek(Duration(milliseconds:position!));
+          } else {
+            await player.togglePlayPause();
+          }
+        }
+        for (final seekTo in [3000,7000]) {
+          await control('pause');
+          await _waitForBridge(() => !player.isPlaying &&
+            !player.audioPlayer.playing && pendingNativePlays.isEmpty,
+            'guest Pause applies to actual player');
+          expect(room.room.playback.playing,isFalse);
+          final stalePause = room.room;
+          await control('play');
+          await _waitForBridge(() => player.isPlaying &&
+            player.audioPlayer.playing && pendingNativePlays.isNotEmpty,
+            'guest Play dispatches without awaiting song completion');
+          expect(room.room.playback.playing,isTrue);
+          // Replay an old revision while the latest Play is still pending.
+          room.replay(stalePause);
+          final beforeSeek = seeks.length;
+          await control('seek',position:seekTo);
+          await _waitForBridge(() => seeks.length > beforeSeek &&
+            (seeks.last ~/ 1000 - seekTo).abs() < 800,
+            'next guest Seek applies while native Play remains pending');
+          expect(player.audioPlayer.playing,isTrue);
+          expect(pendingNativePlays,isNotEmpty);
+          expect(room.room.playback.playing,isTrue);
+        }
+        await control('pause');
+        await _waitForBridge(() => !player.audioPlayer.playing &&
+          pendingNativePlays.isEmpty, 'later guest Pause still applies');
+        expect(failures,isEmpty);
+      } finally {
+        // Release the mock even if the regression is present, so teardown
+        // itself cannot hang waiting for an intentionally pending Play.
+        holdNativePlayback = false;
+        releaseNativePlays();
+        await player.pausePlayback();
+        await bridge?.close().timeout(const Duration(seconds:5));
+        await failureSub?.cancel();
+        if (backend != null) await backend.events.close();
+        await player.stopPlayback();
+        player.setAutoPlayMix(oldAuto);
+      }
+    });
+  }
+
+  testWidgets('Downloads row starts at selection and preserves the offline queue',
       (tester) async {
-    var opened = false;
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+    });
+    try {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const DownloadsScreen(),
+          )),
+          child: const Text('Open offline downloads'),
+        ),
+      ))));
+      await tester.tap(find.text('Open offline downloads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(offlineFixtures[1].title));
+      await tester.pump();
+      expect(player.currentSong?.id, offlineFixtures[1].id);
+      expect(player.queue.map((s) => s.id), offlineFixtures.map((s) => s.id));
+      expect(player.queueTitle, 'Downloads');
+      await tester.runAsync(() async {
+        await player.playNext();
+        expect(player.currentSong?.id, offlineFixtures[2].id);
+        expect(lastLoadUri?.scheme, 'file');
+      });
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await player.stopPlayback();
+        player.setAutoPlayMix(old);
+        for (final song in offlineFixtures) {
+          await DownloadService().removeDownload(song);
+        }
+      });
+    }
+  });
+
+  test('A completed current-track cache drives truthful seekable progress and local seeks', () async {
+    final player = PlayerManager();
+    final cache = PlaybackCache.instance;
+    final before = cache.limitMb;
+    const song = Song(
+      id: 'active-seek-cache', title: 'Active seek cache', artist: '',
+      album: '', imageUrl: '', audioUrl: 'https://example.test/seek-cache.mp3',
+      duration: Duration(seconds: 12),
+    );
+    final requests = <Uri>[];
+    final response = Completer<http.Response>();
+    await cache.setLimitMb(128);
+    try {
+      await http.runWithClient(() async {
+        await player.playSong(song, queue: const [song, queuedSong],
+            queueTitle: 'Seek fixture');
+        expect(lastLoadUri?.scheme, 'https');
+        expect(player.bufferedListenable.value, lessThan(song.duration));
+        response.complete(http.Response.bytes([0xff, 0xfb, 0x90, 0x64], 200,
+            headers: {'content-type': 'audio/mpeg'}));
+        for (var i = 0; i < 100 &&
+            player.bufferedListenable.value != song.duration; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(player.bufferedListenable.value, song.duration);
+        await player.pausePlayback();
+        await player.seek(const Duration(seconds: 8));
+        expect(lastLoadUri?.scheme, 'file');
+        expect(lastLoadPosition, const Duration(seconds: 8));
+        expect(player.isPlaying, isFalse);
+        expect(player.queue.map((s) => s.id), [song.id, queuedSong.id]);
+        expect(player.queueTitle, 'Seek fixture');
+        expect(player.bufferedListenable.value, song.duration);
+        await player.seek(const Duration(seconds: 2));
+        expect(player.bufferedListenable.value, song.duration);
+        expect(lastLoadUri?.scheme, 'file');
+      }, () => MockClient((request) async {
+        if (request.url == Uri.parse(song.audioUrl)) {
+          requests.add(request.url);
+          return response.future;
+        }
+        return http.Response('', 503);
+      }));
+      expect(requests, hasLength(1));
+    } finally {
+      if (!response.isCompleted) {
+        response.complete(http.Response('', 503));
+      }
+      await player.stopPlayback();
+      await cache.setLimitMb(before);
+    }
+  });
+
+  test('Switching tracks and replaying uses complete cached audio offline',
+      () async {
+    final player = PlayerManager();
+    final cache = PlaybackCache.instance;
+    final before = cache.limitMb;
+    await cache.setLimitMb(128);
+    try {
+      await http.runWithClient(() async {
+        for (final song in [resumedSong, queuedSong]) {
+          await cache.remember(song, 'stream', (
+            uri: Uri.parse(song.audioUrl),
+            source: 'Test stream',
+            codec: 'MP3',
+            bitrate: null,
+            bitDepth: null,
+            sampleRate: null,
+          ));
+        }
+      }, () => MockClient((_) async => http.Response.bytes(
+        [0xff, 0xfb, 0x90, 0x64],
+        200,
+        headers: {'content-type': 'audio/mpeg'},
+      )));
+
+      final audioRequests = <Uri>[];
+      await http.runWithClient(() async {
+        final cached = <Uri>[];
+        for (final song in [resumedSong, queuedSong, resumedSong]) {
+          await player.playSong(song);
+          expect(player.currentSong?.id, song.id);
+          expect(lastLoadUri?.scheme, 'file');
+          cached.add(lastLoadUri!);
+        }
+        expect(cached.last, cached.first);
+        expect(cached[1], isNot(cached.first));
+      }, () => MockClient((request) async {
+        if (request.url.host == 'example.test') audioRequests.add(request.url);
+        return http.Response('', 503);
+      }));
+      expect(audioRequests, isEmpty);
+    } finally {
+      await player.stopPlayback();
+      await cache.setLimitMb(before);
+    }
+  });
+
+  testWidgets('Identify playing song reports unavailable and retries without opening Google',
+      (tester) async {
+    var probes = 0;
+    final calls = <String>[];
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(localAudioChannel, (call) async {
-      if (call.method == 'openGoogleSongSearch') {
-        opened = true;
-        return true;
-      }
+      calls.add(call.method);
       return null;
     });
     await http.runWithClient(
@@ -263,22 +674,132 @@ void main() {
               builder: (context) => TextButton(
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) => HummingSearchDialog(player: PlayerManager()),
+                  builder: (_) => SongRecognitionDialog(player: PlayerManager()),
                 ),
-                child: const Text('Hum a song'),
+                child: const Text('Identify a song'),
               ),
             ),
           ),
         ));
-        await tester.tap(find.text('Hum a song'));
+        await tester.tap(find.text('Identify a song'));
         await tester.pumpAndSettle();
         expect(find.text('Start recording'), findsNothing);
-        await tester.tap(find.text('Open Google Song Search'));
+        expect(find.text('Open Google Song Search'), findsNothing);
+        expect(find.textContaining('currently unavailable'), findsOneWidget);
+        await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
-        expect(opened, isTrue);
-        expect(find.byType(HummingSearchDialog), findsNothing);
+        expect(probes, 2);
+        expect(calls, isNot(contains('startHumming')));
+        expect(calls, isNot(contains('openGoogleSongSearch')));
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SongRecognitionDialog), findsNothing);
       },
-      () => MockClient((_) async => http.Response('{}', 404)),
+      () => MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/v1/auto-moods/song-recognition');
+        probes++;
+        return http.Response('{}', 404);
+      }),
+    );
+  });
+
+  testWidgets('Identify playing song sends audio only after explicit match and returns search query',
+      (tester) async {
+    await tester.runAsync(() => PlayerManager().stopPlayback());
+    final clip = Uint8List.fromList(List<int>.filled(180, 7));
+    final calls = <String>[];
+    var uploads = 0;
+    final api = _RecognitionCatalog();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(localAudioChannel, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
+        'startHumming' => true,
+        'finishHumming' => clip,
+        _ => null,
+      };
+    });
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(MaterialApp(home: YouTubeScreen(api: api)));
+        await tester.tap(find.byTooltip('Expand search'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 320));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Identify playing song'), findsOneWidget);
+        await tester.tap(find.byTooltip('Identify playing song'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('fingerprint'), findsOneWidget);
+        expect(uploads, 0);
+        expect(calls, isNot(contains('startHumming')));
+        await tester.tap(find.text('Start recording'));
+        await tester.pumpAndSettle();
+        expect(calls, contains('startHumming'));
+        expect(uploads, 0);
+        await tester.tap(find.text('Match song'));
+        await tester.pumpAndSettle();
+        expect(uploads, 1);
+        expect(calls, contains('finishHumming'));
+        expect(find.text('Real song'), findsOneWidget);
+        await tester.tap(find.text('Real song'));
+        await tester.pumpAndSettle();
+        expect(api.requestedQueries, ['Real song An artist']);
+        expect(find.text('Real song result'), findsOneWidget);
+        expect(find.byType(SongRecognitionDialog), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      },
+      () => MockClient((request) async {
+        if (request.url.path != '/v1/auto-moods/song-recognition') {
+          return http.Response('{}', 503);
+        }
+        if (request.method == 'GET') {
+          return http.Response('{"available":true,"provider":"shazamio"}', 200);
+        }
+        expect(request.method, 'POST');
+        expect(request.headers['content-type'], 'audio/mp4');
+        expect(request.bodyBytes, clip);
+        uploads++;
+        return http.Response('{"matches":[{"title":"Real song","artist":"An artist"}]}', 200);
+      }),
+    );
+  });
+
+  testWidgets('Identify playing song permission denial never uploads a clip',
+      (tester) async {
+    await tester.runAsync(() => PlayerManager().stopPlayback());
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(localAudioChannel, (call) async {
+      return call.method == 'startHumming' ? false : null;
+    });
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => SongRecognitionDialog(player: PlayerManager()),
+                ),
+                child: const Text('Identify a song'),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('Identify a song'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start recording'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Allow microphone access'), findsOneWidget);
+        expect(find.text('Match song'), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      },
+      () => MockClient((request) async {
+        expect(request.method, 'GET');
+        return http.Response('{"available":true,"provider":"shazamio"}', 200);
+      }),
     );
   });
 
@@ -397,7 +918,18 @@ void main() {
         duration: Duration(seconds: 12),
         sourceName: 'Test Stream',
       );
-      unawaited(player.playSong(testSong, queue: [testSong]));
+      // Playback now opens the audio source before optional lyrics work.
+      // Real platform/file futures must finish before fake-time morph pumps.
+      final cache = PlaybackCache.instance;
+      final originalCacheLimit = cache.limitMb;
+      try {
+        await tester.runAsync(() async {
+          await cache.setLimitMb(0).timeout(const Duration(seconds: 8));
+          await player.playSong(testSong, queue: [testSong])
+              .timeout(const Duration(seconds: 8));
+          expect(player.isLoadingTrack, isFalse);
+          expect(player.isLoadingLyrics, isFalse);
+        });
 
       late AnimationController ctrl;
 
@@ -522,9 +1054,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(ctrl.value, closeTo(0.0, 0.001));
 
-      await tester.runAsync(() => player.stopPlayback());
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 50));
+      } finally {
+        // A failed visual assertion must not strand a singleton player or
+        // its serialized checkpoint/cache futures for subsequent tests.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await tester.runAsync(() async {
+          await player.stopPlayback().timeout(const Duration(seconds: 8));
+          await cache.setLimitMb(originalCacheLimit).timeout(const Duration(seconds: 8));
+        });
+      }
     });
   });
 
@@ -555,10 +1094,10 @@ void main() {
 
     SharedPreferences.setMockInitialValues({'lyrics_sources_enabled_v1': <String>[]});
     await LyricsSourcesConfig.instance.init();
-    final heldLoad = Completer<void>();
+    Completer<void>? heldLoad;
     try {
       await tester.runAsync(() async {
-        await cache.setLimitMb(128);
+        await cache.setLimitMb(128).timeout(const Duration(seconds: 8));
         await http.runWithClient(() async {
           for (final (song, codec, bitrate) in [
             (old, 'MP3', 128000),
@@ -567,13 +1106,14 @@ void main() {
             await cache.remember(song, 'stream', (
               uri: Uri.parse(song.audioUrl), source: 'Fixture stream', codec: codec,
               bitrate: bitrate, bitDepth: null, sampleRate: null,
-            ));
+            )).timeout(const Duration(seconds: 8));
           }
         }, () => MockClient((_) async => http.Response.bytes(
           [0xff, 0xfb, 0x90, 0x64], 200,
           headers: {'content-type': 'audio/mpeg'},
         )));
-        await player.playSong(old, queue: const [old, next, unknown]);
+        await player.playSong(old, queue: const [old, next, unknown])
+            .timeout(const Duration(seconds: 8));
       });
       await tester.pumpWidget(const MaterialApp(home: PlayerScreen()));
       expect(find.text('MP3 · 128 kbps'), findsOneWidget);
@@ -590,8 +1130,11 @@ void main() {
 
       late Future<void> loading;
       await tester.runAsync(() async {
-        heldAudioLoad = heldLoad;
+        final entered = Completer<void>();
+        heldAudioLoad = heldLoad = Completer<void>();
+        enteredAudioLoad = entered;
         loading = player.playSong(next, queue: const [old, next, unknown]);
+        await entered.future.timeout(const Duration(seconds: 8));
       });
       await tester.pump();
       expect(player.isLoadingTrack, isTrue);
@@ -600,9 +1143,12 @@ void main() {
       expect(find.text('Audio format unavailable'), findsNothing);
 
       await tester.runAsync(() async {
-        heldLoad.complete();
+        heldLoad!.complete();
         await loading.timeout(const Duration(seconds: 12));
       });
+      expect(lastLoadUri?.scheme, 'file');
+      expect(player.streamCodec, 'opus');
+      expect(player.streamBitrate, 160000);
       await tester.pump();
       expect(find.text('Opus · 160 kbps'), findsOneWidget);
       expect(find.text('MP3 · 128 kbps'), findsNothing);
@@ -611,19 +1157,20 @@ void main() {
       expect(find.text('Low · <120 kbps'), findsNothing);
 
       await tester.runAsync(() async {
-        await cache.setLimitMb(0);
-        await player.playSong(unknown, queue: const [old, next, unknown]);
+        await cache.setLimitMb(0).timeout(const Duration(seconds: 8));
+        await player.playSong(unknown, queue: const [old, next, unknown])
+            .timeout(const Duration(seconds: 8));
       });
       await tester.pump();
       expect(player.isLoadingTrack, isFalse);
       expect(find.text('Opus · 160 kbps'), findsNothing);
       expect(find.text('Audio format unavailable'), findsNothing);
     } finally {
-      if (!heldLoad.isCompleted) heldLoad.complete();
+      if (heldLoad case final hold? when !hold.isCompleted) hold.complete();
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(() async {
-        await player.stopPlayback();
-        await cache.setLimitMb(originalCacheLimit);
+        await player.stopPlayback().timeout(const Duration(seconds: 8));
+        await cache.setLimitMb(originalCacheLimit).timeout(const Duration(seconds: 8));
       });
       SharedPreferences.setMockInitialValues({});
       await LyricsSourcesConfig.instance.init();
@@ -662,9 +1209,27 @@ void main() {
       }), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     await tester.runAsync(() => http.runWithClient(() async {
-      await player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
-      await player.pausePlayback();
-      await player.seek(const Duration(seconds: 3));
+      final release = Completer<void>();
+      final entered = Completer<void>();
+      heldAudioLoad = release;
+      enteredAudioLoad = entered;
+      final playing = player.playSong(queuedSong, queue: const [queuedSong, resumedSong]);
+      try {
+        await entered.future.timeout(const Duration(seconds: 8));
+        expect(lookups, 0, reason: 'lyrics must not compete with opening audio');
+      } finally {
+        release.complete();
+        await playing.timeout(const Duration(seconds: 8));
+      }
+      await player.pausePlayback().timeout(const Duration(seconds: 8));
+      await player.seek(const Duration(seconds: 3)).timeout(const Duration(seconds: 8));
+      // The fetch was deliberately deferred until audio source readiness. Let
+      // its real-zone mock finish before leaving this test client's scope.
+      await (() async {
+        while (player.isLoadingLyrics) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      })().timeout(const Duration(seconds: 6));
     }, lyricClient));
     final panel = ValueNotifier(true);
     addTearDown(() async {
@@ -866,11 +1431,8 @@ void main() {
         duration: Duration(seconds: 20),
         sourceName: 'Test Stream',
       );
-      unawaited(player.playSong(testSong, queue: const [testSong]));
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
+      await tester.runAsync(() => player.playSong(testSong, queue: const [testSong])
+          .timeout(const Duration(seconds: 8)));
       await tester.pump(const Duration(milliseconds: 100));
 
       PlayerSheetController.instance.expand();
@@ -913,15 +1475,13 @@ void main() {
       Future<void> failPlayback() async {
         failJustAudioLoad = true;
         try {
-          unawaited(player.playSong(
+          // Complete the intentionally failed mocked load in the real zone.
+          await tester.runAsync(() => player.playSong(
             failingSong,
             queue: const [failingSong],
             queueTitle: 'Chill Mix',
-          ));
-          for (var frame = 0; frame < 10 && player.lastFailedSong == null; frame++) {
-            await tester.pump(const Duration(milliseconds: 40));
-            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          }
+          ).timeout(const Duration(seconds: 8)));
+          await tester.pump(const Duration(milliseconds: 40));
           await tester.pump(const Duration(milliseconds: 300));
         } finally {
           failJustAudioLoad = false;
@@ -1121,6 +1681,43 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Personal lossless source setup is opt-in and rejects HTTP',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 2200);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final source = AudioSources.instance.navidrome;
+    source.disconnect();
+    addTearDown(source.disconnect);
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pump();
+    await tester.tap(find.text('Playback'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.text('Sources'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('SpotiFLAC add-on'), findsOneWidget);
+    expect(find.text('TIDAL HiFi API'), findsOneWidget);
+    await tester.tap(find.text('Navidrome / OpenSubsonic'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(TextFormField), findsNWidgets(2));
+    final fields = find.byType(TextField);
+    expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
+    await tester.enterText(find.byType(TextFormField).first, 'http://library.example');
+    await tester.enterText(find.byType(TextFormField).last, 'test-key');
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+    await tester.pump();
+    expect(find.text('Enter your HTTPS server base URL.'), findsOneWidget);
+    expect(source.connected, isFalse);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Playback reflects a saved sleep fade toggle without navigating back', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(800, 3800);
@@ -1258,6 +1855,40 @@ void main() {
     expect(mediaLoads, loads);
   });
 
+  test('Identified AI stays out of automatic queue but explicit song search can enqueue and play', () async {
+    final player = PlayerManager();
+    final oldMix = player.autoPlayMix;
+    try {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+      await player.playSong(resumedSong);
+      const item = YouTubeVideoItem(
+        videoId: 'AIsearch001',
+        title: 'Night Waves (AI Cover)',
+        channelTitle: 'AI artist',
+        thumbnailUrl: '',
+      );
+      final automatic = item.toSong();
+      final manual = item.toSong(explicitSearchSelection: true);
+      player.addToQueue(automatic);
+      expect(player.queue.any((s) => s.youtubeVideoId == item.videoId), isFalse);
+      player.addToQueue(manual);
+      expect(player.queue.last.youtubeVideoId, item.videoId);
+      expect(player.queue.last.explicitSearchSelection, isTrue);
+      player.playNextInQueue(manual);
+      expect(player.queue[player.currentIndex + 1].youtubeVideoId, item.videoId);
+      // Exercise the explicit YouTube playback handoff without a live stream.
+      final video = Song.fromJson({...manual.toJson(),
+        'audioUrl': 'https://www.youtube.com/watch?v=${item.videoId}'});
+      await player.playSong(video);
+      expect(player.requestedYouTubeSong?.youtubeVideoId, item.videoId);
+      player.clearYouTubeRequest();
+    } finally {
+      await player.stopPlayback();
+      player.setAutoPlayMix(oldMix);
+    }
+  });
+
   testWidgets('Catalog playlist row plays one track; Play all and queue jump preserve order',
       (tester) async {
     final player = PlayerManager();
@@ -1370,6 +2001,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(player.queue.map((track) => track.id),
           [seed.id, queuedSong.id, 'yt_qwertyuiopa']);
+      player.addToQueue(resumedSong);
+      expect(player.queue.map((track) => track.id),
+          [seed.id, queuedSong.id, resumedSong.id, 'yt_qwertyuiopa']);
+      player.removeFromQueue(2);
 
       player.setAutoPlayMix(false);
       await tester.pump();
@@ -1404,6 +2039,29 @@ void main() {
       await player.stopPlayback();
       player.setAutoPlayMix(true);
     });
+  });
+
+  test('Shuffle honors Play next on a manual queue without enabling AutoPlay',
+      () async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    await player.stopPlayback();
+    player.setAutoPlayMix(false);
+    if (!player.isShuffling) player.toggleShuffle();
+    addTearDown(() async {
+      if (player.isShuffling) player.toggleShuffle();
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    });
+    await player.playSong(resumedSong, queue: [resumedSong, queuedSong]);
+    final pin = Song.fromJson({...queuedSong.toJson(), 'id': 'pinned'});
+    player.playNextInQueue(pin);
+    await player.playNext();
+    expect(player.currentSong, same(pin));
+    await player.playNext();
+    expect(player.currentSong, same(queuedSong));
+    expect(player.queue, [resumedSong, pin, queuedSong]);
+    expect(player.autoPlayMix, isFalse);
   });
 
   test('Signed-out Quick Picks seeks retain the player, stream and queue without a scan', () async {
@@ -1492,6 +2150,265 @@ void main() {
     expect(player.queueTitle, 'Original');
   });
 
+  test('Explicit dislike evicts exact pending and current copies without library deletion', () async {
+    final player = PlayerManager();
+    final store = DislikedTracks.instance;
+    final oldAuto = player.autoPlayMix;
+    final oldLoop = player.loopMode;
+    // The Downloads navigation test deliberately removed its three seeded
+    // downloads. Create a real, newly registered download here so retention
+    // checks exercise an existing file and a nonempty download collection.
+    final downloads = DownloadService();
+    final dir = await Directory.systemTemp.createTemp('dislike-retains-download-');
+    final downloadSource = Song.fromJson({
+      ...offlineFixtures[1].toJson(),
+      'audioUrl': 'https://example.test/dislike-fixture.mp3',
+    });
+    fixtureDownloadsDirectory = dir.path;
+    addTearDown(() async {
+      await downloads.removeDownload(downloadSource);
+      if (await dir.exists()) await dir.delete(recursive: true);
+      fixtureDownloadsDirectory = null;
+    });
+    const bytes = [0xff, 0xfb, 0x90, 0x64];
+    expect(await http.runWithClient(
+      () => downloads.downloadSong(downloadSource),
+      () => MockClient((request) async => request.url == Uri.parse(downloadSource.audioUrl)
+          ? http.Response.bytes(bytes, 200, headers: {
+              'content-type': 'audio/mpeg', 'content-length': '${bytes.length}',
+            })
+          : http.Response('', 404)),
+    ), isTrue);
+    final original = downloads.downloads.singleWhere((s) => s.id == downloadSource.id);
+    expect(await File(original.audioUrl).readAsBytes(), bytes);
+    final next = offlineFixtures[2];
+    final earlier = offlineFixtures[0];
+    for (final song in [earlier, next]) {
+      await File(song.audioUrl).writeAsBytes(bytes);
+    }
+    final online = Song.fromJson({
+      ...original.toJson(), 'id': 'online-copy', 'downloadVideoId': '',
+      'youtubeVideoId': 'Abcd1234EFg',
+      'audioUrl': 'https://music.youtube.com/watch?v=Abcd1234EFg',
+    });
+    final playlist = player.createPlaylist('Dislike test saved playlist');
+    player.addSongToPlaylist(playlist.id, original);
+    final wasFavorite = player.isFavorite(original);
+    if (!wasFavorite) player.toggleFavorite(original);
+    final beforeDownloads = downloads.downloads.map((s) => s.id).toList();
+    expect(beforeDownloads, contains(original.id));
+    void loop(LoopModeOption value) {
+      while (player.loopMode != value) { player.cycleLoopMode(); }
+    }
+    addTearDown(() async {
+      if (store.hides(original)) await player.toggleRecommendationDislike(original);
+      await player.stopPlayback();
+      if (!wasFavorite && player.isFavorite(original)) player.toggleFavorite(original);
+      player.deletePlaylist(playlist.id);
+      player.setAutoPlayMix(oldAuto);
+      loop(oldLoop);
+    });
+    player.setAutoPlayMix(false);
+    loop(LoopModeOption.off);
+    if (store.hides(original)) await player.toggleRecommendationDislike(original);
+    await player.playSong(earlier, queue: [earlier, original, online, next],
+        queueTitle: 'Dislike queue');
+    player.addToQueue(original);
+    final loads = mediaLoads;
+    expect(await player.toggleRecommendationDislike(online), true);
+    expect(player.currentSong?.id, earlier.id);
+    expect(player.currentIndex, 0);
+    expect(player.queue, [earlier, next]);
+    expect(mediaLoads, loads);
+    expect(store.hides(original), isTrue);
+
+    // A later explicit manual choice is still allowed, even while hidden.
+    await player.playSong(original, queue: [original, online, next],
+        queueTitle: 'Manual selection');
+    expect(player.currentSong?.id, original.id);
+    expect(await player.toggleRecommendationDislike(online), false);
+    expect(player.queue, [original, online, next]);
+
+    loop(LoopModeOption.one);
+    expect(player.audioPlayer.playing, isTrue);
+    expect(await player.toggleRecommendationDislike(online), true);
+    expect(player.currentSong?.id, next.id);
+    expect(player.queue, [next]);
+    expect(player.currentIndex, 0);
+    expect(player.audioPlayer.playing, isTrue);
+    expect(player.loopMode, LoopModeOption.one);
+    expect(player.queueTitle, 'Manual selection');
+    expect(player.playlists.singleWhere((p) => p.id == playlist.id).songs,
+        contains(original));
+    expect(player.isFavorite(original), isTrue);
+    expect(player.history.map((s) => s.id), contains(original.id));
+    expect(downloads.downloads.map((s) => s.id).toList(), beforeDownloads);
+    expect(downloads.isDownloaded(original), isTrue);
+    expect(await File(original.audioUrl).readAsBytes(), bytes);
+  });
+
+  test('Disliking paused current preserves pause and exhausted queue stops safely', () async {
+    final player = PlayerManager();
+    final store = DislikedTracks.instance;
+    final oldAuto = player.autoPlayMix;
+    final oldLoop = player.loopMode;
+    final selected = offlineFixtures[1];
+    final next = offlineFixtures[2];
+    final prior = offlineFixtures[0];
+    void loop(LoopModeOption value) {
+      while (player.loopMode != value) { player.cycleLoopMode(); }
+    }
+    addTearDown(() async {
+      if (store.hides(selected)) await player.toggleRecommendationDislike(selected);
+      await player.stopPlayback();
+      player.setAutoPlayMix(oldAuto);
+      loop(oldLoop);
+    });
+    player.setAutoPlayMix(false);
+    loop(LoopModeOption.one);
+    if (store.hides(selected)) await player.toggleRecommendationDislike(selected);
+    await player.playSong(selected, queue: [selected, next]);
+    await player.pausePlayback();
+    expect(await player.toggleRecommendationDislike(selected), true);
+    expect(player.currentSong?.id, next.id);
+    expect(player.queue, [next]);
+    expect(player.audioPlayer.playing, isFalse);
+
+    expect(await player.toggleRecommendationDislike(selected), false);
+    await player.playSong(selected, queue: [prior, selected]);
+    await player.pausePlayback();
+    player.setAutoPlayMix(true);
+    expect(await player.toggleRecommendationDislike(selected), true);
+    expect(player.currentSong, isNull);
+    expect(player.currentIndex, -1);
+    expect(player.queue, [prior]);
+    expect(player.audioPlayer.playing, isFalse);
+    expect(player.loopMode, LoopModeOption.one);
+    expect(player.autoPlayMix, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('last_played_song_v1'), isNull);
+  });
+
+  test('Exhausted dislike invalidates a pending autoplay response', () async {
+    final player = PlayerManager();
+    final store = DislikedTracks.instance;
+    final oldAuto = player.autoPlayMix;
+    final local = offlineFixtures[1];
+    final seed = Song.fromJson({
+      ...local.toJson(), 'id': 'yt_Abcd1234EFg', 'downloadVideoId': '',
+      'youtubeVideoId': 'Abcd1234EFg', 'artist': 'YouTube Music',
+      'audioUrl': 'https://music.youtube.com/watch?v=Abcd1234EFg',
+    });
+    final entered = Completer<void>();
+    final response = Completer<List<YouTubeVideoItem>>();
+    player.autoPlayMixLoaderForTesting = (_) {
+      if (!entered.isCompleted) entered.complete();
+      return response.future;
+    };
+    addTearDown(() async {
+      if (!response.isCompleted) response.complete([]);
+      player.autoPlayMixLoaderForTesting = null;
+      if (store.hides(seed)) await player.toggleRecommendationDislike(seed);
+      await player.stopPlayback();
+      player.setAutoPlayMix(oldAuto);
+    });
+    player.setAutoPlayMix(false);
+    if (store.hides(seed)) await player.toggleRecommendationDislike(seed);
+    await player.playSong(seed);
+    player.setAutoPlayMix(true);
+    await entered.future.timeout(const Duration(seconds: 5));
+
+    expect(await player.toggleRecommendationDislike(seed)
+        .timeout(const Duration(seconds: 2)), true);
+    expect(player.currentSong, isNull);
+    expect(player.queue, isEmpty);
+    expect(player.autoPlayMix, isTrue);
+    expect(player.audioPlayer.playing, isFalse);
+    response.complete(const [
+      YouTubeVideoItem(videoId: 'zyxwvutsrqp', title: 'Late suggestion',
+        channelTitle: 'Artist - Topic', thumbnailUrl: '', album: 'Album'),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.queue, isEmpty);
+    expect(player.currentSong, isNull);
+  });
+
+  testWidgets('Long press and three-dot menus share explicit queue dislike',
+      (tester) async {
+    final player = PlayerManager();
+    final store = DislikedTracks.instance;
+    final oldAuto = player.autoPlayMix;
+    final current = offlineFixtures[0];
+    final target = offlineFixtures[1];
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+      if (store.hides(target)) await player.toggleRecommendationDislike(target);
+      await player.playSong(current, queue: [current, target]);
+      await player.pausePlayback();
+    });
+    try {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
+        child: SongTile(song: target, playerManager: player),
+      ))));
+      for (final longPress in [true, false]) {
+        if (longPress) {
+          await tester.longPress(find.text(target.title));
+        } else {
+          await tester.tap(find.byTooltip('More options for ${target.title}'));
+        }
+        await tester.pumpAndSettle();
+        final dislike = find.text('Don’t recommend this song');
+        final menu = find.byType(ListView);
+        await tester.scrollUntilVisible(dislike, 120,
+          scrollable: find.descendant(of: menu, matching: find.byType(Scrollable)));
+        await tester.ensureVisible(dislike);
+        await tester.pumpAndSettle();
+        // Dislike persists through the real asynchronous preference writer.
+        // Tap the actual menu row in the real zone and wait for the playback
+        // listener, not just for the menu-closing animation to finish.
+        await tester.runAsync(() async {
+          final evicted = Completer<void>();
+          void changed() {
+            if (store.hides(target) &&
+                !player.queue.any((song) => song.id == target.id) &&
+                !evicted.isCompleted) {
+              evicted.complete();
+            }
+          }
+          player.addListener(changed);
+          try {
+            await tester.tap(dislike);
+            changed();
+            await evicted.future.timeout(const Duration(seconds: 5));
+          } finally {
+            player.removeListener(changed);
+          }
+        });
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(player.queue, [current]);
+        expect(player.currentSong?.id, current.id);
+        expect(player.audioPlayer.playing, isFalse);
+        expect(store.hides(target), isTrue);
+        await tester.runAsync(() async {
+          expect(await player.toggleRecommendationDislike(target), false);
+          player.addToQueue(target);
+        });
+        ScaffoldMessenger.of(tester.element(find.byType(SongTile))).clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        if (store.hides(target)) await player.toggleRecommendationDislike(target);
+        await player.stopPlayback();
+        player.setAutoPlayMix(oldAuto);
+      });
+    }
+  });
+
   test('Speed rejection rolls back, Data saver remains on for the next track', () async {
     final player = PlayerManager();
     await player.playSong(resumedSong, queue: const [resumedSong, queuedSong]);
@@ -1519,6 +2436,92 @@ void main() {
   });
 
   previewChecks();
+
+  testWidgets('Recents remove the exact disliked recording and restore on undo',
+      (tester) async {
+    final player = PlayerManager();
+    final store = DislikedTracks.instance;
+    const online = Song(
+      id: 'yt_ReCent00001', title: 'Recent exact recording',
+      artist: 'Recents artist', album: '', imageUrl: '',
+      audioUrl: 'https://music.youtube.com/watch?v=ReCent00001',
+      youtubeVideoId: 'ReCent00001', duration: Duration(minutes: 3),
+    );
+    final alias = Song.fromJson({
+      ...online.toJson(), 'id': 'recents-download-alias',
+      'title': 'Recent offline alias', 'youtubeVideoId': '',
+      'downloadVideoId': 'ReCent00001', 'audioUrl': '/fixture-recent.mp3',
+    });
+    // Same display title and artist, but a different provider recording ID.
+    final other = Song.fromJson({
+      ...online.toJson(), 'id': 'yt_ReCent00002',
+      'youtubeVideoId': 'ReCent00002',
+      'audioUrl': 'https://music.youtube.com/watch?v=ReCent00002',
+    });
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      await store.ready;
+      if (store.hides(online)) await store.toggle(online);
+      for (final track in [other, alias, online]) {
+        player.recordYouTubePlay(track);
+        player.recordSearchPlay(track);
+      }
+    });
+    final history = player.history.map((s) => s.id).toList();
+    final searchHistory = player.recentSearchPlays.map((s) => s.id).toList();
+
+    void expectVisible() {
+      expect(find.text(online.title), findsNWidgets(2));
+      expect(find.text(alias.title), findsOneWidget);
+    }
+
+    Future<void> hide() async {
+      // Toggle the preference directly with an empty active queue. Only the
+      // dislike notifier will fire; no playback/queue refresh can mask a bug.
+      expect(await tester.runAsync(() => store.toggle(online)), isTrue);
+      await tester.pump();
+      expect(find.text(online.title), findsOneWidget);
+      expect(find.text(alias.title), findsNothing);
+      expect(player.history.map((s) => s.id).toList(), history);
+      expect(player.recentSearchPlays.map((s) => s.id).toList(), searchHistory);
+    }
+
+    Future<void> undo() async {
+      expect(await tester.runAsync(() => store.toggle(alias)), isFalse);
+      await tester.pump();
+      expectVisible();
+    }
+
+    try {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(
+        body: SingleChildScrollView(child: MusicShelves(
+          tracks: [], showFeatured: false, showRecents: true,
+        )),
+      )));
+      await tester.pump();
+      expectVisible();
+      await hide();
+      await undo();
+
+      // Idle Search displays recent plays, but an actual manual query still
+      // uses the independent catalog results rather than the recents projection.
+      await tester.pumpWidget(const MaterialApp(home: YouTubeScreen()));
+      await tester.pump();
+      expect(find.byTooltip('YouTube Music playlist settings'), findsNothing);
+      expect(find.byIcon(Icons.settings_outlined), findsNothing);
+      expect(find.byTooltip('Expand search'), findsOneWidget);
+      expect(find.text('PLAYED FROM SEARCH'), findsOneWidget);
+      expectVisible();
+      await hide();
+      await undo();
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        if (store.hides(online)) await store.toggle(online);
+      });
+    }
+  });
 }
 
 class _PlayerMorphTestHost extends StatefulWidget {

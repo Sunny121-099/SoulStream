@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/app_haptics.dart';
+import '../services/cover_image_provider.dart';
 import '../services/weather_atmosphere.dart';
 
 /// Shared rotating funny, cool error messages for feeds & playback failures.
@@ -48,6 +49,19 @@ class ErrorHumor {
 }
 
 /// Animated gradient shimmer block for skeleton loading states.
+/// The highlight band is outside the viewport at both ends of the loop.
+/// Both ends paint the same base color, so resetting progress never flashes.
+LinearGradient skeletonShimmerGradient(double width, double progress) {
+  final safeWidth = width > 0 ? width : 1.0;
+  final halfBand = (.22 * safeWidth).clamp(32.0, 96.0).toDouble();
+  final center = -halfBand + progress * (safeWidth + 2 * halfBand);
+  return LinearGradient(
+    begin: FractionalOffset((center - halfBand) / safeWidth, .5),
+    end: FractionalOffset((center + halfBand) / safeWidth, .5),
+    colors: const [Color(0xFF1A1A22), Color(0xFF2D2E39), Color(0xFF1A1A22)],
+  );
+}
+
 class ShimmerSkeleton extends StatefulWidget {
   const ShimmerSkeleton({
     super.key,
@@ -64,8 +78,8 @@ class _ShimmerSkeletonState extends State<ShimmerSkeleton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  )..repeat();
+    duration: const Duration(milliseconds: 1550),
+  );
 
   @override
   void dispose() {
@@ -87,19 +101,11 @@ class _ShimmerSkeletonState extends State<ShimmerSkeleton>
       animation: _controller,
       child: widget.child,
       builder: (context, child) {
-        final slide = _controller.value * 2.4 - 1.2;
         return ShaderMask(
           blendMode: BlendMode.srcATop,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment(slide - 0.6, -0.3),
-            end: Alignment(slide + 0.6, 0.3),
-            colors: const [
-              Color(0xFF191920),
-              Color(0xFF2D2E39),
-              Color(0xFF191920),
-            ],
-            stops: const [0.1, 0.5, 0.9],
-          ).createShader(bounds),
+          shaderCallback: (bounds) =>
+              skeletonShimmerGradient(bounds.width, _controller.value)
+                  .createShader(bounds),
           child: child,
         );
       },
@@ -315,43 +321,14 @@ class ProgressiveArtworkImage extends StatelessWidget {
     final cacheH = height != null && height!.isFinite
         ? (height! * dpr).round().clamp(64, 960)
         : null;
-    final fadeIn = WeatherAtmosphere.instance.shimmerEnabled &&
-        !MediaQuery.disableAnimationsOf(context);
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        Container(
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(-0.35, -0.35),
-              radius: 1.2,
-              colors: [colors[0], colors[1], const Color(0xFF101016)],
-            ),
-          ),
-        ),
-        Image.network(
-          url,
-          width: width,
-          height: height,
-          cacheWidth: cacheW,
-          cacheHeight: cacheH,
-          fit: fit,
-          errorBuilder: (_, __, ___) => fallback,
-          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded || !fadeIn) {
-              return child;
-            }
-            return AnimatedOpacity(
-              opacity: frame != null ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: child,
-            );
-          },
-        ),
-      ],
+    return Image(
+      image: songCoverImage(url, cacheWidth: cacheW, cacheHeight: cacheH),
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, __, ___) => fallback,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+          frame != null || wasSynchronouslyLoaded ? child : placeholder,
     );
   }
 }

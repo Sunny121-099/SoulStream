@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../models/playback_origin.dart';
 import '../services/app_haptics.dart';
+import '../services/analytics_events.dart';
+import '../services/analytics_runtime.dart';
 import '../services/home_recommendations.dart';
+import '../services/recommendation_filter.dart';
+import '../services/weather_discovery.dart';
 import 'design_effects.dart';
 import 'samsung_weather_canvas.dart';
 
@@ -17,13 +21,25 @@ class HomeRecommendations extends StatefulWidget {
     required this.loadMood,
     required this.onPlay,
     required this.onMore,
+    this.onMoreAnchored,
+    this.unfamiliar = const {},
+    this.program,
+    this.loadWeather,
+    this.onApplyPending,
+    this.onDismissPending,
   });
 
   final List<Song> picks;
+  final Set<String> unfamiliar;
+  final WeatherProgram? program;
+  final Future<List<Song>> Function(WeatherSound)? loadWeather;
   final int refreshCount;
   final Future<List<Song>> Function(HomeMood) loadMood;
   final void Function(Song, List<Song>, String, PlaybackOrigin) onPlay;
   final ValueChanged<Song> onMore;
+  final void Function(Song, BuildContext)? onMoreAnchored;
+  final VoidCallback? onApplyPending;
+  final VoidCallback? onDismissPending;
 
   @override
   State<HomeRecommendations> createState() => HomeRecommendationsState();
@@ -32,6 +48,27 @@ class HomeRecommendations extends StatefulWidget {
 class HomeRecommendationsState extends State<HomeRecommendations> {
   final _cache = <HomeMood, Future<List<Song>>>{};
   HomeMood _mood = HomeMood.picks;
+  bool _newArtists = false;
+  bool _contrast = false;
+  final _weatherCache = <WeatherSound, Future<List<Song>>>{};
+  WeatherSound? get _sound => _contrast ? widget.program?.contrast : widget.program?.match;
+
+  Future<List<Song>> _load(HomeMood mood) {
+    final sound = _sound;
+    final loader = widget.loadWeather;
+    if (mood != HomeMood.weather || sound == null || loader == null) {
+      return widget.loadMood(mood);
+    }
+    return _weatherCache.putIfAbsent(sound, () => loader(sound));
+  }
+
+  void _switchSound() {
+    setState(() {
+      _contrast = !_contrast;
+      _cache[HomeMood.weather] = _load(HomeMood.weather);
+    });
+  }
+
   final _strip = GlobalKey();
   final _chipKeys = {for (final mood in HomeMood.values) mood: GlobalKey()};
   Rect? _pill;
@@ -68,7 +105,16 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     final chip = _chipKeys[_mood]?.currentContext;
     if (chip == null) return;
     final scroll = Scrollable.of(chip, axis: Axis.horizontal);
-    scroll.position.ensureVisible(chip.findRenderObject()!, alignment: .5,
+    final tile = chip.findRenderObject();
+    final viewport = scroll.context.findRenderObject();
+    // A driven scroll ignores taps for its duration. A fully visible chip
+    // only needs the selection animation, even on a rapid second tap.
+    if (tile is! RenderBox || !tile.hasSize) return;
+    if (viewport is RenderBox && viewport.hasSize) {
+      final x = tile.localToGlobal(Offset.zero, ancestor: viewport).dx;
+      if (x >= 0 && x + tile.size.width <= viewport.size.width) return;
+    }
+    scroll.position.ensureVisible(tile, alignment: .5,
       duration: _reduced ? Duration.zero : const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic);
   }
@@ -83,9 +129,15 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
   @override
   void didUpdateWidget(HomeRecommendations oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.program != oldWidget.program) _contrast = false;
     if (oldWidget.refreshCount != widget.refreshCount) {
       _cache.clear();
-      if (_mood != HomeMood.picks) _cache[_mood] = widget.loadMood(_mood);
+      _weatherCache.clear();
+      _newArtists = false;
+      if (_mood != HomeMood.picks) _cache[_mood] = _load(_mood);
+    } else if (widget.program != oldWidget.program) {
+      _cache.remove(HomeMood.weather);
+      if (_mood == HomeMood.weather) _cache[_mood] = _load(_mood);
     }
   }
 
@@ -93,9 +145,10 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     if (!fromMenu) AppHaptics().tabTap();
     setState(() {
       _mood = mood == _mood ? HomeMood.picks : mood;
+      AnalyticsRuntime.instance.feature(_mood == HomeMood.picks ? AnalyticsFeature.quickPicks : AnalyticsFeature.recommendations, AnalyticsAction.open);
       _pill = _measure(_mood);
       if (_mood != HomeMood.picks) {
-        _cache.putIfAbsent(_mood, () => widget.loadMood(_mood));
+        _cache.putIfAbsent(_mood, () => _load(_mood));
       }
     });
     if (!fromMenu) _reveal();
@@ -126,6 +179,9 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
 
   @override
   Widget build(BuildContext context) {
+    final program = widget.program;
+    final fresh = widget.picks.where((s) => widget.unfamiliar.contains(s.id)).toList();
+    final canExplore = fresh.isNotEmpty && fresh.length < widget.picks.length;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
@@ -156,8 +212,44 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
             ]),
           ),
           const SizedBox(height: 12),
+          if (_mood == HomeMood.picks && widget.onApplyPending != null)
+            Wrap(
+              key: const ValueKey('quick_picks_pending_refresh'),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: widget.onApplyPending,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Refresh picks'),
+                ),
+                if (widget.onDismissPending != null)
+                  IconButton(
+                    onPressed: widget.onDismissPending,
+                    tooltip: 'Dismiss new recommendations',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+              ],
+            ),
+          if (_mood == HomeMood.weather && program != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Row(children: [
+                const Icon(Icons.graphic_eq_rounded, size: 20, color: Color(0xffa2e3dd)),
+                const SizedBox(width: 8),
+                Expanded(child: Text('${program.scene} · ${_sound!.label}',
+                    style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white))),
+                TextButton.icon(
+                  key: const ValueKey('change_weather_music'),
+                  onPressed: _switchSound,
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: Text(_contrast ? 'Match sky' :
+                      program.contrast.energy > 0 ? 'Lift it' : 'Slow down'),
+                ),
+              ]),
+            ),
           if (_mood == HomeMood.picks)
-            _results(widget.picks)
+            _results(_newArtists && canExplore ? fresh : widget.picks,
+                explore: canExplore)
           else
             FutureBuilder<List<Song>>(
               key: ValueKey((_mood, widget.refreshCount)),
@@ -191,7 +283,8 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
                         ),
                         TextButton(
                           onPressed: () => setState(() {
-                            _cache[_mood] = widget.loadMood(_mood);
+                            if (_mood == HomeMood.weather) _weatherCache.remove(_sound);
+                            _cache[_mood] = _load(_mood);
                           }),
                           child: const Text('Retry'),
                         ),
@@ -206,34 +299,67 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     );
   }
 
-  Widget _results(List<Song> tracks) {
+  Widget _results(List<Song> tracks, {bool explore = false}) {
+    tracks = tracks.where(RecommendationFilter.allowsAutomaticSong).toList();
     if (tracks.isEmpty) return const SizedBox.shrink();
     final covers = tracks.take(tracks.length >= 18 ? 18 : 9).toList();
     final mix = tracks.skip(covers.length).toList();
     final isQuickPicks = _mood == HomeMood.picks;
-    final title = isQuickPicks ? 'Song mixes' : '${_mood.label} mix';
+    final name = _mood == HomeMood.weather && _sound != null
+        ? _sound!.label
+        : explore && _newArtists ? 'New artists' : _mood.label;
+    final title = isQuickPicks ? 'Song mixes' : '$name mix';
     final coverOrigin = PlaybackOrigin(OriginType.quickPicks, _mood.name);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (covers.length > 1)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              key: ValueKey(isQuickPicks ? 'quick_picks_play_all' : 'mood_picks_play_all'),
-              onPressed: () => widget.onPlay(
-                  covers.first, covers, _mood.label, coverOrigin),
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('Play all'),
-            ),
+        if (covers.length > 1 || explore)
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (covers.length > 1)
+                TextButton.icon(
+                  key: ValueKey(isQuickPicks ? 'quick_picks_play_all' : 'mood_picks_play_all'),
+                  onPressed: () => widget.onPlay(covers.first, covers, name, coverOrigin),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Play all'),
+                ),
+              if (explore)
+                PopupMenuButton<bool>(
+                  key: const ValueKey('quick_picks_discovery_menu'),
+                  tooltip: _newArtists
+                      ? 'Quick Picks options · New artists selected'
+                      : 'Quick Picks options',
+                  icon: Icon(
+                    _newArtists
+                        ? Icons.explore_rounded
+                        : Icons.more_horiz_rounded,
+                  ),
+                  onSelected: (enabled) =>
+                      setState(() => _newArtists = enabled),
+                  itemBuilder: (context) => [
+                    CheckedPopupMenuItem<bool>(
+                      value: false,
+                      checked: !_newArtists,
+                      child: const Text('Quick Picks'),
+                    ),
+                    CheckedPopupMenuItem<bool>(
+                      value: true,
+                      checked: _newArtists,
+                      child: const Text('New artists'),
+                    ),
+                  ],
+                ),
+            ],
           ),
         _CoverPages(
-          key: ValueKey((_mood, widget.refreshCount, covers.length)),
+          key: ValueKey((_mood, widget.refreshCount, covers.length, _newArtists, _contrast)),
           covers: covers,
           // A Quick Picks tile selects only the song. AutoPlay, not the
           // unrelated discovery shelf, supplies its automatic continuation.
           onTap: (song) => widget.onPlay(song,
-              [song], _mood.label, coverOrigin),
+              [song], name, coverOrigin),
           onMore: widget.onMore,
         ),
         if (mix.isNotEmpty) ...[
@@ -263,6 +389,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
             onTap: (song) => widget.onPlay(song, [song], title,
                 PlaybackOrigin(OriginType.mix, song.id)),
             onMore: widget.onMore,
+            onMoreAnchored: widget.onMoreAnchored,
           ),
         ],
       ],
@@ -382,15 +509,17 @@ class _CoverPagesState extends State<_CoverPages> {
             children: [
               ProgressiveArtworkImage(
                 url: song.imageUrl, fallbackUrl: fallback,
-                width: side, height: side, seed: song.title,
+                // The tight square tile sizes the view; one decode bound
+                // preserves the source ratio so BoxFit can crop, not stretch.
+                height: side, fit: BoxFit.cover, seed: song.title,
               ),
               const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Colors.black26, Color(0xED000000)],
-                    stops: [0.42, 0.68, 1],
+                    colors: [Colors.transparent, Color(0xA6000000)],
+                    stops: [0.69, 1],
                   ),
                 ),
               ),
@@ -408,6 +537,7 @@ class _CoverPagesState extends State<_CoverPages> {
                     fontSize: 13,
                     height: 1.15,
                     letterSpacing: -0.15,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                   ),
                 ),
               ),
@@ -432,11 +562,13 @@ class _MixRows extends StatelessWidget {
     required this.tracks,
     required this.onTap,
     required this.onMore,
+    this.onMoreAnchored,
   });
 
   final List<Song> tracks;
   final ValueChanged<Song> onTap;
   final ValueChanged<Song> onMore;
+  final void Function(Song, BuildContext)? onMoreAnchored;
 
   @override
   Widget build(BuildContext context) {
@@ -471,11 +603,11 @@ class _MixRows extends StatelessWidget {
                           style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
                       subtitle: Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.white60, fontSize: 13)),
-                      trailing: IconButton(
+                      trailing: Builder(builder: (anchor) => IconButton(
                         tooltip: 'More options for ${song.title}',
                         icon: const Icon(Icons.more_vert_rounded, color: Colors.white70),
-                        onPressed: () => onMore(song),
-                      ),
+                        onPressed: () => onMoreAnchored == null ? onMore(song) : onMoreAnchored!(song, anchor),
+                      )),
                     ),
                   ),
               ],

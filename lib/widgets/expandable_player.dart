@@ -1,3 +1,4 @@
+import 'soulmate_entry.dart';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -233,7 +234,7 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
                 final glass = LiquidGlassTreatment.of(context);
                 final glassPrefs = AppPreferences.instance;
                 final progressiveGlass = glassPrefs.glassProgressiveBlur;
-                final fastGlass = glassPrefs.glassPerformance;
+                final fastGlass = glassPrefs.effectiveGlassPerformance;
                 final lightFrost = widget.lightFrostedHome &&
                     glass == LiquidGlassTreatment.glass;
                 final miniTopTint = switch (glass) {
@@ -645,16 +646,19 @@ class _MiniBarContent extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              ShaderMask(
+              LayoutBuilder(builder: (context, constraints) => Row(children:[
+                Expanded(child: ShaderMask(
                 shaderCallback: (bounds) => const LinearGradient(
                   colors: [Colors.white, Colors.white, Colors.transparent],
                   stops: [0.0, 0.88, 1.0],
                 ).createShader(bounds),
                 blendMode: BlendMode.dstIn,
                 child: Text(
-                  song.artist.isNotEmpty
-                      ? '${song.title} • ${song.artist}'
-                      : song.title,
+                  DownloadService().isDownloading(song)
+                      ? '${DownloadService().downloadStatus(song)} • ${song.title}'
+                      : song.artist.isNotEmpty
+                          ? '${song.title} • ${song.artist}'
+                          : song.title,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.clip,
@@ -667,7 +671,9 @@ class _MiniBarContent extends StatelessWidget {
                     letterSpacing: -0.1,
                   ),
                 ),
-              ),
+              )),
+                SoulmateMiniBadge(maxWidth: constraints.maxWidth * .60),
+              ])),
               const SizedBox(height: 1),
               SizedBox(
                 height: 34,

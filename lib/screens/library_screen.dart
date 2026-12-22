@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 
 import '../models/playlist.dart';
 import '../models/playback_origin.dart';
@@ -8,6 +9,9 @@ import '../models/song.dart';
 import '../services/app_haptics.dart';
 import '../services/app_preferences.dart';
 import '../services/download_service.dart';
+import '../services/disliked_tracks.dart';
+import '../services/analytics_events.dart';
+import '../services/analytics_runtime.dart';
 import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
@@ -21,6 +25,7 @@ import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../widgets/soulstream_logo.dart';
 import 'downloads_screen.dart';
+import 'shared_song_screen.dart';
 import 'explore_playlists_screen.dart';
 import 'youtube_music_signin_screen.dart';
 
@@ -53,7 +58,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => SoulGlassAlertDialog(
         backgroundColor: const Color(0xFF14141E),
         title: const Text(
           'ListenBrainz Scrobbling',
@@ -114,7 +119,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final controller = TextEditingController();
     showDialog<void>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => SoulGlassAlertDialog(
         backgroundColor: const Color(0xFF14141E),
         title: const Text('New Playlist', style: TextStyle(color: Colors.white)),
         content: TextField(
@@ -144,8 +149,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _openHistorySheet(BuildContext context, PlayerManager playerManager) {
-    final tracks = playerManager.history;
-    showModalBottomSheet<void>(
+    showSoulGlassSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF121218),
       showDragHandle: true,
@@ -159,7 +163,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           initialChildSize: 0.65,
           maxChildSize: 0.9,
           minChildSize: 0.35,
-          builder: (_, controller) {
+          builder: (_, controller) => ListenableBuilder(
+            listenable: Listenable.merge([playerManager, DislikedTracks.instance]),
+            builder: (context, _) {
+            final tracks = DislikedTracks.instance.visibleRecents(playerManager.history);
             if (tracks.isEmpty) {
               return const Center(
                 child: Padding(
@@ -198,7 +205,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 );
               },
             );
-          },
+          }),
         );
       },
     );
@@ -207,14 +214,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _openAccountQuickSheet(
       BuildContext context, PlayerManager playerManager) {
     final auth = YouTubeMusicAuth();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF121218),
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetCtx) => SafeArea(
+    showSoulGlassCentered<void>(
+      context, (sheetCtx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           child: Column(
@@ -271,6 +272,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _openScrobbleDialog();
                 },
               ),
+              if (previewSharedLinkImport)
+                ListTile(
+                  leading: const Icon(Icons.link_rounded, color: Colors.white),
+                  title: const Text('Open shared song link'),
+                  subtitle: const Text('Paste a link to test in this Preview'),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    unawaited(openPreviewSharedSongLink(context));
+                  },
+                ),
               if (widget.onOpenAccountTab != null)
                 ListTile(
                   leading:
@@ -290,6 +301,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _openPlaylist(BuildContext context, UserPlaylist playlist) {
+    AnalyticsRuntime.instance.feature(AnalyticsFeature.playlist, AnalyticsAction.open);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PlaylistDetailScreen(playlistId: playlist.id),
@@ -425,6 +437,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     label: 'Downloads',
                     count: downloads.downloads.length,
                     onTap: () {
+                      AnalyticsRuntime.instance.feature(AnalyticsFeature.downloads, AnalyticsAction.open);
                       AppHaptics().tabTap();
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(

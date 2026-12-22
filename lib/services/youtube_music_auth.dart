@@ -76,13 +76,13 @@ class YouTubeMusicAuth extends ChangeNotifier {
 
   String get listenerName {
     if (!isSignedIn) return 'you';
-    return _firstName(_givenName) ?? _firstName(_accountName) ?? 'you';
+    return safeFirstName(_givenName) ?? safeFirstName(_accountName) ?? 'you';
   }
 
-  static String? _firstName(String name) {
+  static String? safeFirstName(String name) {
     final value = name.trim();
     if (value.isEmpty || value.contains('@') || value.contains(',') ||
-        RegExp(r'^(?:account|profile|avatar|google account|user photo|sign in|unknown|null|undefined)\b',
+        RegExp(r'^(?:account|profile|avatar|google account|user photo|sign in|spotify account|unknown|null|undefined)\b',
             caseSensitive: false).hasMatch(value)) {
       return null;
     }
@@ -112,10 +112,13 @@ class YouTubeMusicAuth extends ChangeNotifier {
     String givenName = '',
   }) async {
     final change = ++_sessionChange;
-    _givenName = _firstName(givenName) ?? '';
+    final sameSession = _historySessionFor(cookie.trim()) == _historySession && _historySession.isNotEmpty;
+    final oldGivenName = _givenName;
+    final oldAccountName = _accountName;
+    _givenName = safeFirstName(givenName) ?? (sameSession ? oldGivenName : '');
     _cookie = cookie.trim();
     _historySession = _historySessionFor(_cookie);
-    _accountName = accountName.trim();
+    _accountName = safeFirstName(accountName) != null ? accountName.trim() : (sameSession ? oldAccountName : '');
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();

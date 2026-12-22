@@ -1,5 +1,8 @@
 import '../models/song.dart';
 import 'ai_catalog_policy.dart';
+import 'app_preferences.dart';
+import 'original_recording_policy.dart';
+import 'disliked_tracks.dart';
 import 'youtube_api_service.dart';
 
 /// Filters candidate recommendations at entry for Quick Picks,
@@ -42,20 +45,50 @@ class RecommendationFilter {
     r'|\b(?:white|pink|brown)\s+noise\b'
     r'|\brain\s+(?:sounds?|noise|ambience)\b'
     r'|\b(?:mixtape|continuous\s+mix|party\s+mix|workout\s+mix|chill\s+mix|lofi\s+mix|lo-fi\s+mix)\b'
-    r'|\bai[\s-]*(?:generated|cover|music|song|version|mix|track|remix|vocals?)\b'
-    r'|\b(?:generated|made|created)\s+(?:by|with)\s+ai\b'
-    r'|\[\s*ai\s*\]'
-    r'|\(\s*ai\s*\)'
-    r'|\bgenerative[\s-]*ai\b'
-    r'|\bsuno\b'
-    r'|\budio\b'
     r')',
     caseSensitive: false,
   );
 
+  static bool _allowsVersion(String title, String album) =>
+      !AppPreferences.instance.preferOriginalRecordings ||
+      !OriginalRecordingPolicy.isExplicitAlternate(title: title, album: album);
+
+  /// Lightweight gate for automatic shelves that already have their own
+  /// eligibility rules. Never apply to explicit search, queues or library.
+  static bool allowsAutomaticSong(Song song) =>
+      AiCatalogPolicy.allowsSong(song) && !DislikedTracks.instance.hides(song) &&
+      _allowsVersion(song.title, song.album);
+
+  static bool allowsAutomaticVideo(YouTubeVideoItem item) =>
+      !item.isBlockedByCatalogPolicy &&
+      !DislikedTracks.instance.hides(item.toSong()) &&
+      _allowsVersion(item.title, item.album);
+
+  static int _videoEvidence(YouTubeVideoItem item) =>
+      OriginalRecordingPolicy.catalogEvidence(channel: item.channelTitle,
+        artistId: item.artistId, albumId: item.albumId);
+
+  static int _songEvidence(Song song) =>
+      OriginalRecordingPolicy.catalogEvidence(channel: song.artist,
+        artistId: song.artistId, albumId: song.albumId);
+
+  static List<T> _preferEvidence<T>(Iterable<T> items, int Function(T) evidence) {
+    final list = items.toList();
+    if (!AppPreferences.instance.preferOriginalRecordings) return list;
+    // Stable rank: strong catalog evidence first, retaining feed order among
+    // equally supported tracks rather than guessing recording identity.
+    return [
+      for (final score in [2, 1, 0])
+        ...list.where((item) => evidence(item) == score),
+    ];
+  }
+
+  static List<YouTubeVideoItem> filterAutomaticVideos(Iterable<YouTubeVideoItem> items) =>
+      _preferEvidence(items.where(allowsAutomaticVideo), _videoEvidence);
+
   static bool isEligibleVideo(YouTubeVideoItem item) {
     if (item.videoId.trim().isEmpty || item.title.trim().isEmpty ||
-        item.isBlockedByCatalogPolicy) {
+        !allowsAutomaticVideo(item)) {
       return false;
     }
     return _isEligibleCandidate(
@@ -69,12 +102,13 @@ class RecommendationFilter {
   }
 
   static List<YouTubeVideoItem> filterVideos(Iterable<YouTubeVideoItem> items) {
-    return items.where(isEligibleVideo).toList();
+    return _preferEvidence(items.where(isEligibleVideo), _videoEvidence);
   }
 
   /// Fall back to the music catalog if a radio mix has no eligible new songs.
   static Future<List<YouTubeVideoItem>> autoPlayCandidates({
     Song? seed,
+    bool keepRadioOrder = false,
     required Future<List<YouTubeVideoItem>> Function() mix,
     required Future<List<YouTubeVideoItem>> Function() fallback,
     required bool Function(YouTubeVideoItem) isQueued,
@@ -104,13 +138,18 @@ class RecommendationFilter {
           if (catalogFallback && affinity == 0) continue;
           ranked.add((affinity * 2 + (seedLanguage != null && seedLanguage == language ? 1 : 0), index, item));
         }
-        ranked.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : b.$1.compareTo(a.$1));
+        if (!keepRadioOrder || catalogFallback) {
+          ranked.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : b.$1.compareTo(a.$1));
+        }
         return ranked.map((entry) => entry.$3).toList(growable: false);
       } catch (_) {
         return const [];
       }
     }
 
+    // The store is normally loaded at app startup. Do not introduce an
+    // async wait into the hot AutoPlay path once it is already ready.
+    if (!DislikedTracks.instance.isReady) await DislikedTracks.instance.ready;
     final related = await load(mix);
     if (related.isNotEmpty) return related;
     return load(fallback, catalogFallback: true);
@@ -159,7 +198,7 @@ class RecommendationFilter {
   }
 
   static bool isEligibleSong(Song song) {
-    if (song.isLiveRadio || !AiCatalogPolicy.allowsSong(song)) {
+    if (song.isLiveRadio || !allowsAutomaticSong(song)) {
       return false;
     }
     if (song.id.trim().isEmpty || song.title.trim().isEmpty) {
@@ -176,7 +215,7 @@ class RecommendationFilter {
   }
 
   static List<Song> filterSongs(Iterable<Song> songs) {
-    return songs.where(isEligibleSong).toList();
+    return _preferEvidence(songs.where(isEligibleSong), _songEvidence);
   }
 
   static bool _isEligibleCandidate({

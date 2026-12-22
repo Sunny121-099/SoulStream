@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../services/download_service.dart';
+import '../services/audio_sources.dart';
+import 'glass_overlays.dart';
 
 Future<void> downloadTrack(BuildContext context, Song song) async {
   final downloads = DownloadService();
@@ -10,13 +12,64 @@ Future<void> downloadTrack(BuildContext context, Song song) async {
       downloads.isDownloaded(song)) {
     return;
   }
-  final saved = await downloads.downloadSong(song);
-  if (!context.mounted || downloads.isDownloading(song)) return;
+  var cancelled = false;
+  final saved = await downloads.downloadSong(song, confirmLowerQuality: (offer) async {
+    if (!context.mounted) {
+      cancelled = true;
+      return false;
+    }
+    final confirmed = await showDownloadFallbackDialog(context, offer);
+    cancelled = !confirmed;
+    return confirmed;
+  });
+  if (!context.mounted || downloads.isDownloading(song) || cancelled) return;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     content: Text(saved
         ? 'Saved to Downloads'
-        : 'This track missed the download. Tap again to retry.'),
+        : AudioSources.instance.downloadQuality == AudioQuality.lossless
+            ? 'Lossless download unavailable. No lower quality was saved.'
+            : 'This track missed the download. Tap again to retry.'),
   ));
+}
+
+/// Prompt for one particular available lower-quality file. No preference is
+/// mutated here, and dismissing the dialog is the same as cancelling.
+Future<bool> showDownloadFallbackDialog(
+    BuildContext context, DownloadFallbackOffer offer) async {
+  return await showDialog<bool>(
+    context: context,
+    builder: (dialog) => SoulGlassAlertDialog(
+      title: const Text('Not available in lossless'),
+      content: Text('${offer.staged ? 'Available file' : 'Available lower quality'}: '
+          '${offer.description}. Your preferred download quality stays Lossless.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true),
+          child: Text('${offer.staged ? 'Save' : 'Download'} ${offer.quality}')),
+      ],
+    ),
+  ) == true;
+}
+
+/// Transfer completion is not offline availability until saving succeeds.
+String downloadMenuStatus(DownloadService downloads, Song song) {
+  if (downloads.progress(song) == 1.0) return 'Saving…';
+  return downloads.downloadStatus(song);
+}
+
+class DownloadMenuProgress extends StatelessWidget {
+  const DownloadMenuProgress({super.key, required this.song});
+  final Song song;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 22,
+    child: CircularProgressIndicator(
+      value: DownloadService().progress(song),
+      strokeWidth: 2,
+    ),
+  );
 }
 
 class TrackDownloadButton extends StatelessWidget {
@@ -33,9 +86,9 @@ class TrackDownloadButton extends StatelessWidget {
       listenable: downloads,
       builder: (context, _) {
         final active = downloads.isDownloading(song);
-        final saved = downloads.isDownloaded(song);
+        final saved = downloads.isDownloaded(song) && !active;
         final label =
-            saved ? 'Downloaded' : (active ? 'Downloading' : 'Download');
+            saved ? 'Downloaded · 100%' : (active ? downloads.downloadStatus(song) : 'Download');
         final color =
             saved ? Colors.greenAccent : Colors.white.withValues(alpha: 0.85);
         return Tooltip(
@@ -73,7 +126,8 @@ class TrackDownloadButton extends StatelessWidget {
                         const ExcludeSemantics(
                             child: Opacity(
                                 opacity: 0, child: Text('Downloading'))),
-                        Text(label),
+                        Text(saved ? '100%' : active ? label.replaceFirst('Downloading ', '') : label,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                       ],
                     ),
                   ),

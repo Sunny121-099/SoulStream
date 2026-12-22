@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 
 import '../services/listening_context.dart';
 
@@ -12,7 +13,7 @@ Future<void> toggleAutoMoods(BuildContext context) async {
   }
   final withLocation = await showDialog<bool>(
     context: context,
-    builder: (dialog) => AlertDialog(
+    builder: (dialog) => SoulGlassAlertDialog(
       title: const Text('Turn on Soul recommendations?'),
       content: const Text(
         'SoulStream uses the time of day and audio output to find songs. '

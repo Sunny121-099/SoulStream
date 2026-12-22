@@ -1,24 +1,25 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'glass_overlays.dart';
 import 'package:flutter/services.dart';
 
 import '../services/listening_context.dart';
 import '../services/player_manager.dart';
 
-class HummingSearchDialog extends StatefulWidget {
-  const HummingSearchDialog({super.key, required this.player});
+class SongRecognitionDialog extends StatefulWidget {
+  const SongRecognitionDialog({super.key, required this.player});
 
   final PlayerManager player;
 
   @override
-  State<HummingSearchDialog> createState() => _HummingSearchDialogState();
+  State<SongRecognitionDialog> createState() => _SongRecognitionDialogState();
 }
 
-class _HummingSearchDialogState extends State<HummingSearchDialog> {
+class _SongRecognitionDialogState extends State<SongRecognitionDialog> {
   static const _channel = MethodChannel('com.soulstream.app/local_audio');
   final _listening = ListeningContext.instance;
-  late final Future<bool> _available = _listening.hummingAvailable();
+  late Future<bool> _available = _listening.songRecognitionAvailable();
   List<({String title, String artist})>? _matches;
   Timer? _recordingTimer;
   var _hasClip = false;
@@ -26,46 +27,22 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
   var _busy = false;
   String? _error;
 
-  Future<void> _openGoogleSongSearch() async {
-    setState(() {
-      _error = null;
-      _busy = true;
-    });
-    try {
-      if (widget.player.isPlaying) await widget.player.pausePlayback();
-      if (!mounted) return;
-      final opened = await _channel.invokeMethod<bool>('openGoogleSongSearch');
-      if (!mounted) return;
-      if (opened == true) {
-        Navigator.pop(context);
-      } else {
-        setState(() => _error =
-            'Open the Google app and tap the mic, then Search a song.');
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _error =
-            'Open the Google app and tap the mic, then Search a song.');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _start() async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      if (widget.player.isPlaying) await widget.player.pausePlayback();
-      if (!mounted) return;
+      if (widget.player.isPlaying) {
+        setState(() => _error = 'Pause SoulStream before listening to another song.');
+        return;
+      }
       final ok = await _channel.invokeMethod<bool>('startHumming') == true;
       if (!mounted) return;
       setState(() {
         _hasClip = ok;
         _clipReady = false;
-        if (!ok) _error = 'Allow microphone access to record a tune.';
+        if (!ok) _error = 'Allow microphone access to identify a playing song.';
       });
       if (ok) {
         _recordingTimer = Timer(const Duration(seconds: 12), () {
@@ -89,14 +66,16 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
       final recording = await _channel.invokeMethod<Uint8List>('finishHumming');
       if (!mounted) return;
       if (recording == null || recording.isEmpty) {
-        setState(() => _error = 'Record a few seconds of the melody first.');
+        setState(() => _error = 'Record a few seconds of the playing song first.');
         return;
       }
-      final matches = await _listening.matchHumming(recording);
+      final matches = await _listening.matchPlayingSong(recording);
       if (mounted) setState(() => _matches = matches);
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message.toString());
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Couldn’t match the recording. Try again.');
+        setState(() => _error = 'Couldn’t identify the recording. Try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -116,8 +95,8 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
         future: _available,
         builder: (context, snapshot) {
           final available = snapshot.data == true;
-          return AlertDialog(
-            title: const Text('Hum or sing a song'),
+          return SoulGlassAlertDialog(
+            title: const Text('Identify playing song'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -125,19 +104,19 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
                 children: [
                   if (available && _matches == null)
                     Text(switch ((_hasClip, _clipReady)) {
-                      (true, true) => 'Clip ready. Tap Match song to send it.',
+                      (true, true) => 'Clip ready. Tap Match song to send it for identification.',
                       (true, false) =>
-                        'Recording… Hum or sing for up to 12 seconds.',
+                        'Listening to the playing song for up to 12 seconds…',
                       _ =>
-                        'Record the melody, then send the clip to the song matcher.',
+                        'Play the song nearby. Humming or singing is not supported. Start recording only when ready. Match song sends the short clip to SoulStream, which sends a derived audio fingerprint to the unofficial Shazam service via ShazamIO. SoulStream does not save the clip.',
                     }),
                   if (!available &&
                       snapshot.connectionState == ConnectionState.done)
                     const Text(
-                        'Identify the tune with Google Song Search, then search SoulStream for the title it finds.'),
+                        'Song recognition is currently unavailable. Try again when the service is online.'),
                   if (_error case final error?) Text(error),
                   if (_matches?.isEmpty == true)
-                    const Text('No match. Try a different part of the melody.'),
+                    const Text('No match. Move closer to the playing music and record again.'),
                   for (final match in _matches ?? const [])
                     ListTile(
                       title: Text(match.title),
@@ -159,10 +138,13 @@ class _HummingSearchDialogState extends State<HummingSearchDialog> {
               TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Close')),
-              if (!_hasClip && _matches?.isNotEmpty != true)
+              if (!available && snapshot.connectionState == ConnectionState.done)
                 TextButton(
-                  onPressed: _busy ? null : _openGoogleSongSearch,
-                  child: const Text('Open Google Song Search'),
+                  onPressed: () => setState(() {
+                    _error = null;
+                    _available = _listening.songRecognitionAvailable();
+                  }),
+                  child: const Text('Retry'),
                 ),
               if (available && _matches?.isNotEmpty != true)
                 FilledButton(

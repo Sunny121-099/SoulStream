@@ -3,9 +3,12 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 import '../services/lyrics_service.dart';
+import '../services/analytics_events.dart';
+import '../services/analytics_runtime.dart';
 import '../services/music_request_order.dart';
 import '../models/playback_origin.dart';
 import '../services/app_haptics.dart';
@@ -13,6 +16,8 @@ import '../widgets/lyrics_credit.dart';
 import 'catalog_screen.dart';
 import '../services/listening_context.dart';
 import '../services/player_manager.dart';
+import '../services/ai_catalog_policy.dart';
+import '../services/disliked_tracks.dart';
 import '../widgets/humming_search_dialog.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
@@ -105,12 +110,19 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   CatalogKind? _directory;
   List<CatalogEntry> _entries = [];
   Timer? _searchDebounce;
+  final _songSearchReuse = ExactSearchReuse<YouTubeSearchResult>();
+
+  Future<YouTubeSearchResult> _lookupSongs(String query) =>
+      _songSearchReuse.load(query, () => _apiService.searchCatalog(query),
+          reusable: (result) => result.explicitItems.isNotEmpty && result.error == null);
 
   Future<void> _loadEntries(String query, int version) async {
     final kind = _directory;
+    final analytics = kind == null ? null : AnalyticsRuntime.instance.start(AnalyticsOperation.search);
     try {
       final items = await _apiService.searchEntries(query, kind ?? CatalogKind.artist);
       if (!mounted || version != _searchVersion) return;
+      analytics?.finish(success: true);
       setState(() {
         _entries = kind == null ? items.take(3).toList() : items;
         if (kind != null) {
@@ -123,6 +135,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       });
     } catch (_) {
       if (!mounted || version != _searchVersion || kind == null) return;
+      analytics?.finish(success: false, failure: AnalyticsFailure.unknown);
       setState(() {
         _isSearching = false;
         _hasSearchError = true;
@@ -155,6 +168,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   void _chooseMode(SoulSearchMode mode, [CatalogKind? kind]) {
     if (mode == _searchMode && kind == _directory) return;
     _searchDebounce?.cancel();
+    _songSearchReuse.clear();
     _searchVersion++;
     setState(() {
       _searchMode = mode;
@@ -217,11 +231,12 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     if (requested != null && requested.isYouTube && mounted) {
       _playerManager.clearYouTubeRequest();
       final item = YouTubeVideoItem.fromSong(requested);
-      if (item.isBlockedByCatalogPolicy) return;
+      if (!AiCatalogPolicy.allowsPlayback(requested)) return;
       if (!_results.any((e) => e.videoId == item.videoId)) {
         setState(() => _results = [item, ..._results]);
       }
-      _playVideo(item, recordInHistory: false);
+      _playVideo(item, recordInHistory: false,
+          explicitSearchSelection: requested.explicitSearchSelection);
     }
   }
 
@@ -236,14 +251,16 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   Future<void> _playVideo(
     YouTubeVideoItem item, {
     bool recordInHistory = true,
+    bool explicitSearchSelection = false,
   }) async {
-    if (item.isBlockedByCatalogPolicy) return;
+    if (item.isBlockedByCatalogPolicy && !explicitSearchSelection) return;
     if (_playerManager.isPlaying) {
       await _playerManager.togglePlayPause();
     }
     if (!mounted) return;
     if (recordInHistory) {
-      _playerManager.recordYouTubePlay(item.toSong());
+      _playerManager.recordYouTubePlay(item.toSong(
+          explicitSearchSelection: explicitSearchSelection));
     }
 
     final ytController = _ensureYtController();
@@ -274,6 +291,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     final input = raw.trim();
     if (input.isEmpty) {
+      _songSearchReuse.clear();
       _resultQuery = '';
       _searchVersion++;
       setState(() {
@@ -312,17 +330,20 @@ class YouTubeScreenState extends State<YouTubeScreen> {
         return;
       }
       if (input.length > 1) unawaited(_loadEntries(input, version));
+      final analytics = AnalyticsRuntime.instance.start(AnalyticsOperation.search);
       publishSongSearch<YouTubeSearchResult, YouTubeSuggestionsResult>(
-        searchSongs: () => _apiService.searchCatalog(input),
+        searchSongs: () => _lookupSongs(input),
         searchSuggestions: () => _apiService.searchSuggestions(input),
         isCurrent: () => mounted && version == _searchVersion,
         onSongs: (result) {
+          analytics?.finish(success: result.error == null || result.explicitItems.isNotEmpty,
+              failure: AnalyticsFailure.unknown);
           setState(() {
             _isSearching = false;
             _resultQuery = input;
-            _results = result.items;
+            _results = result.explicitItems;
             _hasSearchError =
-                result.items.isEmpty && _entries.isEmpty && result.error != null;
+                result.explicitItems.isEmpty && _entries.isEmpty && result.error != null;
             _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
           });
         },
@@ -341,15 +362,18 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     final input = rawInput.trim();
     if (input.isEmpty) return;
+    AnalyticsRuntime.instance.recommendation(AnalyticsRecommendationAction.manualSearch);
     FocusManager.instance.primaryFocus?.unfocus();
 
     final version = ++_searchVersion;
+    final retainExact = _directory == null && _searchMode == SoulSearchMode.song &&
+        _resultQuery == input && _results.isNotEmpty;
     setState(() {
       _isSearching = true;
-      _results = [];
+      if (!retainExact) _results = [];
       _trackSuggestions = [];
       _querySuggestions = [];
-      _entries = [];
+      if (!retainExact) _entries = [];
       _showSuggestions = false;
       _showLyrics = false;
       _hasSearchError = false;
@@ -360,6 +384,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       await _loadEntries(input, version);
       return;
     }
+    final analytics = retainExact ? null : AnalyticsRuntime.instance.start(AnalyticsOperation.search);
     final mode = _searchMode;
     if (mode == SoulSearchMode.song) unawaited(_loadEntries(input, version));
     final listening = ListeningContext.instance;
@@ -373,32 +398,38 @@ class YouTubeScreenState extends State<YouTubeScreen> {
         ? input
         : await listening.musicSearchQuery(input, mode, artists);
     if (!mounted || version != _searchVersion) return;
-    var searchResult = await _apiService.searchCatalog(query);
-    if (!direct && mode == SoulSearchMode.song && searchResult.items.isEmpty &&
+    var searchResult = await _lookupSongs(query);
+    if (!direct && mode == SoulSearchMode.song && searchResult.explicitItems.isEmpty &&
         searchResult.error == null && mounted && version == _searchVersion) {
       final revised = await listening.musicSearchQuery(input, mode, artists);
       if (!mounted || version != _searchVersion) return;
-      if (revised != input) searchResult = await _apiService.searchCatalog(revised);
+      if (revised != input) searchResult = await _lookupSongs(revised);
     }
     if (!mounted || version != _searchVersion) return;
+    // Activity and mood modes synthesize queries; they are recommendations,
+    // unlike a user's explicit song query. Keep their automatic policy strict.
+    final results = mode == SoulSearchMode.song
+        ? searchResult.explicitItems : searchResult.items;
+    analytics?.finish(success: searchResult.error == null || results.isNotEmpty,
+        failure: AnalyticsFailure.unknown);
 
     setState(() {
       _isSearching = false;
       _resultQuery = input;
-      _results = searchResult.items;
+      _results = results;
       _hasSearchError =
-          searchResult.items.isEmpty && _entries.isEmpty && searchResult.error != null;
+          results.isEmpty && _entries.isEmpty && searchResult.error != null;
       _statusMessage = _hasSearchError
           ? ErrorHumor.nextFeedLine()
-          : (searchResult.items.isEmpty && _entries.isEmpty ? 'No matching songs found.' : null);
+          : (results.isEmpty && _entries.isEmpty ? 'No matching songs found.' : null);
     });
   }
 
-  Future<void> _findByHumming() async {
+  Future<void> _identifyPlayingSong() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final query = await showDialog<String>(
       context: context,
-      builder: (_) => HummingSearchDialog(player: _playerManager),
+      builder: (_) => SongRecognitionDialog(player: _playerManager),
     );
     if (!mounted || query == null) return;
     setState(() {
@@ -424,7 +455,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     final nameController = TextEditingController(text: 'SoulStream Mix');
     final created = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => SoulGlassAlertDialog(
         backgroundColor: const Color(0xFF14141E),
         title: const Text(
           'Create & Save to YouTube Playlist',
@@ -485,78 +516,6 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     }
   }
 
-  void _openSettingsDialog() {
-    final backendController = TextEditingController(text: _backendUrl);
-    showDialog<void>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: const Color(0xFF14141E),
-        title: const Text(
-          'YouTube Music Playlist Settings',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Optional Official FastAPI Backend URL (for OAuth playlists):',
-                style: TextStyle(color: Colors.grey[300], fontSize: 12),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: backendController,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  hintText: 'http://10.0.2.2:8000',
-                  hintStyle: TextStyle(color: Colors.grey[600]),
-                  filled: true,
-                  fillColor: Colors.grey[900],
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (_backendUrl.isNotEmpty)
-            TextButton(
-              onPressed: () async {
-                await _apiService.clearBackendUrl();
-                if (!mounted || !dialogCtx.mounted) return;
-                setState(() {
-                  _backendUrl = '';
-                });
-                Navigator.pop(dialogCtx);
-              },
-              child: const Text('Clear All', style: TextStyle(color: Colors.redAccent)),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final nextBackend = backendController.text.trim();
-              await _apiService.saveBackendUrl(nextBackend);
-              if (!mounted || !dialogCtx.mounted) return;
-              setState(() {
-                _backendUrl = nextBackend;
-                _statusMessage = null;
-              });
-              Navigator.pop(dialogCtx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    ).whenComplete(backendController.dispose);
-  }
-
   @override
   Widget build(BuildContext context) {
     final keyboardOpen = View.of(context).viewInsets.bottom > 0;
@@ -587,20 +546,12 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                   if (!dismissKeyboard()) widget.onBack?.call();
                 }, color: Colors.white),
               ),
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.settings_outlined,
-              color: Colors.white70,
-            ),
-            tooltip: 'YouTube Music playlist settings',
-            onPressed: _openSettingsDialog,
-          ),
-        ],
       ),
       body: ListenableBuilder(
-        listenable: _playerManager,
+        listenable: Listenable.merge([_playerManager, DislikedTracks.instance]),
         builder: (context, _) {
+          final recentPlays = DislikedTracks.instance.visibleRecents(
+              _playerManager.recentSearchPlays);
           return Column(
             children: [
               Padding(
@@ -662,7 +613,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                               })
                           else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
                             IconButton(icon: const Icon(Icons.mic_none_rounded),
-                              tooltip: 'Hum or sing a song', onPressed: _findByHumming),
+                              tooltip: 'Identify playing song', onPressed: _identifyPlayingSong),
                           IconButton(icon: const Icon(Icons.unfold_less_rounded),
                             tooltip: 'Collapse search', onPressed: _collapseInput),
                         ]),
@@ -836,7 +787,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                   onRetry: () =>
                                       _handleSubmit(_inputController.text),
                                 )
-                              : _playerManager.recentSearchPlays.isEmpty
+                              : recentPlays.isEmpty
                               ? Center(
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -905,8 +856,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                         ],
                                       ),
                                     ),
-                                    for (final song
-                                        in _playerManager.recentSearchPlays)
+                                    for (final song in recentPlays)
                                       Container(
                                         margin:
                                             const EdgeInsets.only(bottom: 6),
@@ -1060,7 +1010,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                     ? _results
                                     : _trackSuggestions))
                                   Builder(builder: (context) {
-                                    final song = item.toSong();
+                                    final song = item.toSong(explicitSearchSelection: _searchMode == SoulSearchMode.song);
                                     final isCurrent =
                                         _playerManager.isCurrentSong(song) ||
                                             _activeVideo?.videoId == item.videoId;

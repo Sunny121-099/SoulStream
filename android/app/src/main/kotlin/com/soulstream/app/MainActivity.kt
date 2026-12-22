@@ -4,6 +4,7 @@ import com.soulstream.audio.SoulRenderers
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
@@ -16,6 +17,8 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.media.AudioMixerAttributes
 import android.media.MediaCodecList
 import android.media.audiofx.AudioEffect
@@ -45,6 +48,61 @@ import kotlin.math.log10
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
+    private val soulmateToneHandler = Handler(Looper.getMainLooper())
+    private var soulmateTone: Ringtone? = null
+
+    private fun stopSoulmateTone() {
+        soulmateToneHandler.removeCallbacksAndMessages(null)
+        runCatching { soulmateTone?.stop() }
+        soulmateTone = null
+    }
+
+    private fun playSoulmateApprovalTone() {
+        if (!activityResumed || (packageName != "com.soulstream.app.preview.analytics" && !(BuildConfig.OFFICIAL_RELEASE_ENABLED && packageName == "com.soulstream.app"))) return
+        runCatching {
+            val audio = getSystemService(AudioManager::class.java) ?: return
+            val notifications = getSystemService(NotificationManager::class.java) ?: return
+            if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+                audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0 ||
+                notifications.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
+            stopSoulmateTone()
+            val tone = RingtoneManager.getRingtone(this, uri) ?: return
+            tone.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            soulmateTone = tone
+            tone.play()
+            soulmateToneHandler.postDelayed({ stopSoulmateTone() }, 1500L)
+        }
+    }
+
+    private var sharedTrackChannel: MethodChannel? = null
+    private var pendingSharedTrack: String? = null
+
+    private fun captureSharedTrack(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        if (!uri.isHierarchical || uri.userInfo != null || uri.fragment != null) return
+        val native = uri.scheme == "soulstream" && uri.host == "song" &&
+            uri.port == -1 && (uri.path.isNullOrEmpty() || uri.path == "/")
+        val web = uri.scheme == "https" && uri.host == "sunny121-099.github.io" &&
+            (uri.port == -1 || uri.port == 443) && uri.encodedPath == BuildConfig.SHARED_LINK_PATH
+        if (!native && !web) return
+        val ids = uri.getQueryParameters("v")
+        if (ids.size != 1 || !ids.single().matches(Regex("^[A-Za-z0-9_-]{11}$"))) return
+        pendingSharedTrack = ids.single()
+        // Consume the external URI rather than re-opening on Activity recreation.
+        incoming.data = null
+        sharedTrackChannel?.invokeMethod("sharedTrackPending", null)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedTrack(intent)
+    }
+
     private val permissionRequestCode = 4109
     private val adminCredentialRequestCode = 4110
     private val playbackPulseRequestCode = 4111
@@ -70,6 +128,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onPause() {
         activityResumed = false
+        stopSoulmateTone()
         super.onPause()
     }
 
@@ -149,6 +208,9 @@ class MainActivity : AudioServiceActivity() {
     private var verifiedBitPerfectEncoding: String? = null
 
     override fun onDestroy() {
+        stopSoulmateTone()
+        sharedTrackChannel?.setMethodCallHandler(null)
+        sharedTrackChannel = null
         removeCallObserver?.invoke()
         removeVolumeObserver?.invoke()
         audioDeviceCallback?.let { cb ->
@@ -171,6 +233,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureSharedTrack(intent)
         volumeControlStream = AudioManager.STREAM_MUSIC
         removeLegacyGeminiKey()
         enableHighRefreshRate()
@@ -213,6 +276,17 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 
         super.configureFlutterEngine(flutterEngine)
+        sharedTrackChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/shared_track"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "takePendingSharedTrack") {
+                    val track = pendingSharedTrack
+                    pendingSharedTrack = null
+                    result.success(track)
+                } else result.notImplemented()
+            }
+        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/media_volume")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -398,6 +472,7 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "playSoulmateApprovalTone" -> { playSoulmateApprovalTone(); result.success(null) }
                     "isOnWifi" -> {
                         try {
                             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -432,7 +507,24 @@ class MainActivity : AudioServiceActivity() {
                     "getAppBuild" -> {
                         val info = packageManager.getPackageInfo(packageName, 0)
                         result.success(mapOf("name" to info.versionName,
-                            "code" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)))
+                            "code" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info),
+                            "package" to packageName))
+                    }
+                    "getAnalyticsDeviceProfile" -> {
+                        // Dart calls this only for an active, consented analytics session.
+                        // No hardware identifiers, device names, advertising IDs or location.
+                        if ((packageName != "com.soulstream.app.preview.analytics" && !(BuildConfig.OFFICIAL_RELEASE_ENABLED && packageName == "com.soulstream.app"))) {
+                            result.success(null)
+                        } else {
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(mapOf(
+                            "manufacturer" to Build.MANUFACTURER,
+                            "model" to Build.MODEL,
+                            "sdk" to Build.VERSION.SDK_INT,
+                            "version" to info.versionName,
+                            "build" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
+                        ))
+                        }
                     }
                     "allowPlaybackPulse" -> {
                         val permission = Manifest.permission.RECORD_AUDIO
@@ -549,7 +641,7 @@ class MainActivity : AudioServiceActivity() {
                             "powerSaver" to powerSaver
                         ))
                     }
-                    "configureOutput", "prepareUpgrade", "upgradeStatus", "cancelUpgrade" -> {
+                    "configureOutput", "upgradeCapability", "prepareUpgrade", "upgradeStatus", "cancelUpgrade" -> {
                         try {
                             val args = call.arguments<Map<String, Any>>() ?: emptyMap()
                             result.success(SoulRenderers.command(call.method,
@@ -604,7 +696,11 @@ class MainActivity : AudioServiceActivity() {
                                         call.argument<String>("artist").orEmpty(),
                                         call.argument<String>("album").orEmpty(),
                                         call.argument<String>("artwork").orEmpty(),
-                                        call.argument<String>("fallback").orEmpty()
+                                        call.argument<String>("fallback").orEmpty(),
+                                        call.argument<String>("quality").orEmpty(),
+                                        call.argument<String>("qualityWarning").orEmpty(),
+                                        call.argument<String>("source").orEmpty(),
+                                        call.argument<String>("recordingVideoId").orEmpty()
                                     )
                                     "recoverDownloadCover" -> downloads.recoverCover(
                                         call.argument<String>("audio").orEmpty(),

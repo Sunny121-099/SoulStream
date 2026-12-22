@@ -50,6 +50,30 @@ void main() {
     expect(copy.track(first, 0, now: afternoon), isNot('A familiar melody'));
   });
 
+  test('Soul default on; weather follows permission until explicit opt-out', () async {
+    SharedPreferences.setMockInitialValues({});
+    var allowed = false;
+    final context = ListeningContext(locationPermissionCheck: () async => allowed);
+    addTearDown(context.dispose);
+    await context.ready;
+    expect(context.enabled, isTrue);
+    expect(context.useLocation, isFalse);
+    allowed = true;
+    await context.refreshLocationPermission();
+    expect(context.useLocation, isTrue);
+    await context.setUseLocation(false);
+    await context.refreshLocationPermission();
+    expect(context.useLocation, isFalse);
+    final restored = ListeningContext(locationPermissionCheck: () async => true);
+    addTearDown(restored.dispose);
+    await restored.ready;
+    expect(restored.useLocation, isFalse);
+    await context.setEnabled(false);
+    final disabled = ListeningContext(locationPermissionCheck: () async => true);
+    addTearDown(disabled.dispose);
+    await disabled.ready;
+    expect(disabled.enabled, isFalse);
+  });
   test('the default mobile build connects to Soul and saves chosen artists',
       () async {
     SharedPreferences.setMockInitialValues({});
@@ -68,7 +92,7 @@ void main() {
 
   test('Soul chat sends recent context after opt-in and reads a grounded query',
       () async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'listening_context_enabled': false});
     final context = ListeningContext(backendUrl: 'https://moods.example.test');
     addTearDown(context.dispose);
     const previous = ['Hindi songs for my drive'];
@@ -97,7 +121,7 @@ void main() {
 
   test('Context ranking accepts only catalog candidates and keeps local picks',
       () async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'listening_context_enabled': false});
     const channel = MethodChannel('com.soulstream.app/local_audio');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
@@ -206,7 +230,7 @@ void main() {
   testWidgets('Gemini activity shows opted-in requests and clears them',
       (tester) async {
     SharedPreferences.setMockInitialValues({'listening_context_enabled': true});
-    final context = ListeningContext(backendUrl: 'https://moods.example.test');
+    final context = ListeningContext(backendUrl: 'https://moods.example.test', locationPermissionCheck: () async => false);
     addTearDown(context.dispose);
     await context.ready;
     await tester.pumpWidget(

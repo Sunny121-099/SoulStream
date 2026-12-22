@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
 
 import 'models/song.dart';
@@ -13,15 +14,24 @@ import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/shared_song_screen.dart';
 import 'screens/spotify_account_stub.dart'
     if (dart.library.js_interop) 'screens/spotify_account_web.dart'
     show resumeSpotifyBrowserSignIn;
 import 'screens/youtube_screen.dart';
 import 'services/app_haptics.dart';
+import 'services/analytics_events.dart';
+import 'services/analytics_runtime.dart';
 import 'services/app_preferences.dart';
+import 'services/scroll_frame_budget.dart';
 import 'services/player_manager.dart';
+import 'services/soulmate_firebase_transport.dart';
+import 'widgets/soulmate_entry.dart';
+import 'widgets/soulmate_approval_prompt.dart';
+import 'services/song_share_link.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
+import 'widgets/analytics_consent_card.dart';
 import 'widgets/design_effects.dart';
 import 'widgets/app_update_tile.dart';
 import 'widgets/expandable_player.dart';
@@ -63,20 +73,28 @@ class _DepthObserver extends NavigatorObserver {
   }
 }
 
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<int> _rootPageDepth = ValueNotifier<int>(1);
 final NavigatorObserver _rootNavObserver =
     _DepthObserver((depth) => _rootPageDepth.value = depth);
 
 class SoulStreamApp extends StatelessWidget {
-  const SoulStreamApp({super.key});
+  const SoulStreamApp({super.key, this.soulmateConfig});
+
+  /// Inject only in a separately approved private Soulmate test build.
+  final SoulmateFirebaseConfig? soulmateConfig;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return SoulmateConfigScope(config: soulmateConfig, child: MaterialApp(
       title: 'SoulStream',
       debugShowCheckedModeBanner: false,
+      navigatorKey: _rootNavigatorKey,
       navigatorObservers: [_rootNavObserver],
-      builder: (_, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+      builder: (context, child) => SoulmateApprovalPrompt(
+        navigatorKey: _rootNavigatorKey,
+        controller: SoulmateConfigScope.maybeControllerOf(context),
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
@@ -90,7 +108,7 @@ class SoulStreamApp extends StatelessWidget {
             child: child ?? const SizedBox.shrink(),
           ),
         ),
-      ),
+      )),
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: Colors.black,
         colorScheme: const ColorScheme.dark(
@@ -121,8 +139,8 @@ class SoulStreamApp extends StatelessWidget {
         ),
         dividerColor: Colors.white12,
       ),
-      home: const MainNavigationScreen(),
-    );
+      home: const AnalyticsConsentPrompt(child: MainNavigationScreen()),
+    ));
   }
 }
 
@@ -145,10 +163,12 @@ class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
   List<Song> _failedQueue = const [];
   String? _failedQueueTitle;
   Timer? _dismissTimer;
+  late final Zone _widgetZone;
 
   @override
   void initState() {
     super.initState();
+    _widgetZone = Zone.current;
     _playerManager.addListener(_onPlayerUpdate);
   }
 
@@ -168,9 +188,11 @@ class _PlaybackErrorOverlayState extends State<_PlaybackErrorOverlay> {
       _failedQueueTitle = _playerManager.queueTitle;
       _errorSeq++;
       setState(() => _visibleError = error);
-      _dismissTimer = Timer(const Duration(seconds: 4), () {
+      // The player may notify from an async source in another zone. Keep
+      // widget-owned timers in the lifecycle zone, including fake-clock tests.
+      _dismissTimer = _widgetZone.run(() => Timer(const Duration(seconds: 4), () {
         if (mounted) setState(() => _visibleError = null);
-      });
+      }));
       _playerManager.acknowledgeError();
     } else if (mounted &&
         _visibleError != null &&
@@ -258,6 +280,40 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   double _tabSwipeDistance = 0;
   final _dockPosition = ValueNotifier<double?>(null);
   final PlayerManager _playerManager = PlayerManager();
+  static const _sharedTrackChannel = MethodChannel('com.soulstream.app/shared_track');
+  bool _sharedTrackOpen = false;
+  Future<void> _openPendingSharedTrack() async {
+    if (!mounted || _sharedTrackOpen) return;
+    _sharedTrackOpen = true;
+    bool consumed = false;
+    try {
+      final id = await _sharedTrackChannel.invokeMethod<String>('takePendingSharedTrack');
+      if (!mounted || id == null || !SongShareLink.validVideoId(id)) return;
+      consumed = true;
+      final song = await resolveSharedSong(id);
+      if (!mounted) return;
+      if (song != null && _playerManager.cueSharedTrack(song)) {
+        // Existing Now Playing, not a separate intermediate song page.
+        if (_searchOpen) _closeSearch();
+        _expandPlayer();
+        return;
+      }
+      // A recording that could not be verified (or a guest-controlled
+      // session) keeps the existing safe manual/retry route.
+      await Navigator.of(context, rootNavigator:true).push(MaterialPageRoute<void>(
+        settings: const RouteSettings(name:'soulstream/shared-song'),
+        builder: (_) => SharedSongScreen(videoId:id),
+      ));
+    } on MissingPluginException {
+      // No native handler on non-Android builds.
+    } on PlatformException {
+      // Optional share route must never block the rest of the app.
+    } finally {
+      _sharedTrackOpen = false;
+      if (consumed && mounted) unawaited(_openPendingSharedTrack());
+    }
+  }
+
 
   bool _searchOpen = false;
   bool _searchMounted = false;
@@ -301,10 +357,42 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   bool _playerExpanded = false;
   Timer? _updatePromptTimer;
+  final _scrollBudget = ScrollFrameBudget();
+  final _scrollClock = Stopwatch()..start();
+  Duration? _lastVerticalScroll;
+  double _displayRate = 60;
+
+  bool _recordVerticalScroll(ScrollUpdateNotification notification) {
+    if (!kDebugMode && notification.metrics.axis == Axis.vertical &&
+        notification.scrollDelta != null && notification.scrollDelta != 0) {
+      _lastVerticalScroll = _scrollClock.elapsed;
+      _displayRate = View.of(context).display.refreshRate;
+    }
+    return false;
+  }
+
+  void _sampleScrollFrames(List<FrameTiming> timings) {
+    final lastScroll = _lastVerticalScroll;
+    if (!mounted || lastScroll == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        _scrollClock.elapsed - lastScroll > const Duration(milliseconds: 450)) {
+      _scrollBudget.clearSamples();
+      return;
+    }
+    for (final timing in timings) {
+      if (_scrollBudget.record(timing.buildDuration, timing.rasterDuration,
+          refreshRate: _displayRate)) {
+        AppPreferences.instance.useLighterGlassForSession();
+        SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
+        break;
+      }
+    }
+  }
   late final AppLifecycleListener _updateLifecycle;
 
   bool get _canPresentUpdate =>
       mounted && !_searchOpen && !_playerExpanded &&
+      !AnalyticsConsentPrompt.isPresenting &&
       _rootPageDepth.value == 1 &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
@@ -322,6 +410,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     final expanded = _playerExpandCtrl.value >= 0.5;
     if (expanded != _playerExpanded) {
       _playerExpanded = expanded;
+      if (expanded) AnalyticsRuntime.instance.feature(AnalyticsFeature.player, AnalyticsAction.open);
       _syncAtmosphereSurface();
       if (!kIsWeb) {
         if (expanded && AppPreferences.instance.hideStatusBarInPlayer) {
@@ -421,6 +510,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       }
     });
     _soulActive.value = index == 2;
+    final analyticsFeature = switch (index) {
+      0 => AnalyticsFeature.home,
+      1 => AnalyticsFeature.discovery,
+      2 => AnalyticsFeature.recommendations,
+      3 => AnalyticsFeature.library,
+      4 => AnalyticsFeature.settings,
+      _ => null,
+    };
+    if (analyticsFeature != null) AnalyticsRuntime.instance.feature(analyticsFeature, AnalyticsAction.open);
 
     if (reduced) {
       _tabPortalCtrl.value = 1.0;
@@ -580,6 +678,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       });
     }
     if (_searchOpen) return;
+    AnalyticsRuntime.instance.feature(AnalyticsFeature.search, AnalyticsAction.open);
     setState(() {
       _searchMounted = true;
       _searchOpen = true;
@@ -611,6 +710,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   @override
   void initState() {
     super.initState();
+    if (!kDebugMode) {
+      SchedulerBinding.instance.addTimingsCallback(_sampleScrollFrames);
+    }
     PlayerSheetController.instance.attach(
       canReturn: _canReturn,
       onReturn: _returnTo,
@@ -619,10 +721,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
     _playerManager.addListener(_onPlayerUpdate);
     _rootPageDepth.addListener(_syncAtmosphereSurface);
+    _sharedTrackChannel.setMethodCallHandler((call) async {
+      if (call.method == 'sharedTrackPending') {
+        unawaited(_openPendingSharedTrack());
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncAtmosphereSurface();
       unawaited(resumeSpotifyBrowserSignIn(context));
+      unawaited(_openPendingSharedTrack());
     });
     _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
     _updatePromptTimer = Timer(const Duration(seconds: 3), () {
@@ -642,6 +750,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
+    _sharedTrackChannel.setMethodCallHandler(null);
+    if (!kDebugMode) {
+      SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
+    }
     _updatePromptTimer?.cancel();
     _updateLifecycle.dispose();
     PlayerSheetController.instance.detach(
@@ -740,7 +852,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
                     children: [
                       for (var index = 0; index < tabChildren.length; index++)
                         _visitedTabs.contains(index)
-                            ? tabChildren[index]
+                            ? NotificationListener<ScrollUpdateNotification>(
+                                onNotification: _recordVerticalScroll,
+                                child: tabChildren[index],
+                              )
                             : const SizedBox.shrink(),
                     ],
                   )),
@@ -1110,7 +1225,7 @@ class _GlassNavDock extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         child: LiquidGlassBackdrop(
           treatment: glass,
-          performance: prefs.glassPerformance,
+          performance: prefs.effectiveGlassPerformance,
           progressive: prefs.glassProgressiveBlur,
           sigma: 6,
           originalSigma: 10,
@@ -1128,7 +1243,7 @@ class _GlassNavDock extends StatelessWidget {
                   },
                   gradient: glass == LiquidGlassTreatment.glass
                       ? LiquidGlassTreatment.dockSurface(
-                          performance: prefs.glassPerformance,
+                          performance: prefs.effectiveGlassPerformance,
                         )
                       : null,
                   borderRadius: BorderRadius.circular(999),

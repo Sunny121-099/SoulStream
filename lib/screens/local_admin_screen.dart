@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -126,7 +127,7 @@ class _LocalAdminScreen extends StatelessWidget {
     final open = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(builder: (sheet, update) {
-        return AlertDialog(
+        return SoulGlassAlertDialog(
           title: const Text('Issue report preview'),
           content: SingleChildScrollView(
               child: SelectableText(

@@ -17,6 +17,7 @@ class YouTubeVideoItem {
   final String album;
   final String albumId;
   final String artistId;
+  final bool catalogAiDisclosed;
 
   const YouTubeVideoItem({
     required this.videoId,
@@ -27,10 +28,12 @@ class YouTubeVideoItem {
     this.album = '',
     this.albumId = '',
     this.artistId = '',
+    this.catalogAiDisclosed = false,
   });
 
   bool get isBlockedByCatalogPolicy => AiCatalogPolicy.blocksPublishedTrack(
         id: videoId, title: title, artist: channelTitle, album: album,
+        disclosed: catalogAiDisclosed,
       );
 
   String get defaultThumbnail {
@@ -51,7 +54,7 @@ class YouTubeVideoItem {
     return url;
   }
 
-  Song toSong() => Song(
+  Song toSong({bool explicitSearchSelection = false}) => Song(
         id: 'yt_$videoId',
         title: title,
         artist: channelTitle,
@@ -63,6 +66,8 @@ class YouTubeVideoItem {
         duration: duration,
         sourceName: 'YouTube Music',
         youtubeVideoId: videoId,
+        catalogAiDisclosed: isBlockedByCatalogPolicy,
+        explicitSearchSelection: explicitSearchSelection,
       );
 
   factory YouTubeVideoItem.fromSong(Song song) => YouTubeVideoItem(
@@ -74,6 +79,7 @@ class YouTubeVideoItem {
         album: song.album,
         artistId: song.artistId,
         albumId: song.albumId,
+        catalogAiDisclosed: song.catalogAiDisclosed,
       );
 }
 
@@ -86,6 +92,9 @@ typedef YouTubePlaylist = ({
 
 class YouTubeSearchResult {
   final List<YouTubeVideoItem> _items;
+  /// Only the intentional Song Search screen reads this unfiltered view.
+  /// Every internal recommendation/catalog search continues using [items].
+  List<YouTubeVideoItem> get explicitItems => List.unmodifiable(_items);
   List<YouTubeVideoItem> get items =>
       _items.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
   final String? error;
@@ -634,7 +643,7 @@ class YouTubeApiService {
         final data = jsonDecode(response.body);
         if (data is Map && data['contents'] is Map) {
           return YouTubeSearchResult(
-              items: parseCatalogTracks(data['contents']));
+              items: parseCatalogTracks(data['contents'], includeBlockedForExplicitSearch: true));
         }
       }
     } catch (_) {
@@ -768,7 +777,8 @@ class YouTubeApiService {
               ['musicResponsiveListItemFlexColumnRenderer']?['text'])
           : '';
       final title = columns is List ? column(0) : _firstRun(row['title']);
-      if (title.isEmpty) continue;
+      if (title.isEmpty || AiCatalogPolicy.blocksCredit(title) ||
+          AiCatalogPolicy.recordDisclosure('', row)) continue;
       final thumbs = (row['thumbnailRenderer'] ??
               row['thumbnail'])?['musicThumbnailRenderer']?['thumbnail']
           ?['thumbnails'];
@@ -793,7 +803,7 @@ class YouTubeApiService {
   }
 
   static List<YouTubeVideoItem> parseCatalogTracks(Object? contents,
-      {bool fromPlaylist = false}) {
+      {bool fromPlaylist = false, bool includeBlockedForExplicitSearch = false}) {
     final tracks = <String, YouTubeVideoItem>{};
     dynamic read(Object? value, List<Object> path) {
       for (final key in path) {
@@ -857,7 +867,8 @@ class YouTubeApiService {
               0,
               'text',
             ]);
-        if (AiCatalogPolicy.recordDisclosure(id, row)) return;
+        final disclosed = AiCatalogPolicy.recordDisclosure(id, row);
+        if (disclosed && !includeBlockedForExplicitSearch) return;
         final title = column(0);
         final artist = column(1);
         final flex = row['flexColumns'];
@@ -896,12 +907,14 @@ class YouTubeApiService {
                   album: credits.album,
                   artistId: credits.artistId,
                   albumId: credits.albumId,
+                  catalogAiDisclosed: disclosed,
                 ));
       }
     }
 
     visit(contents);
-    return tracks.values.where((item) => !item.isBlockedByCatalogPolicy)
+    return tracks.values
+        .where((item) => includeBlockedForExplicitSearch || !item.isBlockedByCatalogPolicy)
         .toList(growable: false);
   }
 
@@ -1086,6 +1099,106 @@ class YouTubeApiService {
     return null;
   }
 
+  /// The room's oEmbed image is a recording video frame. Prefer exact
+  /// square catalog artwork if available, without substituting a similarly
+  /// named recording, another mix member or artist avatar.
+  Future<String?> fetchExactMusicArtwork(String videoId, {String fallbackQuery = ''}) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return null;
+    try {
+      final response = await getYouTubeMusicNextMix(videoId)
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final exact = parseExactMusicArtwork(jsonDecode(response.body), videoId);
+        if (exact != null) return exact;
+      }
+    } catch (_) {}
+    // Some radio panels omit the seed (or only retain a wide video still).
+    // The search text is just a lookup hint: accept only the exact video ID
+    // from the existing Music catalog response, never a title/artist match.
+    if (fallbackQuery.trim().isEmpty) return null;
+    try {
+      final query = fallbackQuery.trim();
+      final response = await (_webPreview
+          ? http.get(Uri.http(_previewHost, '/catalog', {'q': query}))
+          : searchYouTubeMusic(query)).timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        return parseExactMusicArtwork(jsonDecode(response.body), videoId);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static final _artDimensions = RegExp(r'=w(\d+)-h(\d+)(?=-|$)');
+  static final _artSquareSize = RegExp(r'=s(\d+)(?=-|$)');
+
+  @visibleForTesting
+  static String? parseExactMusicArtwork(Object? data, String videoId) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return null;
+    if (AiCatalogPolicy.blocksId(videoId)) return null;
+    String? best;
+    var bestSide = -1;
+    Object? read(Object? node, List<String> path) {
+      for (final key in path) {
+        if (node is! Map) return null;
+        node = node[key];
+      }
+      return node;
+    }
+    void inspect(Object? thumbnails) {
+      if (thumbnails is! List) return;
+      for (final thumb in thumbnails.whereType<Map>()) {
+        final raw = thumb['url'];
+        if (raw is! String) continue;
+        final uri = Uri.tryParse(raw);
+        if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty ||
+            !const {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}
+                .contains(uri.host)) continue;
+        final dimensions = _artDimensions.firstMatch(uri.path);
+        final squareSize = _artSquareSize.firstMatch(uri.path);
+        final width = (thumb['width'] is num ? (thumb['width'] as num).toInt() : null)
+            ?? int.tryParse(dimensions?.group(1) ?? squareSize?.group(1) ?? '');
+        final height = (thumb['height'] is num ? (thumb['height'] as num).toInt() : null)
+            ?? int.tryParse(dimensions?.group(2) ?? squareSize?.group(1) ?? '');
+        if (width != null && height != null &&
+            (width <= 0 || height <= 0 ||
+            (width - height).abs() > (width < height ? width : height) * .12)) continue;
+        final side = width == null || height == null ? 0 : (width < height ? width : height);
+        if (side <= bestSide) continue;
+        // Request the provider's genuine 640px square variant only when its
+        // URL already advertises resizable square artwork. No fabricated
+        // maxres URL or local image upscaling.
+        var url = raw;
+        if (dimensions != null && dimensions.group(1) == dimensions.group(2)) {
+          url = raw.replaceFirst(dimensions.group(0)!, '=w640-h640');
+        } else if (squareSize != null) {
+          url = raw.replaceFirst(squareSize.group(0)!, '=s640');
+        }
+        best = url;
+        bestSide = side;
+      }
+    }
+
+    // Read all exact renderer candidates instead of the deduplicated and
+    // capped (20-item) recommendation list. A better square candidate may
+    // follow a low-resolution/wide row for the same exact recording.
+    for (final row in _renderers(data, 'playlistPanelVideoRenderer')) {
+      if (row['videoId'] != videoId) continue;
+      if (AiCatalogPolicy.recordDisclosure(videoId, row)) return null;
+      inspect(read(row, ['thumbnail', 'thumbnails']));
+    }
+    for (final row in _renderers(data, 'musicResponsiveListItemRenderer')) {
+      final id = read(row, ['playlistItemData', 'videoId']);
+      final watchId = read(row, ['overlay', 'musicItemThumbnailOverlayRenderer',
+          'content', 'musicPlayButtonRenderer', 'playNavigationEndpoint',
+          'watchEndpoint', 'videoId']);
+      if ((id ?? watchId) != videoId ||
+          (id != null && watchId != null && id != watchId)) continue;
+      if (AiCatalogPolicy.recordDisclosure(videoId, row)) return null;
+      inspect(read(row, ['thumbnail', 'musicThumbnailRenderer', 'thumbnail', 'thumbnails']));
+    }
+    return best;
+  }
+
   /// Resolves title/author/thumbnail via YouTube's public oEmbed endpoint (no API key required).
   Future<YouTubeVideoItem> fetchOEmbedMetadata(String videoId) async {
     try {
@@ -1204,6 +1317,8 @@ class YouTubeApiService {
           channelTitle: _decodeEntities(
               (snippet['channelTitle'] ?? 'YouTube').toString()),
           thumbnailUrl: thumbUrl,
+          catalogAiDisclosed: AiCatalogPolicy.recordDisclosure(videoId, raw) ||
+              AiCatalogPolicy.recordDisclosure(videoId, snippet),
         ));
       }
       return YouTubeSearchResult(items: items);
@@ -1242,6 +1357,8 @@ class YouTubeApiService {
                 channelTitle: _decodeEntities(
                     (item['channel_title'] ?? 'YouTube').toString()),
                 thumbnailUrl: (item['thumbnail_url'] ?? '').toString(),
+                catalogAiDisclosed: AiCatalogPolicy.recordDisclosure(
+                    (item['video_id'] ?? '').toString(), item),
               ))
           .where((item) => item.videoId.isNotEmpty)
           .toList();

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/glass_overlays.dart';
 
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
@@ -41,20 +42,40 @@ class DownloadsScreen extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.downloading),
                   title: Text(song.title),
-                  subtitle: LinearProgressIndicator(
-                    value: service.progress(song),
-                    semanticsLabel: 'Download progress',
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text([service.downloadStatus(song),
+                        if (service.downloadRateLabel(song) case final rate?) rate,
+                      ].join(' · ')),
+                      const SizedBox(height: 6),
+                      LinearProgressIndicator(
+                        value: service.progress(song),
+                        semanticsLabel: 'Download progress',
+                      ),
+                    ],
                   ),
                 ),
               for (final song in songs)
                 ListTile(
                   leading: ArtworkThumb(song: song),
                   title: Text(song.title),
-                  subtitle: song.artist.isEmpty ? null : Text(song.artist),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (song.artist.isNotEmpty) Text(song.artist),
+                      Text(song.localAudioQualityLabel.isEmpty
+                          ? 'Audio quality not verified'
+                          : song.localAudioQualityLabel),
+                      if (song.localAudioQualityWarning.isNotEmpty)
+                        Text(song.localAudioQualityWarning,
+                          style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    ],
+                  ),
                   onTap: () {
                     Navigator.of(context).pop();
                     PlayerManager()
-                        .playSong(song, queueTitle: 'Downloads');
+                        .playSong(song, queue: songs, queueTitle: 'Downloads');
                   },
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (song.audioUrl.startsWith('content://'))
@@ -78,7 +99,7 @@ class DownloadsScreen extends StatelessWidget {
                       onPressed: () async {
                         final remove = await showDialog<bool>(
                           context: context,
-                          builder: (context) => AlertDialog(
+                          builder: (context) => SoulGlassAlertDialog(
                             title: const Text('Remove offline audio?'),
                             content: Text(song.title),
                             actions: [

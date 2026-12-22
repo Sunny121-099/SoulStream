@@ -3,6 +3,8 @@ package com.soulstream.audio;
 import android.content.Context;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 
 import androidx.media3.common.AudioAttributes;
@@ -139,18 +141,41 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
             if (job != null && job.token.equals(token)) factory.cancel();
             return result;
         }
+        boolean compatible = track != null && !track.offload && !track.tunneling &&
+            input != null && (input.pcmEncoding == C.ENCODING_PCM_16BIT ||
+                input.pcmEncoding == C.ENCODING_PCM_FLOAT) &&
+            track.encoding == input.pcmEncoding &&
+            input.channelCount >= 1 && input.channelCount <= 2 &&
+            input.sampleRate >= 16000 && input.sampleRate <= 96000 &&
+            track.sampleRate == input.sampleRate && player.getDuration() > 0;
+        if (name.equals("upgradeCapability")) {
+            if (Boolean.TRUE.equals(args.get("background"))) {
+                ConnectivityManager cm = factory.context.getSystemService(ConnectivityManager.class);
+                NetworkCapabilities network = cm == null ? null :
+                    cm.getNetworkCapabilities(cm.getActiveNetwork());
+                compatible &= network != null &&
+                    network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                    network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            }
+            if (compatible) {
+                result.put("rate", input.sampleRate);
+                result.put("channels", input.channelCount);
+            }
+            result.put("maxDepth", compatible ?
+                (input.pcmEncoding == C.ENCODING_PCM_FLOAT ? 24 : 16) : 0);
+            return result;
+        }
         if (name.equals("prepareUpgrade")) {
             if (job != null && job.token.equals(token)) return result;
             factory.cancel();
-            if (track == null || track.offload || track.tunneling || input == null ||
-                    input.pcmEncoding != C.ENCODING_PCM_16BIT ||
-                    input.channelCount < 1 || input.channelCount > 2 ||
-                    input.sampleRate < 16000 || input.sampleRate > 96000 ||
-                    track.sampleRate != input.sampleRate || player.getDuration() <= 0) {
+            int expectedDepth = args.get("bitDepth") instanceof Number
+                    ? ((Number)args.get("bitDepth")).intValue() : 0;
+            if (!compatible || (expectedDepth == 24 && input.pcmEncoding != C.ENCODING_PCM_FLOAT)) {
                 result.put("reason", "Seamless switching is unavailable on this output");
                 return result;
             }
-            Upgrade fresh = new Upgrade(token, factory.context, input.sampleRate, input.channelCount);
+            Upgrade fresh = new Upgrade(token, factory.context, input.sampleRate, input.channelCount,
+                input.pcmEncoding, expectedDepth);
             factory.upgrade = fresh;
             long duration = player.getDuration();
             work.execute(() -> fresh.prepare((String)args.get("url"), duration));
@@ -161,9 +186,14 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
         } else if (job.failure != null) {
             result.put("reason", job.failure);
             factory.cancel();
+        } else if (!compatible || input.pcmEncoding != job.encoding ||
+                    input.sampleRate != job.rate || input.channelCount != job.channels) {
+            result.put("reason", "Audio output changed. Original stream kept.");
+            factory.cancel();
         } else if (job.firstUs >= 0 && player.getCurrentPosition() * 1000 >= job.firstUs) {
             result.put("codec", job.decoder.codec);
             result.put("rate", job.rate);
+            result.put("bitDepth", job.decoder.bitDepth);
             result.put("active", true);
         }
         return result;
@@ -211,7 +241,8 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
     private static final class Upgrade {
         final String token;
         final LosslessDecoder decoder;
-        final int rate, channels;
+        final int rate, channels, sampleBytes, encoding, expectedDepth;
+
         private final ByteBuffer reference;
         private long startUs;
         private volatile boolean captured, cancelled;
@@ -221,20 +252,24 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
         private int rejected;
         private long checkStartUs = -1;
 
-        Upgrade(String token, Context context, int rate, int channels) {
+        Upgrade(String token, Context context, int rate, int channels,
+                int encoding, int expectedDepth) {
             this.token = token;
             this.rate = rate;
             this.channels = channels;
+            this.encoding = encoding;
+            this.expectedDepth = expectedDepth;
+            this.sampleBytes = encoding == C.ENCODING_PCM_FLOAT ? 4 : 2;
             decoder = new LosslessDecoder(context);
-            reference = ByteBuffer.allocate(rate * channels);
+            reference = ByteBuffer.allocate(rate * channels * sampleBytes / 2);
         }
 
         void prepare(String url, long duration) {
             try {
                 if (cancelled) return;
-                ByteBuffer decoded = decoder.load(url, rate, channels, duration);
+                ByteBuffer decoded = decoder.load(url, rate, channels, sampleBytes, expectedDepth, duration);
                 if (cancelled) return;
-                PcmSplice candidate = new PcmSplice(decoded, rate, channels);
+                PcmSplice candidate = new PcmSplice(decoded, rate, channels, sampleBytes);
                 for (int i = 0; !captured && !cancelled && i < 900; ++i)
                     android.os.SystemClock.sleep(100);
                 if (cancelled) return;
@@ -260,7 +295,7 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
         ByteBuffer choose(Format input, ByteBuffer data, long us) {
             if (cancelled || failure != null || !data.hasRemaining() || us < 0) return null;
             if (input.channelCount != channels || input.sampleRate != rate ||
-                    input.pcmEncoding != C.ENCODING_PCM_16BIT) {
+                    input.pcmEncoding != encoding) {
                 failure = "Playback format changed";
                 return null;
             }

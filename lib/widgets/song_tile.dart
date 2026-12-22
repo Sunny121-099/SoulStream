@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../services/song_share_link.dart';
+import 'glass_overlays.dart';
+
+import '../services/cover_image_provider.dart';
 import '../models/song.dart';
 import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
+import 'dislike_action.dart';
 import 'player_cover.dart';
 import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
@@ -62,8 +68,9 @@ class ArtworkThumb extends StatelessWidget {
     final cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);
     final networkArtwork = song.imageUrl.startsWith('http')
-        ? Image.network(song.imageUrl, width: size, height: size,
-            cacheWidth: cachePx, cacheHeight: cachePx,
+        ? Image(image: songCoverImage(song.imageUrl,
+              cacheWidth: cachePx, cacheHeight: cachePx),
+            width: size, height: size,
             gaplessPlayback: true,
             fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback)
         : fallback;
@@ -104,8 +111,8 @@ class SongTile extends StatelessWidget {
     this.onPlay,
   });
 
-  void _showSongMenu(BuildContext context) => showMenu(
-        context, song: song, playerManager: playerManager, onRemove: onRemove,
+  void _showSongMenu(BuildContext context, {BuildContext? anchor}) => showMenu(
+        context, song: song, playerManager: playerManager, onRemove: onRemove, anchor: anchor,
       );
 
   static void showMenu(
@@ -113,22 +120,15 @@ class SongTile extends StatelessWidget {
     required Song song,
     required PlayerManager playerManager,
     VoidCallback? onRemove,
+    BuildContext? anchor,
   }) {
     final isFav = playerManager.isFavorite(song);
     final downloadService = DownloadService();
-    final canDownload = downloadService.canSaveTrack(song);
-    final isDownloaded = downloadService.isDownloaded(song);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: const Color(0xFF12121A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) {
+    Widget menu(BuildContext sheetContext) {
         return SafeArea(
-          child: ListView(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: anchor == null ? MediaQuery.viewInsetsOf(sheetContext).bottom : 0),
+            child: ListView(
             shrinkWrap: true,
             children: [
               ListTile(
@@ -153,7 +153,7 @@ class SongTile extends StatelessWidget {
                   title: const Text('Play Next', style: TextStyle(color: Colors.white)),
                   onTap: () {
                     playerManager.playNextInQueue(song);
-                    Navigator.pop(context);
+                    Navigator.pop(sheetContext);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('Playing "${song.title}" next')),
                     );
@@ -164,7 +164,7 @@ class SongTile extends StatelessWidget {
                   title: const Text('Add to Queue', style: TextStyle(color: Colors.white)),
                   onTap: () {
                     playerManager.addToQueue(song);
-                    Navigator.pop(context);
+                    Navigator.pop(sheetContext);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('Added "${song.title}" to queue')),
                     );
@@ -175,8 +175,22 @@ class SongTile extends StatelessWidget {
                 leading: const Icon(Icons.playlist_add, color: Colors.white),
                 title: const Text('Add to Playlist', style: TextStyle(color: Colors.white)),
                 onTap: () {
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                   showPlaylistPicker(context, playerManager, song);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.ios_share),
+                title: const Text('Share'),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final text = SongShareLink.shareText(song);
+                  try {
+                    await const MethodChannel('com.soulstream.app/local_audio')
+                        .invokeMethod<void>('shareTrack', {'text': text});
+                  } on MissingPluginException {
+                    await Clipboard.setData(ClipboardData(text: text));
+                  }
                 },
               ),
               if (song.isYouTubeMusic)
@@ -184,34 +198,52 @@ class SongTile extends StatelessWidget {
                   leading: const Icon(Icons.auto_awesome_outlined, color: Colors.white),
                   title: const Text('Start song mix', style: TextStyle(color: Colors.white)),
                   onTap: () {
-                    Navigator.pop(context);
+                    Navigator.pop(sheetContext);
                     playerManager.playSong(song);
                   },
                 ),
-              if (canDownload || isDownloaded)
-                ListTile(
-                  leading: Icon(
-                    isDownloaded ? Icons.download_done : Icons.download_outlined,
-                    color: isDownloaded ? Colors.greenAccent : Colors.white,
-                  ),
-                  title: Text(
-                    isDownloaded ? 'Remove Offline Download' : 'Download for Offline',
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  onTap: () async {
-                    Navigator.pop(context);
-                    if (isDownloaded) {
-                      await downloadService.removeDownload(song);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Removed "${song.title}" download')),
-                        );
+              ListenableBuilder(
+                listenable: downloadService,
+                builder: (_, __) {
+                  final active = downloadService.isDownloading(song);
+                  final saved = downloadService.isDownloaded(song);
+                  if (!downloadService.canSaveTrack(song) && !saved && !active) {
+                    return const SizedBox.shrink();
+                  }
+                  if (active) {
+                    return ListTile(
+                      leading: DownloadMenuProgress(song: song),
+                      title: Text(downloadMenuStatus(downloadService, song)),
+                      subtitle: downloadService.downloadRateLabel(song) == null
+                          ? null : Text(downloadService.downloadRateLabel(song)!),
+                    );
+                  }
+                  return ListTile(
+                    leading: Icon(
+                      saved ? Icons.download_done : Icons.download_outlined,
+                      color: saved ? Colors.greenAccent : Colors.white,
+                    ),
+                    title: Text(
+                      saved ? 'Remove Offline Download · 100%' : 'Download for Offline',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    onTap: () async {
+                      if (saved) {
+                        Navigator.pop(sheetContext);
+                        await downloadService.removeDownload(song);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Removed "${song.title}" download')),
+                          );
+                        }
+                      } else if (sheetContext.mounted) {
+                        // Keep the menu open to display real transfer progress.
+                        await downloadTrack(sheetContext, song);
                       }
-                    } else if (context.mounted) {
-                      await downloadTrack(context, song);
-                    }
-                  },
-                ),
+                    },
+                  );
+                },
+              ),
               ListTile(
                 leading: Icon(
                   isFav ? Icons.favorite : Icons.favorite_border,
@@ -223,9 +255,18 @@ class SongTile extends StatelessWidget {
                 ),
                 onTap: () {
                   playerManager.toggleFavorite(song);
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
                 },
               ),
+              if (canDislikeRecording(song))
+                ListTile(
+                  leading: Icon(dislikeActionIcon(song)),
+                  title: Text(dislikeActionLabel(song)),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    toggleDislikeRecording(context, song);
+                  },
+                ),
               if (!song.isLiveRadio)
                 for (final artist in [true, false])
                   if ((artist ? song.artist : song.album).isNotEmpty)
@@ -233,7 +274,7 @@ class SongTile extends StatelessWidget {
                       leading: Icon(artist ? Icons.person_outline : Icons.album_outlined),
                       title: Text(artist ? 'Open artist' : 'Open album'),
                       onTap: () {
-                        Navigator.pop(context);
+                        Navigator.pop(sheetContext);
                         CatalogScreen.forSong(context, song, artist: artist);
                       },
                     ),
@@ -245,15 +286,20 @@ class SongTile extends StatelessWidget {
                     style: TextStyle(color: Colors.redAccent),
                   ),
                   onTap: () {
-                    Navigator.pop(context);
+                    Navigator.pop(sheetContext);
                     onRemove();
                   },
                 ),
             ],
+            ),
           ),
         );
-      },
-    );
+    }
+    if (anchor != null) {
+      showSoulGlassAnchored<void>(context: context, anchorContext: anchor, builder: menu);
+    } else {
+      showSoulGlassSheet<void>(context: context, isScrollControlled: true, builder: menu);
+    }
   }
 
   @override
@@ -268,19 +314,20 @@ class SongTile extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
+      // ListTile inks on its nearest Material. Paint the existing row
+      // color and outline there, rather than obscuring that ink with a
+      // colored DecoratedBox between the tile and its Material ancestor.
+      child: Material(
         color: isCurrent
             ? accent.withValues(alpha: 0.22)
             : Colors.grey.shade900.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(14),
-        border: isCurrent
-            ? Border.all(
-                color: accent.withValues(alpha: 0.55),
-                width: 1,
-              )
-            : null,
-      ),
-      child: ownInk(ListTile(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: isCurrent
+              ? BorderSide(color: accent.withValues(alpha: 0.55), width: 1)
+              : BorderSide.none,
+        ),
+        child: ownInk(ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         leading: ArtworkThumb(song: song),
         title: Row(
@@ -371,15 +418,17 @@ class SongTile extends StatelessWidget {
             ),
             if (showPlayingIndicator && isCurrent && playerManager.isPlaying)
               Icon(Icons.volume_up, color: accent, size: 20),
-            IconButton(
+            Builder(builder: (anchor) => IconButton(
+              tooltip: 'More options for ${song.title}',
               icon: Icon(Icons.more_vert, color: Colors.grey[400], size: 20),
-              onPressed: () => _showSongMenu(context),
-            ),
+              onPressed: () => _showSongMenu(context, anchor: anchor),
+            )),
           ],
         ),
         onLongPress: () => _showSongMenu(context),
         onTap: onPlay ?? () => playerManager.playSong(song),
       )),
+      ),
     );
   }
 }

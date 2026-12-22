@@ -32,7 +32,7 @@ void main() {
     ]) {
       await tester.tap(find.text('Lyrics Style'));
       await tester.pumpAndSettle();
-      expect(find.byType(SimpleDialog), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is SimpleDialog), findsOneWidget);
       expect(find.text('Retry automatically'), findsNothing);
       for (final item in LyricsStyle.values) {
         expect(find.text(item.label), findsOneWidget);
