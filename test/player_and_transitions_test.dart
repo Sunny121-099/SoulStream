@@ -13,6 +13,7 @@ import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
+import 'package:soulstream/screens/downloads_screen.dart';
 import 'package:soulstream/screens/player_screen.dart';
 import 'package:soulstream/screens/catalog_screen.dart';
 import 'package:soulstream/services/lyrics_appearance.dart';
@@ -65,6 +66,7 @@ void main() {
   );
   MockStreamHandlerEventSink? callModeEvents;
   Directory? cacheDirectory;
+  late final List<Song> offlineFixtures;
   Duration? lastLoadPosition;
   Uri? lastLoadUri;
   var failJustAudioLoad = false;
@@ -173,7 +175,20 @@ void main() {
 
   setUpAll(() async {
     cacheDirectory = await Directory.systemTemp.createTemp('soulstream-playback-');
+    offlineFixtures = List.generate(3, (i) => Song(
+      id: 'download-fixture-$i',
+      title: 'Offline fixture $i',
+      artist: '',
+      album: '',
+      imageUrl: '',
+      audioUrl: '${cacheDirectory!.path}/offline-fixture-$i.mp3',
+      duration: const Duration(seconds: 12),
+    ));
+    for (final song in offlineFixtures) {
+      await File(song.audioUrl).writeAsBytes([0xff, 0xfb, 0x90, 0x64]);
+    }
     SharedPreferences.setMockInitialValues({
+      'downloaded_songs_v1': jsonEncode(offlineFixtures.map((s) => s.toJson()).toList()),
       'last_played_song_v1': jsonEncode({
         'song': resumedSong.toJson(),
         'position': 4200,
@@ -249,6 +264,47 @@ void main() {
     expect(lastLoadUri?.scheme, 'file');
     await player.stopPlayback();
     await PlaybackCache.instance.setLimitMb(0);
+  });
+
+  testWidgets('Downloads row starts at selection and preserves the offline queue',
+      (tester) async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+    });
+    try {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const DownloadsScreen(),
+          )),
+          child: const Text('Open offline downloads'),
+        ),
+      ))));
+      await tester.tap(find.text('Open offline downloads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(offlineFixtures[1].title));
+      await tester.pump();
+      expect(player.currentSong?.id, offlineFixtures[1].id);
+      expect(player.queue.map((s) => s.id), offlineFixtures.map((s) => s.id));
+      expect(player.queueTitle, 'Downloads');
+      await tester.runAsync(() async {
+        await player.playNext();
+        expect(player.currentSong?.id, offlineFixtures[2].id);
+        expect(lastLoadUri?.scheme, 'file');
+      });
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await player.stopPlayback();
+        player.setAutoPlayMix(old);
+        for (final song in offlineFixtures) {
+          await DownloadService().removeDownload(song);
+        }
+      });
+    }
   });
 
   test('Switching tracks and replaying uses complete cached audio offline',
