@@ -25,6 +25,7 @@ import 'playback_cache.dart';
 import 'playback_artwork.dart';
 import 'playback_engine_config.dart';
 import 'recommendation_filter.dart';
+import 'disliked_tracks.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
@@ -182,6 +183,64 @@ class PlayerManager extends ChangeNotifier {
     }
     // The playing item is now user-visible playback, not a future suggestion.
     _autoPlayTracks.clear();
+  }
+
+  // Never remove explicit/manual entries, including a downloaded copy.
+  bool _pruneHiddenAutomaticQueue({bool cancelTransition = false}) {
+    final hidden = DislikedTracks.instance;
+    final before = _queue.length;
+    if (cancelTransition && _queue.asMap().entries.any((entry) =>
+          entry.key != _currentIndex && _autoPlayTracks.contains(entry.value) &&
+          hidden.hides(entry.value))) {
+      _cancelCrossfade();
+    }
+    _currentIndex = pruneHiddenAutomaticTracks(
+      queue: _queue,
+      automatic: _autoPlayTracks,
+      currentIndex: _currentIndex,
+      hidden: hidden.hides,
+      removed: (song) => _playedOrder.removeWhere((item) => identical(item, song)),
+    );
+    return before != _queue.length;
+  }
+
+  void _onHiddenRecommendationsChanged() {
+    if (_pruneHiddenAutomaticQueue(cancelTransition: true)) {
+      unawaited(_savePlayback());
+      notifyListeners();
+    }
+  }
+
+  Future<bool?> toggleRecommendationDislike(Song song) async {
+    final request = _playbackRequest;
+    final wasAutomatic = isCurrentSong(song) &&
+        _currentIndex >= 0 && _currentIndex < _queue.length &&
+        _autoPlayTracks.contains(_queue[_currentIndex]) &&
+        (_playWhenReady || _audioPlayer.playing);
+    final hidden = await DislikedTracks.instance.toggle(song);
+    if (hidden != true || !wasAutomatic ||
+        request != _playbackRequest || !isCurrentSong(song)) return hidden;
+    // Disliking a recommendation is local feedback, not an analytics event.
+    _cancelCrossfade();
+    _pruneHiddenAutomaticQueue();
+    if (!hasUpcomingSongs && _extendMix && song.isYouTubeMusic) {
+      await pausePlayback();
+      if (request != _playbackRequest) return hidden;
+      await _appendUpNextMix(request, song).timeout(
+        const Duration(seconds: 6), onTimeout: () {},
+      );
+    }
+    if (request != _playbackRequest || !isCurrentSong(song) ||
+        !DislikedTracks.instance.hides(song)) return hidden;
+    if (hasUpcomingSongs) {
+      final next = _queue[_currentIndex + 1];
+      // Select the next existing eligible queue item, rather than shuffling
+      // back into the disliked current recording.
+      await _playSong(next, queue: _queue);
+    } else {
+      await pausePlayback();
+    }
+    return hidden;
   }
 
   Song _manualItem(Song song) =>
@@ -366,6 +425,7 @@ class PlayerManager extends ChangeNotifier {
       unawaited(syncPlaybackEngine());
     });
     artwork.addListener(_artworkChanged);
+    DislikedTracks.instance.addListener(_onHiddenRecommendationsChanged);
     _downloadService.ready.whenComplete(() => _downloadsReady = true);
     AudioSources.instance.ready.whenComplete(() => _audioSourcesReady = true);
     _bindActivePlayerListeners();
@@ -944,8 +1004,10 @@ class PlayerManager extends ChangeNotifier {
       }
     }
     if (_queue.length > 1 && _isShuffling) {
-      _currentIndex = _random.nextInt(_queue.length);
-      await playSong(_queue[_currentIndex], queue: _queue);
+      final eligible = _queue.where((item) => !_autoPlayTracks.contains(item) ||
+          !DislikedTracks.instance.hides(item)).toList();
+      if (eligible.isEmpty) { await pausePlayback(); return; }
+      await playSong(eligible[_random.nextInt(eligible.length)], queue: _queue);
       return;
     }
     if (_queue.isNotEmpty && _currentIndex + 1 < _queue.length) {
@@ -966,6 +1028,7 @@ class PlayerManager extends ChangeNotifier {
       duration.inMilliseconds < song.duration.inMilliseconds * 0.8;
 
   Future<void> _loadLibraryData() async {
+    await DislikedTracks.instance.ready;
     try {
       final prefs = await SharedPreferences.getInstance();
       _fadeOutOnPause = prefs.getBool(_fadeOutKey) ?? false;
@@ -1029,6 +1092,7 @@ class PlayerManager extends ChangeNotifier {
             }
 
             if (!_extendMix) _removeAutoPlayTracks();
+            _pruneHiddenAutomaticQueue();
             notifyListeners();
           }
         } catch (_) {}
@@ -1706,6 +1770,8 @@ class PlayerManager extends ChangeNotifier {
       for (final candidate in result.items) {
         if (isSafeAudioVersionMatch(next, candidate)) {
           final replacement = candidate.toSong();
+          if (_autoPlayTracks.contains(_queue[nextIndex]) &&
+              DislikedTracks.instance.hides(replacement)) continue;
           final wasAutomatic = _autoPlayTracks.remove(_queue[nextIndex]);
           _queue[nextIndex] = replacement;
           if (wasAutomatic) _autoPlayTracks.add(replacement);
@@ -1892,6 +1958,7 @@ class PlayerManager extends ChangeNotifier {
     }
 
     _currentSong = song;
+    _pruneHiddenAutomaticQueue();
     _resumePosition = startPosition;
     _duration = song.duration;
     _buffered.value = Duration.zero;
@@ -2250,7 +2317,7 @@ class PlayerManager extends ChangeNotifier {
     if (!current()) return;
     var added = false;
     for (final item in picks.take(12)) {
-      if (!_isQueuedAutoPlayItem(item)) {
+      if (!DislikedTracks.instance.hides(item.toSong()) && !_isQueuedAutoPlayItem(item)) {
         final next = item.toSong();
         _queue.add(next);
         _autoPlayTracks.add(next);
@@ -2491,8 +2558,10 @@ class PlayerManager extends ChangeNotifier {
     _cancelCrossfade();
     _cancelSleepFade();
     if (_isShuffling && _queue.length > 1) {
-      _currentIndex = _random.nextInt(_queue.length);
-      await playSong(_queue[_currentIndex], queue: _queue);
+      final eligible = _queue.where((item) => !_autoPlayTracks.contains(item) ||
+          !DislikedTracks.instance.hides(item)).toList();
+      if (eligible.isEmpty) return;
+      await playSong(eligible[_random.nextInt(eligible.length)], queue: _queue);
       return;
     }
     if (_currentIndex + 1 < _queue.length) {
@@ -2539,6 +2608,7 @@ class PlayerManager extends ChangeNotifier {
     _lyricsRequest++;
     _lyricsService.cancel();
     _outputRefresh?.cancel();
+    DislikedTracks.instance.removeListener(_onHiddenRecommendationsChanged);
     artwork.dispose();
     lossless.dispose();
     _playbackLifecycle.dispose();

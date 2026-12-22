@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Open a shared track in SoulStream.">
+  <title>A song from SoulStream</title>
+  <link rel="icon" type="image/svg+xml" href="../soulstream_logo.svg">
+  <link rel="stylesheet" href="song.css">
+</head>
+<body>
+  <main>
+    <a class="brand" href="../"><img src="../soulstream_logo.svg" alt="" width="42" height="42"> SoulStream</a>
+    <div class="card">
+      <p class="eyebrow">A song shared with you</p>
+      <h1 id="title">Shared song</h1>
+      <p id="artist"></p>
+      <p id="message" role="status">Open the song in SoulStream or use an official music service.</p>
+      <div class="actions">
+        <a id="open" class="primary" hidden>Open in SoulStream</a>
+        <a id="web-player" class="primary" hidden>Play in SoulStream Web Player</a>
+        <a class="secondary" href="https://github.com/Sunny121-099/SoulStream/releases/latest" rel="noopener noreferrer">Download Android APK</a>
+        <a id="official" class="secondary" hidden rel="noopener noreferrer">Listen on YouTube Music</a>
+      </div>
+      <p class="note">Nothing plays automatically. Song availability depends on your device and provider.</p>
+    </div>
+  </main>
+  <script src="song.js" type="module"></script>
+</body>
+</html>

@@ -10,6 +10,7 @@ import 'services/youtube_music_auth.dart';
 import 'services/app_logo_service.dart';
 import 'services/app_preferences.dart';
 import 'services/lyrics_service.dart';
+import 'services/disliked_tracks.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,5 +34,6 @@ Future<void> main() async {
   await AppLogoService.init();
   await AppPreferences.instance.init();
   await LyricsSourcesConfig.instance.init();
+  await DislikedTracks.instance.ready;
   runApp(const SoulStreamApp());
 }

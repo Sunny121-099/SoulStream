@@ -14,6 +14,7 @@ import 'screens/auto_tab_screen.dart';
 import 'screens/india_music_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/shared_song_screen.dart';
 import 'screens/spotify_account_stub.dart'
     if (dart.library.js_interop) 'screens/spotify_account_web.dart'
     show resumeSpotifyBrowserSignIn;
@@ -22,6 +23,7 @@ import 'services/app_haptics.dart';
 import 'services/app_preferences.dart';
 import 'services/scroll_frame_budget.dart';
 import 'services/player_manager.dart';
+import 'services/song_share_link.dart';
 import 'services/player_sheet_controller.dart';
 import 'services/weather_atmosphere.dart';
 import 'widgets/design_effects.dart';
@@ -260,6 +262,30 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   double _tabSwipeDistance = 0;
   final _dockPosition = ValueNotifier<double?>(null);
   final PlayerManager _playerManager = PlayerManager();
+  static const _sharedTrackChannel = MethodChannel('com.soulstream.app/shared_track');
+  bool _sharedTrackOpen = false;
+  Future<void> _openPendingSharedTrack() async {
+    if (!mounted || _sharedTrackOpen) return;
+    _sharedTrackOpen = true;
+    bool consumed = false;
+    try {
+      final id = await _sharedTrackChannel.invokeMethod<String>('takePendingSharedTrack');
+      if (!mounted || id == null || !SongShareLink.validVideoId(id)) return;
+      consumed = true;
+      await Navigator.of(context, rootNavigator:true).push(MaterialPageRoute<void>(
+        settings: const RouteSettings(name:'soulstream/shared-song'),
+        builder: (_) => SharedSongScreen(videoId:id),
+      ));
+    } on MissingPluginException {
+      // No native handler on non-Android builds.
+    } on PlatformException {
+      // Optional share route must never block the rest of the app.
+    } finally {
+      _sharedTrackOpen = false;
+      if (consumed && mounted) unawaited(_openPendingSharedTrack());
+    }
+  }
+
 
   bool _searchOpen = false;
   bool _searchMounted = false;
@@ -655,10 +681,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     );
     _playerManager.addListener(_onPlayerUpdate);
     _rootPageDepth.addListener(_syncAtmosphereSurface);
+    _sharedTrackChannel.setMethodCallHandler((call) async {
+      if (call.method == 'sharedTrackPending') {
+        unawaited(_openPendingSharedTrack());
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncAtmosphereSurface();
       unawaited(resumeSpotifyBrowserSignIn(context));
+      unawaited(_openPendingSharedTrack());
     });
     _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
     _updatePromptTimer = Timer(const Duration(seconds: 3), () {
@@ -678,6 +710,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   @override
   void dispose() {
+    _sharedTrackChannel.setMethodCallHandler(null);
     if (!kDebugMode) {
       SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
     }

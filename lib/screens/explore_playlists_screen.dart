@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/app_preferences.dart';
+import '../services/disliked_tracks.dart';
 import '../services/player_manager.dart';
 import '../models/playback_origin.dart';
 import '../models/song.dart';
@@ -151,6 +152,20 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
       ? widget.catalog.playlistTracks(widget.playlist.id)
       : Future.value(widget.initialTracks!);
 
+  @override
+  void initState() {
+    super.initState();
+    DislikedTracks.instance.addListener(_hiddenChanged);
+  }
+
+  @override
+  void dispose() {
+    DislikedTracks.instance.removeListener(_hiddenChanged);
+    super.dispose();
+  }
+
+  void _hiddenChanged() { if (mounted && widget.isMix) setState(() {}); }
+
   Future<void> _refresh() async {
     final next = widget.catalog.playlistTracks(widget.playlist.id);
     setState(() => _tracks = next);
@@ -172,7 +187,13 @@ class _PlaylistTracksScreenState extends State<PlaylistTracksScreen> {
               !snapshot.hasData) {
             return const TrackListSkeleton();
           }
-          final tracks = snapshot.data?.items ?? [];
+          final available = snapshot.data?.items ?? [];
+          final tracks = widget.isMix
+              ? available.where((item) => !DislikedTracks.instance.hides(item.toSong())).toList()
+              : available;
+          if (tracks.isEmpty && available.isNotEmpty) {
+            return const Center(child: Text('No visible recommendations in this mix.'));
+          }
           if (tracks.isEmpty) {
             return SoulStreamErrorState(
               message: ErrorHumor.nextFeedLine(),

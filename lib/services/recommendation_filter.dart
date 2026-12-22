@@ -1,5 +1,6 @@
 import '../models/song.dart';
 import 'ai_catalog_policy.dart';
+import 'disliked_tracks.dart';
 import 'youtube_api_service.dart';
 
 /// Filters candidate recommendations at entry for Quick Picks,
@@ -55,7 +56,7 @@ class RecommendationFilter {
 
   static bool isEligibleVideo(YouTubeVideoItem item) {
     if (item.videoId.trim().isEmpty || item.title.trim().isEmpty ||
-        item.isBlockedByCatalogPolicy) {
+        item.isBlockedByCatalogPolicy || DislikedTracks.instance.hides(item.toSong())) {
       return false;
     }
     return _isEligibleCandidate(
@@ -111,6 +112,9 @@ class RecommendationFilter {
       }
     }
 
+    // The store is normally loaded at app startup. Do not introduce an
+    // async wait into the hot AutoPlay path once it is already ready.
+    if (!DislikedTracks.instance.isReady) await DislikedTracks.instance.ready;
     final related = await load(mix);
     if (related.isNotEmpty) return related;
     return load(fallback, catalogFallback: true);
@@ -159,7 +163,8 @@ class RecommendationFilter {
   }
 
   static bool isEligibleSong(Song song) {
-    if (song.isLiveRadio || !AiCatalogPolicy.allowsSong(song)) {
+    if (song.isLiveRadio || !AiCatalogPolicy.allowsSong(song) ||
+        DislikedTracks.instance.hides(song)) {
       return false;
     }
     if (song.id.trim().isEmpty || song.title.trim().isEmpty) {

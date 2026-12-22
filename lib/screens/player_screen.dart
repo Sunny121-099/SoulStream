@@ -10,6 +10,7 @@ import '../models/playback_origin.dart';
 import '../services/player_sheet_controller.dart';
 import '../services/youtube_api_service.dart';
 import '../widgets/playlist_picker.dart';
+import '../widgets/dislike_action.dart';
 import 'package:flutter/material.dart';
 import '../models/song.dart';
 import '../services/app_haptics.dart';
@@ -20,6 +21,7 @@ import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
+import '../services/song_share_link.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/sweet_buttons.dart';
@@ -291,6 +293,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ? null : () => player.upgradeCurrent(song),
                       );
                     }),
+                    if (canDislikeRecording(song))
+                      option(dislikeActionLabel(song), dislikeActionIcon(song)),
                     if (song.isYouTubeMusic) option('Open video', Icons.ondemand_video),
                     option('Add to playlist', Icons.playlist_add),
                     if (song.isYouTubeMusic) option('Start radio', Icons.sensors),
@@ -324,8 +328,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           controller.returnTo(source);
         }
       case 'Like': if (player.isCurrentSong(song)) player.toggleFavorite(song);
+      case 'Don’t recommend this song' || 'Recommend this song again':
+        await toggleDislikeRecording(context, song);
       case 'Share':
-        final text = '${song.title} • ${song.artist}${song.isYouTubeMusic ? " https://music.youtube.com/watch?v=${song.youtubeVideoId}" : ""}';
+        final text = SongShareLink.shareText(song);
         try {
           await playerChannel.invokeMethod<void>('shareTrack', {'text': text});
         } on MissingPluginException {
@@ -1013,21 +1019,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (_, position, __) {
-                      final lines = playerManager.lyrics.syncedLines;
-                      final i = LyricsService.activeLineIndex(lines, position);
-                      return InkWell(onTap: () => _panel(false),
-                        child: Row(children: [
-                          Expanded(child: InlineLyricStatus(
-                            i < 0 ? 'Lyrics' : AppPreferences.instance.hinglishLyrics
-                                ? HinglishLyrics.line(lines[i]).text : lines[i].text,
-                            key: ObjectKey(song),
-                            line: i,
-                            waveActive: isPlaying && !playerManager.isBuffering,
-                          )),
-                          if (playerManager.lyrics.needsCredit)
-                            Flexible(child: LyricsCredit(playerManager.lyrics, compact: true)),
-                          const Icon(Icons.chevron_right, size: 18),
-                        ]));
+                      return InlineLyricPreview(
+                        key: ObjectKey(song),
+                        lyrics: playerManager.lyrics,
+                        position: position,
+                        hinglish: AppPreferences.instance.hinglishLyrics,
+                        onTap: () => _panel(false),
+                      );
                     },
                   ),
                 if (song.isLiveRadio)

@@ -1,13 +1,13 @@
-name: Build and verify Galaxy A32 Preview
+name: Build and verify combined public Preview
 permissions:
   contents: read
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/downloads-continuous-304' ]
+    branches: [ 'verify/combined-public-305' ]
 jobs:
   preview:
-    if: github.ref == 'refs/heads/verify/downloads-continuous-304'
+    if: github.ref == 'refs/heads/verify/combined-public-305'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -22,7 +22,12 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$APP_BASELINE" HEAD
           test -z "${SOULSTREAM_ANDROID_KEYSTORE_PATH:-}"
-          git diff --exit-code "$APP_BASELINE" HEAD -- 'lib/screens/spotify*' 'lib/services/spotify*' 'android/app/src/main/AndroidManifest.xml'
+          git diff --exit-code "$APP_BASELINE" HEAD -- 'lib/screens/spotify*' 'lib/services/spotify*'
+          # Exact already-reviewed native Song Share delta; no other manifest or
+          # MainActivity change may slip into this combined public build.
+          test "$(git hash-object android/app/src/main/AndroidManifest.xml)" = 41ba613357ef2376d646cbd353c976ff412e7310
+          test "$(git hash-object android/app/src/main/kotlin/com/soulstream/app/MainActivity.kt)" = ddcc7cb6b5da8d866b2e0c1d39d7eae75658e29a
+          grep -F "bool.fromEnvironment('SOULSTREAM_TRACK_LINKS_READY')" lib/services/song_share_link.dart
           echo "PREVIEW_VERSION_CODE=$((30000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
@@ -32,6 +37,7 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.47.9'
+      - run: node --test test/song_share_web_test.mjs
       - run: flutter pub get
       - run: dart analyze lib test tool
       - name: Verify deterministic Flutter regressions
@@ -57,7 +63,7 @@ jobs:
           export SOULSTREAM_ANDROID_KEY_ALIAS="$alias"
           export SOULSTREAM_ANDROID_KEY_PASSWORD="$pass"
           flutter build apk --release --build-name="1.0.303-a32.$GITHUB_RUN_NUMBER" \
-            --build-number="$PREVIEW_VERSION_CODE" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true
+            --build-number="$PREVIEW_VERSION_CODE" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true --dart-define=SOULSTREAM_TRACK_LINKS_READY=false
           mkdir -p build/preview
           cp build/app/outputs/flutter-apk/app-release.apk "build/preview/SoulStream-A32-Preview-$GITHUB_RUN_NUMBER.apk"
       - name: Verify APK package, label, version and preview-only signer
@@ -79,15 +85,8 @@ jobs:
           test "$actual" = "$expected_cert"
           test "$actual" != '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
           echo "Verified isolated package $package, build $PREVIEW_VERSION_CODE, runner-only preview signer $actual."
-      - name: Upload signed test APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SoulStream-A32-Preview-APK
-          path: build/preview/*.apk
-          if-no-files-found: error
-          retention-days: 14
-      - name: Install and open Home on Android 13
-        timeout-minutes: 10
+      - name: Install, open Home and test cold/warm link on Android 13
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -145,6 +144,36 @@ jobs:
             exit 1
           fi
           test "$home" = true
+          # Only synthetic IDs; no network or playback required.
+          adb shell svc wifi disable
+          adb shell svc data disable
+          wait_for_shared_song() {
+            for i in {1..8}; do
+              sleep 3
+              if timeout 14 adb shell uiautomator dump /sdcard/share-ui.xml >/dev/null 2>&1; then
+                if adb shell cat /sdcard/share-ui.xml | grep -Fq 'Shared song'; then return 0; fi
+              fi
+            done
+            return 1
+          }
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -a android.intent.action.VIEW -d 'soulstream://song/?v=12345678901' -p "$pkg"
+          wait_for_shared_song
+          adb shell cat /sdcard/share-ui.xml > build/preview-smoke/SharedSongCold.xml
+          adb shell input keyevent KEYCODE_BACK
+          sleep 3
+          adb shell am start -W -a android.intent.action.VIEW -d 'soulstream://song/?v=00000000000' -p "$pkg"
+          wait_for_shared_song
+          adb shell cat /sdcard/share-ui.xml > build/preview-smoke/SharedSongWarm.xml
+          if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $pkg,"; then exit 1; fi
+          echo 'Cold and warm native links opened Shared song; no playback initiated.'
+      - name: Upload signed test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoulStream-A32-Preview-APK
+          path: build/preview/*.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload Android Home smoke evidence
         if: always()
         uses: actions/upload-artifact@v4

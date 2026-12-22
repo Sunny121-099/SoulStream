@@ -6,8 +6,9 @@ import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
 import 'track_download_button.dart';
+import 'dislike_action.dart';
 
-enum _TrackAction { download, favorite, playlist, queue, mix, artist, album }
+enum _TrackAction { download, favorite, dislike, playlist, queue, mix, artist, album }
 
 class TrackActions extends StatelessWidget {
   const TrackActions({super.key, required this.song});
@@ -49,6 +50,8 @@ class TrackActions extends StatelessWidget {
                   ? 'Remove from Favorites'
                   : 'Add to Favorites'),
             ),
+            if (canDislikeRecording(song))
+              PopupMenuItem(value: _TrackAction.dislike, child: Text(dislikeActionLabel(song))),
             const PopupMenuItem(
                 value: _TrackAction.playlist, child: Text('Add to playlist')),
             const PopupMenuItem(
@@ -71,6 +74,8 @@ class TrackActions extends StatelessWidget {
                 downloadTrack(context, song);
               case _TrackAction.favorite:
                 player.toggleFavorite(song);
+              case _TrackAction.dislike:
+                toggleDislikeRecording(context, song);
               case _TrackAction.playlist:
                 showPlaylistPicker(context, player, song);
               case _TrackAction.queue:

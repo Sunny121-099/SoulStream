@@ -6,6 +6,7 @@ import '../screens/catalog_screen.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import 'playlist_picker.dart';
+import 'dislike_action.dart';
 import 'player_cover.dart';
 import 'soulstream_logo.dart';
 import 'sweet_buttons.dart';
@@ -229,6 +230,15 @@ class SongTile extends StatelessWidget {
                   Navigator.pop(context);
                 },
               ),
+              if (canDislikeRecording(song))
+                ListTile(
+                  leading: Icon(dislikeActionIcon(song)),
+                  title: Text(dislikeActionLabel(song)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    toggleDislikeRecording(context, song);
+                  },
+                ),
               if (!song.isLiveRadio)
                 for (final artist in [true, false])
                   if ((artist ? song.artist : song.album).isNotEmpty)
