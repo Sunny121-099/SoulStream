@@ -716,6 +716,20 @@ class SettingsRegistry {
         'upgrade',
       ],
     ),
+    SettingsControlEntry(
+      id: 'about_soulstream',
+      title: 'About SoulStream',
+      subtitle: 'Meet the Developer, source code & app version',
+      category: SettingsCategory.misc,
+      synonyms: <String>[
+        'developer',
+        'creator',
+        'Sunny Das',
+        'GitHub',
+        'report a bug',
+        'privacy',
+      ],
+    ),
   ];
 
   static SettingsControlEntry? byId(String id) {
