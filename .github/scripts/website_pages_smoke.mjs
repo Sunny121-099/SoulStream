@@ -48,25 +48,36 @@ try {
   assert.equal(entry.status(),200);
   assert.ok((await entry.body()).length>100000);
   await page.screenshot({path:'marketing-flutter-player.png'});
-  await page.goto(origin+'/song/?v=Abcd1234EFg&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
-  assert.equal(await page.locator('#title').innerText(),'<script>unsafe</script>');
-  assert.equal(await page.locator('#title script').count(),0);
-  assert.equal(await page.locator('#open').isVisible(),false,'Android open button stays hidden on desktop');
-  assert.equal(await page.locator('#web-player').getAttribute('href'),'../player/?v=Abcd1234EFg');
-  await page.locator('#web-player').click();
-  assert.match(page.url(),/\/player\/\?v=Abcd1234EFg$/);
+  // No intermediate song screen: the OS may intercept a verified App Link;
+  // in a browser without interception the same ID goes straight to Flutter.
+  const id='Abcd1234EFg';
+  await page.goto(origin+'/song/?v='+id+'&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
+  await page.waitForURL(origin+'/player/?v='+id,{timeout:20000});
   await page.waitForSelector('flutter-view',{timeout:60000});
   const semantics=page.locator('flt-semantics-placeholder').first();
   if(await semantics.count()) await semantics.evaluate(el=>el.click());
   await page.waitForFunction(()=>document.body.innerHTML.includes('YouTube video (Abcd1234EFg)'),undefined,{timeout:20000});
+  assert.equal(await page.locator('#title script').count(),0);
   await page.screenshot({path:'marketing-flutter-shared-track.png'});
-  const android=await browser.newPage({viewport:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 12) Chrome/130.0 Mobile'});
-  await android.goto(origin+'/song/?v=Abcd1234EFg');
-  assert.match(await android.locator('#open').getAttribute('href'),/^intent:\/\/song\/\?v=Abcd1234EFg/);
-  await android.close();
-  await page.goto(origin+'/song/?v=Abcd1234EFg&v=Abcd1234EFg');
-  assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
-  assert.equal(await page.locator('#web-player').isVisible(),false);
+  // Mobile and desktop-mode Brave-like UAs have identical direct routing.
+  for(const userAgent of [
+    'Mozilla/5.0 (Linux; Android 14; SM-A325F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 Brave/1.80',
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Brave/1.80'
+  ]){
+    const browserPage=await browser.newPage({viewport:{width:390,height:844},userAgent});
+    for(const route of ['song','test-song']){
+      await browserPage.goto(origin+'/'+route+'/?v='+id+'&redirect=https://example.invalid');
+      await browserPage.waitForURL(origin+'/player/?v='+id,{timeout:20000});
+    }
+    await browserPage.close();
+  }
+  for(const route of ['song','test-song']){
+    await page.goto(origin+'/'+route+'/?v='+id+'&v='+id);
+    assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
+    assert.match(page.url(),new RegExp('/'+route+'/'));
+    await page.goto(origin+'/'+route+'/?v=https://example.invalid');
+    assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
+  }
   console.log('Actual Flutter browser player and shared-song route passed');
   await page.close();
 } finally { await browser.close(); }
