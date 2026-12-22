@@ -4,4 +4,6 @@ analyzer:
     - android/**
     - web/**
     - windows/**
+    # Historical nested stub is not the Flutter app or a build input.
+    - SoulStream/SoulStream/**
 include: package:flutter_lints/flutter.yaml
