@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-const origin='http://127.0.0.1:8080';
+const origin='http://127.0.0.1:8080/SoulStream';
 const browser=await chromium.launch({headless:true});
 try {
   for (const [width,height] of [[1440,900],[390,844],[320,720]]) {
@@ -36,15 +36,16 @@ try {
     await page.close();
   }
   const page=await browser.newPage({viewport:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 12) Chrome/130.0 Mobile'});
-  // Deterministic routing integration, not a substitute for the independent
-  // real Audius search/playback checks. Avoid external media requests.
-  await page.route('https://**/*',route=>route.fulfill({
-    status:200,contentType:'application/json',body:'{"data":[]}'
-  }));
+  // Shared link routing uses the actual Flutter web bundle, not a substitute player.
   await page.goto(origin+'/');
   await page.locator('.secondary-link').click();
   assert.match(page.url(),/\/player\/$/);
-  assert.match(await page.locator('h1').innerText(),/Find something/);
+  await page.waitForSelector('flutter-view',{timeout:60000});
+  assert.match(await page.title(),/SoulStream/);
+  const entry=await page.request.get(origin+'/player/main.dart.js');
+  assert.equal(entry.status(),200);
+  assert.ok((await entry.body()).length>100000);
+  await page.screenshot({path:'marketing-flutter-player.png'});
   await page.goto(origin+'/song/?v=Abcd1234EFg&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
   assert.equal(await page.locator('#title').innerText(),'<script>unsafe</script>');
   assert.equal(await page.locator('#title script').count(),0);
@@ -52,11 +53,14 @@ try {
   assert.equal(await page.locator('#web-player').getAttribute('href'),'../player/?v=Abcd1234EFg');
   await page.locator('#web-player').click();
   assert.match(page.url(),/\/player\/\?v=Abcd1234EFg$/);
-  assert.equal(await page.locator('#videoUrl').inputValue(),'https://www.youtube.com/watch?v=Abcd1234EFg');
-  assert.equal(await page.locator('iframe.yt-frame').getAttribute('src'),'https://www.youtube.com/embed/Abcd1234EFg');
+  await page.waitForSelector('flutter-view',{timeout:60000});
+  const semantics=page.locator('flt-semantics-placeholder').first();
+  if(await semantics.count()) await semantics.evaluate(el=>el.click());
+  await page.waitForFunction(()=>document.body.innerHTML.includes('YouTube video (Abcd1234EFg)'),undefined,{timeout:20000});
+  await page.screenshot({path:'marketing-flutter-shared-track.png'});
   await page.goto(origin+'/song/?v=Abcd1234EFg&v=Abcd1234EFg');
   assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
   assert.equal(await page.locator('#web-player').isVisible(),false);
-  console.log('Browser player and shared-song routes passed (mock provider responses)');
+  console.log('Actual Flutter browser player and shared-song route passed');
   await page.close();
 } finally { await browser.close(); }
