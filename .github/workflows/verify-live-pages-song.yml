@@ -1,0 +1,56 @@
+name: Verify live SoulStream song landing
+on:
+  push:
+    branches: [verify/live-pages-song]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get public Pages routes
+        run: |
+          set -eu
+          for route in '/' '/player/' '/song/?v=dQw4w9WgXcQ' '/song/song.js' '/song/song.css' '/brand-icon.svg'; do
+            curl --fail --silent --show-error --retry 3 --retry-delay 2 --retry-max-time 45 --max-time 12 --location --output /tmp/page --write-out '%{http_code} %{url_effective} %{size_download} bytes\n' "https://sunny121-099.github.io/SoulStream${route}"
+            test -s /tmp/page
+          done
+      - name: Install browser
+        run: |
+          npm install --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Inspect public Android share route
+        run: |
+          cat > verify.cjs <<'JS'
+          const { chromium } = require('playwright');
+          const assert = require('node:assert/strict');
+          (async () => {
+            const browser = await chromium.launch({headless:true});
+            try {
+              const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,userAgent:'Mozilla/5.0 (Linux; Android 13) Chrome/145.0.0.0 Mobile Safari/537.36'});
+              const base = 'https://sunny121-099.github.io/SoulStream/';
+              const id = 'dQw4w9WgXcQ';
+              let errors = [];
+              page.on('pageerror', e => errors.push(e.message));
+              for (let i=0;i<3;i++) {
+                try {
+                  const response = await page.goto(base+'song/?v='+id, {waitUntil:'domcontentloaded',timeout:18000});
+                  assert.equal(response.status(), 200);
+                  await page.locator('#open:visible').waitFor({timeout:8000});
+                  break;
+                } catch(e) { if(i===2)throw e; }
+              }
+              const native = await page.locator('#open').getAttribute('href');
+              assert.ok(native.startsWith('intent://song/?v='+id+'#Intent;scheme=soulstream;package=com.soulstream.app;'));
+              assert.ok(native.includes('S.browser_fallback_url='+encodeURIComponent('https://github.com/Sunny121-099/SoulStream/releases/latest')));
+              assert.equal(await page.locator('#web-player').getAttribute('href'),'../player/?v='+id);
+              assert.equal(await page.locator('#official').getAttribute('href'),'https://music.youtube.com/watch?v='+id);
+              assert.equal(await page.getByRole('link',{name:'Download Android APK'}).getAttribute('href'),'https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk');
+              // Direct verification without playing third-party media.
+              assert.deepEqual(errors, []);
+              console.log('LIVE SHARE VERIFIED: exact ID, Android intent, encoded release fallback, web player, official music and Android APK links');
+            } finally { await browser.close(); }
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node verify.cjs
