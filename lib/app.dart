@@ -92,10 +92,10 @@ class SoulStreamApp extends StatelessWidget {
         child: _PlaybackErrorOverlay(
           child: WeatherAtmosphereOverlay(
             child: kIsWeb
-                ? Center(child: ConstrainedBox(
+                ? ColoredBox(color: Colors.black, child: Center(child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 980),
                     child: child ?? const SizedBox.shrink(),
-                  ))
+                  )))
                 : child ?? const SizedBox.shrink(),
           ),
         ),

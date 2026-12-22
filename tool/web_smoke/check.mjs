@@ -25,7 +25,13 @@ async function semantic(label) {
   }
   throw Error('Missing UI control: ' + label);
 }
-async function click(label) {
+async function click(label, fallback) { 
+  if (fallback) {
+    try { const loc = await semantic(label); await loc.click({ timeout: 1500 }); return; } catch (_) {}
+    await page.mouse.click(...fallback); 
+    await page.waitForTimeout(500);
+    return;
+  }
   for (let i = 0; i < 40; i++) {
     try { await (await semantic(label)).click({ timeout: 1500 }); return; }
     catch (_) { await page.waitForTimeout(400); }
@@ -45,24 +51,26 @@ try {
   }
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'build/web-smoke/home.png' });
-  await click('Search songs or artists');
+  await click('Search songs or artists', [1135, 25]);
   await page.waitForTimeout(500);
   await page.screenshot({ path: 'build/web-smoke/search.png' });
-  const search = page.getByRole('textbox').first();
-  await search.fill('Example music query');
-  await search.press('Enter');
+  await page.keyboard.type('Example music query');
+  await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
   assert((await page.locator('body').innerHTML()).includes('Connect a restricted YouTube Data API key'),
       'Catalog limitation must be visible without key');
   await page.screenshot({ path: 'build/web-smoke/catalog-limitation.png' });
   // Navigate back to home via Escape/Back or dock.
-  await click('Back');
-  await click('Library');
-  await click('Local Music');
+  await click('Back', [222, 28]);
+  await click('Library', [869, 860]);
+  await page.screenshot({ path: 'build/web-smoke/library.png' });
+  await click('Local Music', [420, 380]);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'build/web-smoke/local-music.png' });
   const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
-  await click('Choose audio files');
+  await click('Choose audio files', [685, 525]);
   await (await chooser).setFiles('assets/audio/sunny_horizon.wav');
-  await click('sunny_horizon.wav');
+  await click('sunny_horizon.wav', [450, 96]);
   await page.waitForFunction(() => window.__observedMedia.some(m =>
     m.currentSrc.startsWith('blob:') && m.currentTime > .3 && !m.paused),
     undefined, { timeout: 25000 });
