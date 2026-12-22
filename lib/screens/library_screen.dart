@@ -21,6 +21,7 @@ import '../widgets/song_tile.dart';
 import '../widgets/soul_refresh_stage.dart';
 import '../widgets/soulstream_logo.dart';
 import 'downloads_screen.dart';
+import 'shared_song_screen.dart';
 import 'explore_playlists_screen.dart';
 import 'youtube_music_signin_screen.dart';
 
@@ -271,6 +272,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _openScrobbleDialog();
                 },
               ),
+              if (previewSharedLinkImport)
+                ListTile(
+                  leading: const Icon(Icons.link_rounded, color: Colors.white),
+                  title: const Text('Open shared song link'),
+                  subtitle: const Text('Paste a link to test in this Preview'),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    unawaited(openPreviewSharedSongLink(context));
+                  },
+                ),
               if (widget.onOpenAccountTab != null)
                 ListTile(
                   leading:

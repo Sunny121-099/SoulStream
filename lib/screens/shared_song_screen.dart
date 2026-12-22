@@ -5,6 +5,69 @@ import '../services/player_manager.dart';
 import '../services/song_share_link.dart';
 import '../services/youtube_api_service.dart';
 
+/// The public landing page targets the stable package. A side-by-side
+/// preview can still review that exact link by explicit paste and confirmation.
+const previewSharedLinkImport =
+    bool.fromEnvironment('SOULSTREAM_PREVIEW') && soulStreamShareLinksReady;
+
+Future<void> openPreviewSharedSongLink(BuildContext context) async {
+  if (!previewSharedLinkImport) return;
+  final id = await showDialog<String>(
+    context: context,
+    builder: (_) => const SharedSongLinkDialog(),
+  );
+  if (id == null || !context.mounted) return;
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    MaterialPageRoute<void>(builder: (_) => SharedSongScreen(videoId: id)),
+  );
+}
+
+class SharedSongLinkDialog extends StatefulWidget {
+  const SharedSongLinkDialog({super.key});
+  @override
+  State<SharedSongLinkDialog> createState() => _SharedSongLinkDialogState();
+}
+class _SharedSongLinkDialogState extends State<SharedSongLinkDialog> {
+  final _text = TextEditingController();
+  String? _error;
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _open() {
+    final id = SongShareLink.videoIdFromLink(_text.text.trim());
+    if (id == null) {
+      setState(() => _error = 'Paste one valid SoulStream song link.');
+      return;
+    }
+    Navigator.of(context).pop(id);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Open shared song link'),
+    content: TextField(
+      controller: _text,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      enableSuggestions: false,
+      decoration: InputDecoration(
+        labelText: 'Paste SoulStream link',
+        errorText: _error,
+        helperText: 'Preview only. Playback requires a tap.',
+      ),
+      onSubmitted: (_) => _open(),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel')),
+      FilledButton(onPressed: _open, child: const Text('Open')),
+    ],
+  );
+}
+
 /// An incoming link selects a public catalog ID, not a URL or audio bytes.
 /// Metadata is resolved locally from the existing provider. An explicit tap
 /// is needed to play, so an external sender cannot interrupt current audio.

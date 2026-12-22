@@ -4,10 +4,10 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [ 'verify/combined-public-305' ]
+    branches: [ 'verify/combined-public-share-309' ]
 jobs:
   preview:
-    if: github.ref == 'refs/heads/verify/combined-public-305'
+    if: github.ref == 'refs/heads/verify/combined-public-share-309'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -47,6 +47,8 @@ jobs:
           mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
           test "${#files[@]}" -gt 0
           flutter test --no-pub "${files[@]}"
+      - name: Verify outgoing branded link and Preview import with activation enabled
+        run: flutter test --no-pub --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_TRACK_LINKS_READY=true test/shared_song_screen_test.dart
       - name: Build isolated Preview
         run: |
           set -euo pipefail
@@ -63,7 +65,7 @@ jobs:
           export SOULSTREAM_ANDROID_KEY_ALIAS="$alias"
           export SOULSTREAM_ANDROID_KEY_PASSWORD="$pass"
           flutter build apk --release --build-name="1.0.303-a32.$GITHUB_RUN_NUMBER" \
-            --build-number="$PREVIEW_VERSION_CODE" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true --dart-define=SOULSTREAM_TRACK_LINKS_READY=false
+            --build-number="$PREVIEW_VERSION_CODE" --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_VOLUME_KEYS_PROTOTYPE=true --dart-define=SOULSTREAM_TRACK_LINKS_READY=true
           mkdir -p build/preview
           cp build/app/outputs/flutter-apk/app-release.apk "build/preview/SoulStream-A32-Preview-$GITHUB_RUN_NUMBER.apk"
       - name: Verify APK package, label, version and preview-only signer

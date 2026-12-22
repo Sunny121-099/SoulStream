@@ -2,12 +2,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
 import 'package:soulstream/screens/shared_song_screen.dart';
+import 'package:soulstream/services/song_share_link.dart';
 
 const song = Song(id:'yt_12345678901',title:'Fixture Song',artist:'Fixture Artist',
     album:'',imageUrl:'',audioUrl:'https://music.youtube.com/watch?v=12345678901',
     youtubeVideoId:'12345678901',duration:Duration.zero);
 
 void main() {
+  test('preview activation uses branded outgoing URL only with verified gate', () {
+    const enabled = bool.fromEnvironment('SOULSTREAM_TRACK_LINKS_READY');
+    const preview = bool.fromEnvironment('SOULSTREAM_PREVIEW');
+    expect(previewSharedLinkImport, enabled && preview);
+    final text = SongShareLink.shareText(song);
+    expect(text.contains('https://sunny121-099.github.io/SoulStream/song/?v='), enabled);
+    expect(text.contains('https://music.youtube.com/watch?v='), !enabled);
+  });
+
+  testWidgets('preview link dialog validates exact pasted URL and returns only after explicit Open',
+      (tester) async {
+    String? accepted;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+      builder: (context) => TextButton(onPressed: () async {
+        accepted = await showDialog<String>(context:context,
+          builder: (_) => const SharedSongLinkDialog());
+      }, child: const Text('Open dialog')),
+    ))));
+    await tester.tap(find.text('Open dialog'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'https://example.test/?v=12345678901');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste one valid SoulStream song link.'), findsOneWidget);
+    expect(accepted, isNull);
+    await tester.enterText(find.byType(TextField),
+      'https://sunny121-099.github.io/SoulStream/song/?v=12345678901');
+    expect(accepted, isNull);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(accepted, '12345678901');
+  });
+
   testWidgets('opening shared song never starts playback until explicit tap',
       (tester) async {
     String? requested;
