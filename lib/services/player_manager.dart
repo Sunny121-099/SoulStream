@@ -19,6 +19,7 @@ import 'artwork_palette.dart';
 import 'audio_sources.dart';
 import 'diagnostics.dart';
 import 'download_service.dart';
+import 'download_lyrics_store.dart';
 import 'lyrics_service.dart';
 import 'music_request_order.dart';
 import 'playback_cache.dart';
@@ -2317,6 +2318,17 @@ class PlayerManager extends ChangeNotifier {
       _lyricsService.cancel();
       return;
     }
+    final downloaded = _downloadService.downloadedSongForLyrics(song);
+    final stored = downloaded == null || refresh
+        ? null
+        : await DownloadLyricsStore.instance.read(downloaded);
+    if (request != _lyricsRequest || !identical(_currentSong, song)) return;
+    if (stored != null) {
+      _lyrics = stored;
+      _isLoadingLyrics = false;
+      notifyListeners();
+      return;
+    }
     final fetched = await _lyricsService.fetchLyrics(
       title: song.title,
       artist: song.artist,
@@ -2328,6 +2340,16 @@ class PlayerManager extends ChangeNotifier {
     );
     if (request != _lyricsRequest || !identical(_currentSong, song)) return;
     _lyrics = fetched;
+    if (downloaded != null) {
+      final store = DownloadLyricsStore.instance;
+      bool stillDownloaded() =>
+          _downloadService.downloadedSongForLyrics(song)?.id == downloaded.id;
+      if (fetched.provider == LyricsProvider.lrclib && !fetched.isEmpty) {
+        unawaited(store.save(downloaded, fetched, stillDownloaded: stillDownloaded));
+      } else if (refresh || !fetched.isEmpty) {
+        unawaited(store.prefetch(downloaded, stillDownloaded: stillDownloaded));
+      }
+    }
     _isLoadingLyrics = false;
     notifyListeners();
   }
