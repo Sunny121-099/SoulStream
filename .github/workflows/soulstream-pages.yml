@@ -1,7 +1,7 @@
 name: Verify and publish SoulStream website
 on:
   push:
-    branches: ['website/soulstream-pages']
+    branches: ['website/soulstream-pages', 'verify/astryx-landing']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.ref == 'refs/heads/website/soulstream-pages'
+    if: github.ref == 'refs/heads/website/soulstream-pages' || github.ref == 'refs/heads/verify/astryx-landing'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -21,11 +21,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'Sunny121-099/SoulStream'
-          test "$GITHUB_REF" = 'refs/heads/website/soulstream-pages'
+          [[ "$GITHUB_REF" == 'refs/heads/website/soulstream-pages' || "$GITHUB_REF" == 'refs/heads/verify/astryx-landing' ]]
           test ! -e docs/player/main.dart.js
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Build actual Meta Astryx landing page
+        run: |
+          npm ci --ignore-scripts --prefix website-astryx
+          npm run build --prefix website-astryx
+          cp -a website-astryx/dist/. docs/
       - run: npm install --no-save --ignore-scripts playwright
       - run: npx playwright install --with-deps chromium
       - name: Verify landing, responsive layout and Android shared-song routes

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SoulStream Logo - Obsidian Coral">
+  <defs>
+    <linearGradient id="bg_coral" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#17181C"/>
+      <stop offset="100%" stop-color="#0F1013"/>
+    </linearGradient>
+    <linearGradient id="band_coral" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF7266"/>
+      <stop offset="45%" stop-color="#FF5648"/>
+      <stop offset="100%" stop-color="#CC372B"/>
+    </linearGradient>
+    <linearGradient id="cup_coral" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF7266"/>
+      <stop offset="55%" stop-color="#FF5648"/>
+      <stop offset="100%" stop-color="#CC372B"/>
+    </linearGradient>
+    <linearGradient id="cush_coral" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F24B3E"/>
+      <stop offset="100%" stop-color="#B82F24"/>
+    </linearGradient>
+    <radialGradient id="ghost_coral" cx="46%" cy="30%" r="70%" fx="44%" fy="24%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#F5F4F0"/>
+      <stop offset="100%" stop-color="#E4E2DC"/>
+    </radialGradient>
+    <linearGradient id="wave_coral" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF6E62"/>
+      <stop offset="100%" stop-color="#E64336"/>
+    </linearGradient>
+    <filter id="softShadow_coral" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg_coral)"/>
+  <g filter="url(#softShadow_coral)">
+    <path d="M 134 228 C 134 52, 378 52, 378 228" fill="none" stroke="url(#band_coral)" stroke-width="23" stroke-linecap="round"/>
+    <line x1="128" y1="168" x2="152" y2="177" stroke="#121214" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="384" y1="168" x2="360" y2="177" stroke="#121214" stroke-width="4.5" stroke-linecap="round"/>
+    <rect x="106" y="198" width="22" height="68" rx="11" fill="url(#cup_coral)"/>
+    <rect x="116" y="186" width="26" height="92" rx="13" fill="url(#cup_coral)"/>
+    <rect x="140" y="184" width="18" height="96" rx="9" fill="url(#cush_coral)"/>
+    <line x1="139" y1="190" x2="139" y2="274" stroke="#121214" stroke-width="3" opacity="0.55"/>
+    <rect x="384" y="198" width="22" height="68" rx="11" fill="url(#cup_coral)"/>
+    <rect x="370" y="186" width="26" height="92" rx="13" fill="url(#cup_coral)"/>
+    <rect x="354" y="184" width="18" height="96" rx="9" fill="url(#cush_coral)"/>
+    <line x1="373" y1="190" x2="373" y2="274" stroke="#121214" stroke-width="3" opacity="0.55"/>
+  </g>
+  <g filter="url(#softShadow_coral)">
+    <path d="M 256 138 C 194 138, 162 176, 162 232 C 162 282, 160 316, 148 344 C 143 356, 154 368, 170 366 C 186 364, 196 352, 210 354 C 226 356, 236 372, 256 372 C 276 372, 286 356, 302 354 C 316 352, 326 364, 342 366 C 358 368, 369 356, 364 344 C 352 316, 350 282, 350 232 C 350 176, 318 138, 256 138 Z" fill="url(#ghost_coral)"/>
+    <path d="M 205 224 Q 221 204 237 224" fill="none" stroke="#1A1C20" stroke-width="11.5" stroke-linecap="round"/>
+    <path d="M 275 224 Q 291 204 307 224" fill="none" stroke="#1A1C20" stroke-width="11.5" stroke-linecap="round"/>
+    <path d="M 236 250 Q 256 271 276 250" fill="none" stroke="#1A1C20" stroke-width="11.5" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#softShadow_coral)">
+    <path d="M 184 394 Q 256 432 328 394 Q 256 413 184 394 Z" fill="url(#wave_coral)"/>
+    <path d="M 202 428 Q 256 458 310 428 Q 256 443 202 428 Z" fill="url(#wave_coral)"/>
+  </g>
+</svg>
