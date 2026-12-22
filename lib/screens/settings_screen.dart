@@ -24,6 +24,7 @@ import '../widgets/listening_context_settings.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import 'local_admin_screen.dart';
+import 'about_soulstream_screen.dart';
 import 'soul_ai_activity_screen.dart';
 import 'spotify_account_stub.dart'
     if (dart.library.io) 'spotify_account_screen.dart'
@@ -233,6 +234,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'App icon themes & app updates',
                   onTap: () => _openPage(context, const _MiscSettingsPage()),
                 ),
+                _navTile(
+                  icon: Icons.info_outline_rounded,
+                  title: 'About SoulStream',
+                  subtitle: 'Meet the Developer, source code & app version',
+                  onTap: () => _openPage(context, const AboutSoulStreamScreen()),
+                ),
               ]),
               const SizedBox(height: 28),
               SettingsFooter(name: ytmAuth.listenerName),
@@ -331,6 +338,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _openCategoryForEntry(BuildContext context, SettingsControlEntry entry) {
+    if (entry.id == 'about_soulstream') {
+      _openPage(context, const AboutSoulStreamScreen());
+      return;
+    }
     switch (entry.category) {
       case SettingsCategory.playback:
         _openPage(context, _PlaybackSettingsPage(highlightId: entry.id));
