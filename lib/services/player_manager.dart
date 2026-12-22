@@ -71,6 +71,7 @@ class PlayerManager extends ChangeNotifier {
   final _playbackCache = PlaybackCache.instance;
   Uri? _cachedSource;
   bool _downloadsReady = false;
+  bool _playingDownload = false;
   bool _audioSourcesReady = false;
   AudioQuality? _loadedStreamQuality;
   Duration? _resumePosition;
@@ -1905,6 +1906,7 @@ class PlayerManager extends ChangeNotifier {
     _lastFailedSong = null;
     _isLoadingTrack = true;
     _hasLoadedTrack = false;
+    _playingDownload = false;
     unawaited(syncPlaybackEngine());
     _retryAttempt = retryAttempt;
     if (retryAttempt == 0 && !reuseCurrent) {
@@ -1933,7 +1935,8 @@ class PlayerManager extends ChangeNotifier {
         await _downloadService.ready;
       }
       if (request != _playbackRequest) return;
-      final localOverride = _downloadService.resolveLocalPath(song);
+      final savedDownload = _downloadService.downloadedSongFor(song);
+      var localOverride = savedDownload?.audioUrl;
 
       final mediaItem = MediaItem(
         id: song.id.isNotEmpty ? song.id : song.audioUrl,
@@ -1944,6 +1947,33 @@ class PlayerManager extends ChangeNotifier {
         artUri:
             song.imageUrl.startsWith('http') ? Uri.tryParse(song.imageUrl) : null,
       );
+
+      // A validated catalog entry is opened directly. The native source open
+      // is the validity check; no per-tap network or file existence probe.
+      if (localOverride != null) {
+        final localSource = localOverride.startsWith('/')
+            ? AudioSource.file(localOverride, tag: mediaItem)
+            : AudioSource.uri(Uri.parse(localOverride), tag: mediaItem);
+        try {
+          await _audioPlayer.setAudioSource(localSource, initialPosition: startPosition);
+          if (request != _playbackRequest) return;
+          _playingDownload = true;
+          streamSource = 'Downloaded Offline';
+          final format = savedDownload?.localAudioFormat ?? '';
+          streamCodec = format.isNotEmpty
+              ? format
+              : localOverride.startsWith('/')
+                  ? localOverride.split('.').last.toUpperCase()
+                  : null;
+        } catch (_) {
+          if (request != _playbackRequest) return;
+          // Missing/unreadable files may still be present in metadata. For
+          // online selections retain their normal source fallback, without
+          // deleting or relabeling a user's saved file.
+          if (song.isLocalDevice) rethrow;
+          localOverride = null;
+        }
+      }
 
       final audioSources = AudioSources.instance;
       final needsMusicStream = song.isYouTubeMusic && localOverride == null;
@@ -2046,10 +2076,10 @@ class PlayerManager extends ChangeNotifier {
         if (selected == null) {
           throw StateError('No usable audio stream was available');
         }
-      } else if (cached == null) {
-        final effectiveUrl = localOverride ?? song.audioUrl;
+      } else if (cached == null && localOverride == null) {
+        final effectiveUrl = song.audioUrl;
         final AudioSource source;
-        if (song.isAsset && localOverride == null) {
+        if (song.isAsset) {
           source = AudioSource.asset(effectiveUrl, tag: mediaItem);
         } else if (effectiveUrl.startsWith('/')) {
           source = AudioSource.file(effectiveUrl, tag: mediaItem);
@@ -2058,17 +2088,7 @@ class PlayerManager extends ChangeNotifier {
         }
         await _audioPlayer.setAudioSource(source, initialPosition: startPosition);
         if (request != _playbackRequest) return;
-        if (localOverride != null) {
-          final saved = _downloadService.downloads
-              .where((item) => item.id == song.id)
-              .firstOrNull;
-          streamSource = saved?.displaySource;
-          streamCodec = saved?.localAudioFormat.isNotEmpty == true
-              ? saved!.localAudioFormat
-              : localOverride.startsWith('/')
-                  ? localOverride.split('.').last.toUpperCase()
-                  : null;
-        } else if (variant != null) {
+        if (variant != null) {
           selected = (
             uri: Uri.parse(effectiveUrl),
             source: song.displaySource,
@@ -2176,7 +2196,7 @@ class PlayerManager extends ChangeNotifier {
       _playbackCache.discard(cached);
       _useCachedSource(null);
     }
-    if (!song.isYouTubeMusic || _downloadService.resolveLocalPath(song) != null) {
+    if (!song.isYouTubeMusic || _playingDownload) {
       _reportPlaybackError(song);
       return;
     }
