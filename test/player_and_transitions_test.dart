@@ -1485,6 +1485,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(player.queue.map((track) => track.id),
           [seed.id, queuedSong.id, 'yt_qwertyuiopa']);
+      player.addToQueue(resumedSong);
+      expect(player.queue.map((track) => track.id),
+          [seed.id, queuedSong.id, resumedSong.id, 'yt_qwertyuiopa']);
+      player.removeFromQueue(2);
 
       player.setAutoPlayMix(false);
       await tester.pump();
@@ -1519,6 +1523,29 @@ void main() {
       await player.stopPlayback();
       player.setAutoPlayMix(true);
     });
+  });
+
+  test('Shuffle honors Play next on a manual queue without enabling AutoPlay',
+      () async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    await player.stopPlayback();
+    player.setAutoPlayMix(false);
+    if (!player.isShuffling) player.toggleShuffle();
+    addTearDown(() async {
+      if (player.isShuffling) player.toggleShuffle();
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    });
+    await player.playSong(resumedSong, queue: [resumedSong, queuedSong]);
+    final pin = Song.fromJson({...queuedSong.toJson(), 'id': 'pinned'});
+    player.playNextInQueue(pin);
+    await player.playNext();
+    expect(player.currentSong, same(pin));
+    await player.playNext();
+    expect(player.currentSong, same(queuedSong));
+    expect(player.queue, [resumedSong, pin, queuedSong]);
+    expect(player.autoPlayMix, isFalse);
   });
 
   test('Signed-out Quick Picks seeks retain the player, stream and queue without a scan', () async {

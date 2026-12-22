@@ -100,7 +100,16 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
     final chip = _chipKeys[_mood]?.currentContext;
     if (chip == null) return;
     final scroll = Scrollable.of(chip, axis: Axis.horizontal);
-    scroll.position.ensureVisible(chip.findRenderObject()!, alignment: .5,
+    final tile = chip.findRenderObject();
+    final viewport = scroll.context.findRenderObject();
+    // A driven scroll ignores taps for its duration. A fully visible chip
+    // only needs the selection animation, even on a rapid second tap.
+    if (tile is! RenderBox || !tile.hasSize) return;
+    if (viewport is RenderBox && viewport.hasSize) {
+      final x = tile.localToGlobal(Offset.zero, ancestor: viewport).dx;
+      if (x >= 0 && x + tile.size.width <= viewport.size.width) return;
+    }
+    scroll.position.ensureVisible(tile, alignment: .5,
       duration: _reduced ? Duration.zero : const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic);
   }
@@ -115,6 +124,7 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
   @override
   void didUpdateWidget(HomeRecommendations oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.program != oldWidget.program) _contrast = false;
     if (oldWidget.refreshCount != widget.refreshCount) {
       _cache.clear();
       _weatherCache.clear();
@@ -122,7 +132,6 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
       if (_mood != HomeMood.picks) _cache[_mood] = _load(_mood);
     } else if (widget.program != oldWidget.program) {
       _cache.remove(HomeMood.weather);
-      _contrast = false;
       if (_mood == HomeMood.weather) _cache[_mood] = _load(_mood);
     }
   }
@@ -311,12 +320,11 @@ class HomeRecommendationsState extends State<HomeRecommendations> {
                 ),
               if (covers.length > 1)
                 TextButton.icon(
-              key: ValueKey(isQuickPicks ? 'quick_picks_play_all' : 'mood_picks_play_all'),
-              onPressed: () => widget.onPlay(
-                  covers.first, covers, name, coverOrigin),
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('Play all'),
-            ),
+                  key: ValueKey(isQuickPicks ? 'quick_picks_play_all' : 'mood_picks_play_all'),
+                  onPressed: () => widget.onPlay(covers.first, covers, name, coverOrigin),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Play all'),
+                ),
             ],
           ),
         _CoverPages(

@@ -19,3 +19,22 @@ bool hasNextTrackWarmupHeadroom({
   required bool buffering,
 }) =>
     !buffering && buffered - position >= const Duration(seconds: 10);
+
+/// Preserve the already vetted reserve when the next page stalls. Do not
+/// force a second fetch just to change the order under Data Saver.
+Future<List<T>> radioPage<T>({
+  required Future<List<T>> Function() load,
+  required List<T> reserve,
+  required bool dataSaver,
+  required bool Function() isCurrent,
+}) async {
+  if (!isCurrent()) return const [];
+  if (dataSaver && reserve.isNotEmpty) return reserve;
+  final fresh = await boundedHomePart(
+    Future.sync(load),
+    <T>[],
+    budget: Duration(milliseconds: reserve.isEmpty ? 3600 : 1200),
+  );
+  if (!isCurrent()) return const [];
+  return [...fresh, ...reserve];
+}

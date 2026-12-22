@@ -832,7 +832,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       }
       final changed = !_sameContext(_contextShelf, shelf);
       if (changed == _hasPendingContext &&
-          (!changed || _sameContext(_pendingContext, shelf))) return;
+          (!changed || _sameContext(_pendingContext, shelf))) {
+        return;
+      }
       setState(() {
         _pendingContext = changed ? shelf : null;
         _hasPendingContext = changed;
@@ -902,13 +904,21 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final rotation = rotationOverride ?? _refreshCount;
     // Share radio responses between this refresh and Discover. Do not
     // retain requests across accounts, manual refreshes or privacy changes.
+    final elapsed = Stopwatch()..start();
     final radios = <String, Future<List<YouTubeVideoItem>>>{};
     Future<List<YouTubeVideoItem>> radio(YouTubeVideoItem seed) =>
-        radios.putIfAbsent(seed.videoId, () => boundedHomePart(
-          _catalog.fetchUpNextMix(seed.videoId,
-              fallbackQuery: '${seed.channelTitle} ${seed.title}'),
-          const <YouTubeVideoItem>[], optional: true,
-        ));
+        radios.putIfAbsent(seed.videoId, () {
+          // Weekly discovery shares the initial Home budget. Never stack
+          // another four seconds of optional work on a stalled first page.
+          final remaining = 5000 - elapsed.elapsedMilliseconds;
+          if (remaining < 400) return Future.value(const <YouTubeVideoItem>[]);
+          return boundedHomePart(
+            _catalog.fetchUpNextMix(seed.videoId,
+                fallbackQuery: '${seed.channelTitle} ${seed.title}'),
+            const <YouTubeVideoItem>[],
+            budget: Duration(milliseconds: min(4000, remaining)),
+          );
+        });
     final forgottenQuery = artistSeeds.isNotEmpty
         ? '${artistSeeds.last} classic hits'
         : 'evergreen Bollywood Hindi hits';
@@ -1506,7 +1516,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
     final result = await boundedHomePart(_catalog.searchCatalog(sound.query),
         const YouTubeSearchResult(), budget: const Duration(milliseconds: 2400));
     if (!mounted || session != _seenAccountSession || personalized != _personalized ||
-        epoch != _visibleFeedEpoch) return const [];
+        epoch != _visibleFeedEpoch) {
+      return const [];
+    }
     final songs = _rank([
       result.items,
       matches.map(YouTubeVideoItem.fromSong).toList(),

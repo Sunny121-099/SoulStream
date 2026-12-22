@@ -180,6 +180,34 @@ void main() {
     },
   );
 
+  testWidgets('Radio bounds waits, ignores stale replies and reuses the reserve',
+      (tester) async {
+    final network = Completer<List<int>>();
+    var requests = 0;
+    var current = true;
+    Future<List<int>> page({bool saver = false}) => radioPage(
+      load: () {
+        requests++;
+        return network.future;
+      },
+      reserve: [7, 8],
+      dataSaver: saver,
+      isCurrent: () => current,
+    );
+    expect(await page(saver: true), [7, 8]);
+    expect(requests, 0);
+    final first = page();
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(await first, [7, 8]);
+    final pending = page();
+    current = false;
+    network.complete([9]);
+    await tester.pump();
+    expect(await pending, isEmpty);
+    expect(await page(), isEmpty);
+    expect(requests, 2);
+  });
+
   testWidgets(
     'A hanging shelf yields the local result and ignores late replies',
     (tester) async {

@@ -2238,7 +2238,9 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _appendUpNextMix(int request, Song seed) {
     if (!_extendMix || request != _playbackRequest || !seed.isYouTubeMusic ||
-        (hasUpcomingSongs && !upcomingIsAutoPlay)) return Future.value();
+        (hasUpcomingSongs && !upcomingIsAutoPlay)) {
+      return Future.value();
+    }
     if (_autoPlayLoadingRequest == request) {
       return _autoPlayPending ?? Future.value();
     }
@@ -2247,7 +2249,9 @@ class PlayerManager extends ChangeNotifier {
     final pending =
         _fetchAndAppendUpNext(request, generation, seed).whenComplete(() {
       if (_autoPlayLoadingRequest != request ||
-          generation != _autoPlayGeneration) return;
+          generation != _autoPlayGeneration) {
+        return;
+      }
       _autoPlayLoadingRequest = null;
       _autoPlayPending = null;
       if (request == _playbackRequest) notifyListeners();
@@ -2282,16 +2286,13 @@ class PlayerManager extends ChangeNotifier {
     final picks = await RecommendationFilter.autoPlayCandidates(
       seed: seed,
       keepRadioOrder: true,
-      mix: () async {
-        if (_dataSaverMode && reserve.isNotEmpty) return reserve;
-        final fresh = await boundedHomePart(
-            autoPlayMixLoaderForTesting?.call(radio) ??
-                _youtube.fetchUpNextMix(radio.youtubeVideoId),
-            const <YouTubeVideoItem>[],
-            budget: const Duration(milliseconds: 3600));
-        if (!current()) return const [];
-        return [...fresh, ...reserve];
-      },
+      mix: () => radioPage(
+        load: () => autoPlayMixLoaderForTesting?.call(radio) ??
+            _youtube.fetchUpNextMix(radio.youtubeVideoId),
+        reserve: reserve,
+        dataSaver: _dataSaverMode,
+        isCurrent: current,
+      ),
       fallback: () async {
         if (!current() || artist.isEmpty || artist == 'YouTube Music') {
           return const [];
@@ -2560,7 +2561,9 @@ class PlayerManager extends ChangeNotifier {
   void _rememberTransition({required bool manualNext}) {
     final song = _currentSong;
     if (song == null || !_personalizedRecommendations || !_extendMix ||
-        !song.isYouTubeMusic || !_hasLoadedTrack || _sought) return;
+        !song.isYouTubeMusic || !_hasLoadedTrack || _sought) {
+      return;
+    }
     final skipped = _discovery.leave(song,
         automatic: _autoPlayTracks.contains(song),
         manualNext: manualNext,
