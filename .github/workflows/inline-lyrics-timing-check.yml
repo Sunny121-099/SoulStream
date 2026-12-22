@@ -1,0 +1,29 @@
+name: Verify inline lyric timing (isolated)
+permissions:
+  contents: read
+on:
+  push:
+    branches: ['verify/inline-lyrics-timing-305']
+  workflow_dispatch:
+jobs:
+  tests:
+    if: github.ref == 'refs/heads/verify/inline-lyrics-timing-305'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: dart analyze lib test tool
+      - name: Focused lyric timing and attribution regressions
+        run: flutter test --no-pub --fail-fast test/full_player_status_text_test.dart test/player_lyrics_style_test.dart
+      - name: Full deterministic tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
+          test "${#files[@]}" -gt 0
+          flutter test --no-pub "${files[@]}"

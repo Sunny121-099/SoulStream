@@ -1013,21 +1013,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (_, position, __) {
-                      final lines = playerManager.lyrics.syncedLines;
-                      final i = LyricsService.activeLineIndex(lines, position);
-                      return InkWell(onTap: () => _panel(false),
-                        child: Row(children: [
-                          Expanded(child: InlineLyricStatus(
-                            i < 0 ? 'Lyrics' : AppPreferences.instance.hinglishLyrics
-                                ? HinglishLyrics.line(lines[i]).text : lines[i].text,
-                            key: ObjectKey(song),
-                            line: i,
-                            waveActive: isPlaying && !playerManager.isBuffering,
-                          )),
-                          if (playerManager.lyrics.needsCredit)
-                            Flexible(child: LyricsCredit(playerManager.lyrics, compact: true)),
-                          const Icon(Icons.chevron_right, size: 18),
-                        ]));
+                      return InlineLyricPreview(
+                        key: ObjectKey(song),
+                        lyrics: playerManager.lyrics,
+                        position: position,
+                        hinglish: AppPreferences.instance.hinglishLyrics,
+                        onTap: () => _panel(false),
+                      );
                     },
                   ),
                 if (song.isLiveRadio)
