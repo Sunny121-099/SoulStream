@@ -1,0 +1,51 @@
+name: Verify and publish SoulStream website
+on:
+  push:
+    branches: ['website/soulstream-pages']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/website/soulstream-pages'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify website responsive layout and routes
+        run: |
+          python3 -m http.server 8080 --directory docs &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..20}; do curl --fail --silent http://127.0.0.1:8080/ > /dev/null && break || sleep 1; done
+          node .github/scripts/website_pages_smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: marketing-visual-evidence
+          path: marketing-*.png
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+  deploy:
+    if: github.ref == 'refs/heads/website/soulstream-pages'
+    needs: verify
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Deploy verified static website only
+        id: deployment
+        uses: actions/deploy-pages@v4

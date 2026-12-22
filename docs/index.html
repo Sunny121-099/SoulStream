@@ -1,142 +1,159 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SoulStream — Weather-Adaptive Music Companion</title>
-  <meta name="description" content="SoulStream plays music tailored to your live weather, time of day, and mood — with an offline ambient pack built in." />
-  <link rel="icon" type="image/svg+xml" href="soulstream_logo.svg" />
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoulStream — Music in tune with your day | Android music app</title>
+  <meta name="description" content="Discover SoulStream for Android: personal music recommendations, weather-aware discovery, a fluid player, synced lyrics and offline downloads. Get the official APK or try the web player.">
+  <meta name="theme-color" content="#101114">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://sunny121-099.github.io/SoulStream/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SoulStream">
+  <meta property="og:title" content="SoulStream — Music in tune with your day">
+  <meta property="og:description" content="Music discovery shaped around you. Get SoulStream for Android.">
+  <meta property="og:url" content="https://sunny121-099.github.io/SoulStream/">
+  <meta property="og:image" content="https://sunny121-099.github.io/SoulStream/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SoulStream — Music in tune with your day">
+  <meta name="twitter:description" content="Discover music that fits your taste, time and mood.">
+  <meta name="twitter:image" content="https://sunny121-099.github.io/SoulStream/social-preview.png">
+  <link rel="icon" type="image/svg+xml" href="brand-icon.svg">
+  <link rel="stylesheet" href="marketing.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"SoulStream","applicationCategory":"MultimediaApplication","operatingSystem":"Android","softwareVersion":"1.0.302","url":"https://sunny121-099.github.io/SoulStream/","downloadUrl":"https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk","image":"https://sunny121-099.github.io/SoulStream/social-preview.png","description":"Independent Android music discovery and playback app by Sunny Das.","author":{"@type":"Person","name":"Sunny Das"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+  <script src="marketing.js" defer></script>
 </head>
-<body data-weather="thunderstorm">
-  <div class="ambient-glow" aria-hidden="true"></div>
-
-  <header class="navbar">
-    <a class="brand" href="#top">
-      <img class="brand-logo" src="soulstream_logo.svg" alt="SoulStream logo" width="34" height="34" />
-      <span class="brand-name">SoulStream</span>
-    </a>
-    <nav class="nav-links">
-      <a href="#engine">Mood Engine</a>
-      <a href="#features">Features</a>
-      <a href="#download">Download</a>
-      <a class="nav-cta" href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">GitHub</a>
-    </nav>
+<body>
+  <a class="skip-link" href="#top">Skip to content</a>
+  <header class="site-header">
+    <div class="nav shell">
+      <a class="brand" href="#top" aria-label="SoulStream home">
+        <img src="brand-icon.svg" alt="" width="47" height="47"><span>SoulStream<span class="brand-dot">.</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#features">Features</a><a href="#engine">Experience</a><a href="#faq">FAQ</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-web" href="player/">Web player <span aria-hidden="true">↗</span></a>
+        <a class="download-link small" href="https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk">Download <span class="nav-android">for Android</span><span aria-hidden="true">↓</span></a>
+      </div>
+    </div>
   </header>
 
   <main id="top">
-    <section class="hero">
+    <section class="hero shell" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <span class="badge">Weather + Time-of-Day Music App</span>
-        <h1>Soundtracks that breathe with the <span class="accent-text">sky outside</span>.</h1>
-        <p class="subtitle">
-          SoulStream detects your local weather and time of day to curate music that matches the moment—from sunlit morning pop to late-night rainy lo-fi, complete with a built-in Offline Vibe Pack.
-        </p>
+        <div class="eyebrow"><span class="live-dot"></span> MADE FOR MUSIC LOVERS · ANDROID</div>
+        <h1 id="hero-title">Music in tune<br>with <em>your day.</em></h1>
+        <p class="hero-description">Find what moves you. SoulStream blends personal discovery, immersive playback and optional weather-inspired moods into one listening experience.</p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/Sunny121-099/SoulStream/releases/latest" target="_blank" rel="noopener">
-            Download Android APK
-          </a>
-          <button class="btn btn-secondary" id="liveWeatherBtn" type="button">
-            Detect My Live Weather
-          </button>
+          <a class="download-link hero-download" href="https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk"><span>Download for Android<small>Official APK · v1.0.302</small></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+          <a class="secondary-link" href="player/"><span class="play-marker" aria-hidden="true">▷</span> Try web player</a>
         </div>
-        <p class="status-note" id="weatherStatusNote">Select any weather card or try live detection to preview the mood player.</p>
+        <a class="release-meta" href="https://github.com/Sunny121-099/SoulStream/releases/tag/v1.0.302">71.8 MB <span aria-hidden="true">·</span> View release notes &amp; checksums <span aria-hidden="true">↗</span></a>
       </div>
-
-      <div class="phone-preview" aria-label="Interactive SoulStream app preview">
-        <div class="phone-header">
-          <span id="previewGreeting">Late Night Vibes</span>
-          <span class="usage-pill">Today 14m</span>
-        </div>
-
-        <div class="weather-card" id="previewWeatherCard">
-          <div class="weather-card-top">
-            <div>
-              <div class="city-row">📍 <span id="previewCity">Silchar</span></div>
-              <div class="temp-row" id="previewTemp">22.0°C • Thunderstorm</div>
-            </div>
-            <span class="weather-emoji" id="previewEmoji">⛈️</span>
+      <div class="hero-art" aria-label="Illustrative SoulStream interface">
+        <div class="orb orb-one" aria-hidden="true"></div><div class="orb orb-two" aria-hidden="true"></div>
+        <div class="hero-ring" aria-hidden="true"></div>
+        <div class="floating-card now-card" aria-hidden="true"><span class="floating-icon">▂▅▇▃</span><span><b>Your queue, your flow</b><small>Discover what comes next</small></span></div>
+        <div class="phone" aria-hidden="true">
+          <div class="phone-top"><span>9:41</span><span>●●● ▰</span></div>
+          <div class="phone-head"><img src="brand-icon.svg" width="28" height="28" alt=""><strong>SoulStream</strong><span>⌕</span></div>
+          <div class="phone-sky">
+            <svg viewBox="0 0 340 220" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+              <defs><linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#544071"/><stop offset=".55" stop-color="#f49d8b"/><stop offset="1" stop-color="#f9ce9f"/></linearGradient><linearGradient id="water" x2="0" y2="1"><stop stop-color="#93759d"/><stop offset="1" stop-color="#202b44"/></linearGradient></defs>
+              <rect width="340" height="220" fill="url(#dawn)"/><circle class="scene-sun" cx="236" cy="66" r="34" fill="#ffe8a8" opacity=".94"/>
+              <g class="scene-cloud" fill="#ffe5e6" opacity=".48"><ellipse cx="42" cy="41" rx="52" ry="5"/><ellipse cx="95" cy="34" rx="61" ry="6"/></g>
+              <path d="M0 113 39 68 68 92 112 42 168 105 217 70 244 99 288 64 340 108V147H0Z" fill="#584b70"/>
+              <path d="M0 115 49 93 90 124 138 84 197 121 249 98 287 129 340 95V152H0Z" fill="#354963"/>
+              <path d="M0 137 Q75 119 150 144T340 130V220H0Z" fill="url(#water)"/>
+              <path d="M201 147h72m-84 13h89m-71 10h56m-79 11h95m-65 10h50" stroke="#efc6b7" stroke-width="3" stroke-linecap="round" opacity=".34"/>
+              <path d="M0 202 Q84 169 150 205L234 220H0Z" fill="#172e33"/><path d="M340 188q-41-19-105 32h105Z" fill="#182f33"/>
+            </svg>
+            <div class="phone-sky-label"><small>THE GOLDEN HOUR</small><b>Good evening.</b><span>Take it easy tonight</span></div>
           </div>
-          <span class="mood-pill" id="previewMoodPill">Mood: Late Night • Electric Energy</span>
-        </div>
-
-        <div class="chip-row" id="moodChips">
-          <button class="chip active" data-weather="thunderstorm" type="button">⛈️ Storm</button>
-          <button class="chip" data-weather="sunny" type="button">☀️ Sunny</button>
-          <button class="chip" data-weather="rainy" type="button">🌧️ Rainy</button>
-          <button class="chip" data-weather="cloudy" type="button">☁️ Cloudy</button>
-          <button class="chip" data-weather="fog" type="button">🌫️ Lo-Fi</button>
-          <button class="chip" data-weather="snow" type="button">❄️ Cozy</button>
-        </div>
-
-        <div class="track-list" id="previewTrackList"></div>
-
-        <div class="mini-player" id="miniPlayer">
-          <div class="mini-player-main">
-            <div class="mini-art" id="miniArt">🎵</div>
-            <div class="mini-meta">
-              <strong id="miniTitle">Electric Storm</strong>
-              <span id="miniArtist">SoulStream Wave • Web Preview</span>
-            </div>
-            <button class="play-btn" id="playPauseBtn" type="button" aria-label="Play or pause preview">▶</button>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="progressFill"></div>
+          <div class="phone-content"><div class="phone-title">Quick Picks <small>Play all ▷</small></div>
+            <div class="phone-art-grid"><span class="album a1"></span><span class="album a2"></span><span class="album a3"></span><span class="album a4"></span><span class="album a5"></span><span class="album a6"></span></div>
+            <div class="phone-mini"><span class="mini-cover"></span><span><b>Rainy Window</b><small>Offline Vibe Pack</small></span><b>▶</b></div>
+            <div class="phone-navigation"><b>⌂</b><span>✧</span><span>◉</span><span>▤</span><span>⚙</span></div>
           </div>
         </div>
+        <div class="floating-card lyric-card" aria-hidden="true"><span class="lyric-bar"></span><div><b>Words that move.</b><small>Synced lyrics when available</small></div></div>
+        <span class="illustration-label">Interface illustration</span>
       </div>
     </section>
 
-    <section class="section" id="engine">
-      <div class="section-head">
-        <h2>Weather-to-Mood Engine</h2>
-        <p>Click any atmosphere below to shift the site theme and audition its ambient soundtrack.</p>
-      </div>
-      <div class="mood-grid" id="moodGrid"></div>
-    </section>
+    <div class="value-strip shell" aria-label="Highlights">
+      <span><b aria-hidden="true">✧</b> Personal discovery</span><span><b aria-hidden="true">◉</b> Context-aware moods</span><span><b aria-hidden="true">≈</b> Synced lyrics</span><span><b aria-hidden="true">↓</b> Listen offline</span>
+    </div>
 
-    <section class="section" id="features">
-      <div class="section-head">
-        <h2>Built for Real-World Listening</h2>
-        <p>Designed in Flutter with zero paid API keys required.</p>
-      </div>
+    <section class="section shell" id="features" aria-labelledby="feature-title">
+      <div class="section-intro"><div class="eyebrow">THE LISTENING EXPERIENCE</div><h2 id="feature-title">More than a playlist.<br><em>Your own rhythm.</em></h2><p>Thoughtful features for the way you discover, play and keep music.</p></div>
       <div class="features-grid">
-        <article class="feature-card">
-          <h3>🌦️ Open-Meteo + Time Context</h3>
-          <p>Combines WMO weather codes with morning, afternoon, evening, and late-night periods to refine mood queries automatically.</p>
-        </article>
-        <article class="feature-card">
-          <h3>⚡ Built-In Offline Vibe Pack</h3>
-          <p>Includes 6 bundled ambient mood tracks so SoulStream plays immediately out of the box even with no internet or external API keys.</p>
-        </article>
-        <article class="feature-card">
-          <h3>❤️ Persistent Favorites &amp; Queue</h3>
-          <p>Bookmark songs across sessions via SharedPreferences, control queue navigation, and loop your favorite tracks.</p>
-        </article>
-        <article class="feature-card">
-          <h3>⏱️ Daily Listening Timer</h3>
-          <p>Tracks your active daily listening minutes right on the Discover header without needing an account or cloud backend.</p>
-        </article>
+        <article class="feature wide feature-discover"><div class="feature-copy"><span class="tile-index">01 / DISCOVER</span><h3>Find another favourite.</h3><p>Quick Picks, personalised shelves, live search and regional mixes put more music within reach. AutoPlay can extend your queue around the track you started.</p></div><div class="record-display" aria-hidden="true"><span class="record-card r1"></span><span class="record-card r2"></span><span class="record-card r3"></span></div></article>
+        <article class="feature feature-play"><div class="feature-copy"><span class="tile-index">02 / PLAY</span><h3>Feel every beat.</h3><p>Full-screen artwork, floating mini-player, background playback, queue controls, crossfade and sleep timer.</p></div><div class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+        <article class="feature feature-words"><div class="feature-copy"><span class="tile-index">03 / LYRICS</span><h3>Sing the moment.</h3><p>Timed lyrics, highlighting and presentation styles when lyric sources provide a match.</p></div><div class="sample-lyrics" aria-hidden="true"><span>Every little moment</span><strong>Feels like another song.</strong><span>Let the music carry on.</span><small>Illustrative lyric treatment</small></div></article>
+        <article class="feature wide feature-download"><div class="feature-copy"><span class="tile-index">04 / OFFLINE</span><h3>Take music with you.</h3><p>Save eligible audio for offline playback, browse Library and local music, build playlists and keep favourites. Availability depends on your sources.</p></div><div class="save-visual" aria-hidden="true"><div class="save-ring">↓</div><span>Ready to listen offline</span><div class="save-lines"><i></i><i></i></div></div></article>
+        <article class="feature feature-quality"><div class="feature-copy"><span class="tile-index">05 / SOUND</span><h3>Make it yours.</h3><p>Adjust streaming quality, Data Saver, equalizer and playback controls. Available audio formats depend on the source and device.</p></div><div class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+        <article class="feature feature-style"><div class="feature-copy"><span class="tile-index">06 / APPEARANCE</span><h3>Designed to feel alive.</h3><p>Glass-inspired controls, optional animation, artwork-driven colour, haptics and customizable appearance.</p></div><div class="style-icons" aria-hidden="true"><span>✦</span><span>◉</span><img src="brand-icon.svg" width="64" height="64" alt=""></div></article>
       </div>
     </section>
 
-    <section class="section download-banner" id="download">
-      <div>
-        <h2>Ready to try SoulStream on Android?</h2>
-        <p>Automated GitHub Actions builds publish the latest APK directly to GitHub Releases on every push to <code>main</code>.</p>
+    <section class="section shell" id="engine" aria-labelledby="engine-title">
+      <div class="experience">
+        <div class="experience-copy">
+          <div class="eyebrow">OPTIONAL WEATHER &amp; TIME CONTEXT</div>
+          <h2 id="engine-title">A soundtrack for<br>the <em>sky outside.</em></h2>
+          <p>Sunrise, a rainy afternoon or a quiet night: the mood can change with your day. The music you enjoy stays at the heart of discovery.</p>
+          <p class="subnote">Select an example mood. This website does not need your location.</p>
+          <div class="scene-controls" role="group" aria-label="Preview atmosphere">
+            <button type="button" data-scene="sunset" aria-pressed="true">Golden hour</button>
+            <button type="button" data-scene="rain" aria-pressed="false">Rainy day</button>
+            <button type="button" data-scene="night" aria-pressed="false">Late night</button>
+          </div>
+          <p class="scene-status" id="scene-status" role="status">Golden hour · Warm, mellow mood</p>
+          <a class="text-link" href="weather-demo.html">Try the interactive weather demo <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="landscape sunset" id="landscape" aria-hidden="true">
+          <div class="landscape-sun"></div><div class="landscape-cloud c1"></div><div class="landscape-cloud c2"></div>
+          <div class="mountain m1"></div><div class="mountain m2"></div><div class="mountain m3"></div><div class="lake"></div>
+          <div class="shore"></div><div class="rain"></div><div class="stars"></div><div class="scene-mascot"><img src="brand-icon.svg" alt="" width="78" height="78"></div>
+          <div class="landscape-tag"><span>SOULSTREAM</span><b id="scene-label">Golden Hour</b></div>
+        </div>
       </div>
-      <div class="download-actions">
-        <a class="btn btn-primary" href="https://github.com/Sunny121-099/SoulStream/releases/latest" target="_blank" rel="noopener">Get Latest APK</a>
-        <a class="btn btn-secondary" href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">View Source</a>
+    </section>
+
+    <section class="section shell" id="download" aria-labelledby="download-title">
+      <div class="download-panel">
+        <img src="brand-icon.svg" alt="" width="106" height="106" loading="lazy">
+        <div><div class="eyebrow">YOUR MUSIC STARTS HERE</div><h2 id="download-title">Make room for music.</h2><p>Get the current official Android release, directly from GitHub.</p></div>
+        <div class="download-panel-actions"><a class="download-link" href="https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk">Download for Android <span aria-hidden="true">↓</span></a><a class="text-link" href="https://github.com/Sunny121-099/SoulStream/releases/latest">Latest release page <span aria-hidden="true">↗</span></a></div>
+      </div>
+      <div class="install-guide">
+        <article><b>01.</b><h3>Get the official APK</h3><p>Use the download above; GitHub provides the release and its checksum.</p></article>
+        <article><b>02.</b><h3>Install on Android</h3><p>Open the downloaded file. If prompted, allow installation from your trusted browser or file manager.</p></article>
+        <article><b>03.</b><h3>Start listening</h3><p>Open SoulStream, explore Home and choose a track. Some sources require setup or an internet connection.</p></article>
+      </div>
+    </section>
+
+    <section class="section shell faq" id="faq" aria-labelledby="faq-title">
+      <div class="section-intro"><div class="eyebrow">GOOD TO KNOW</div><h2 id="faq-title">Questions?</h2><p>Everything you need to get started.</p></div>
+      <div class="faq-list">
+        <details><summary>Where do I download SoulStream?</summary><p>The official Android APK is available from <a href="https://github.com/Sunny121-099/SoulStream/releases/latest">GitHub Releases</a>. The current listed stable version is 1.0.302.</p></details>
+        <details><summary>Can I try SoulStream in my browser?</summary><p>Yes. The <a href="player/">web player</a> searches the public Audius catalog, plays local audio files and opens pasted YouTube links using the official embedded player. Its catalog and features differ from the Android app.</p></details>
+        <details><summary>Can I listen without internet?</summary><p>Use downloaded eligible tracks and local music in Library. Discovery and online streams require an internet connection.</p></details>
+        <details><summary>Will every song play in lossless or show lyrics?</summary><p>No. Available source quality and lyrics vary by track, connection and configured services. SoulStream provides controls and displays available information.</p></details>
+        <details><summary>Who makes SoulStream?</summary><p>SoulStream is an independent music app developed by Sunny Das. It is not affiliated with or endorsed by YouTube, Google or Spotify. <a href="https://github.com/Sunny121-099/SoulStream">View source and report issues on GitHub.</a></p></details>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <span>SoulStream • MIT License</span>
-    <a href="https://github.com/Sunny121-099/SoulStream" target="_blank" rel="noopener">github.com/Sunny121-099/SoulStream</a>
+  <footer class="site-footer shell">
+    <div class="footer-top"><a class="brand" href="#top"><img src="brand-icon.svg" alt="" width="42" height="42"><span>SoulStream<span class="brand-dot">.</span></span></a><span>Built by Sunny Das</span></div>
+    <nav aria-label="Footer navigation"><a href="#features">Features</a><a href="player/">Web player</a><a href="weather-demo.html">Weather demo</a><a href="https://github.com/Sunny121-099/SoulStream/releases">Releases</a><a href="https://github.com/Sunny121-099/SoulStream">GitHub ↗</a></nav>
+    <p>Independent music app · Android availability · Feature illustrations are not screenshots.</p>
   </footer>
-
-  <script src="app.js"></script>
 </body>
 </html>
