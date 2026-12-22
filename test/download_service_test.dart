@@ -127,6 +127,20 @@ void main() {
       expect(saved.sourceName, 'TIDAL');
       expect(saved.title, song.title);
       expect(downloads.resolveLocalPath(song), saved.audioUrl);
+      // Original video identity, not app-specific row ID or fuzzy metadata.
+      final alias = Song.fromJson({
+        ...song.toJson(), 'id': 'another-home-row',
+      });
+      expect(downloads.resolveLocalPath(alias), saved.audioUrl);
+      expect(downloads.isDownloaded(alias), isTrue);
+      expect(saved.isYouTube, isFalse);
+      expect(saved.downloadVideoId, song.youtubeVideoId);
+      final differentRecording = Song.fromJson({
+        ...alias.toJson(),
+        'youtubeVideoId': '12345678902',
+        'audioUrl': 'https://music.youtube.com/watch?v=12345678902',
+      });
+      expect(downloads.resolveLocalPath(differentRecording), isNull);
       expect(await File(saved.audioUrl).readAsBytes(), validAudio);
       expect(dir.listSync().length, 1);
       expect(downloads.active, isEmpty);
