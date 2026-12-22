@@ -13,7 +13,8 @@ try {
     assert.equal(await page.locator('h1').count(),1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'horizontal overflow');
     assert.ok(await page.locator('[data-astryx-theme]').count()>0,'actual Astryx theme');
-    const hero=page.locator('.hero-download');
+    const hero=page.locator('.hero .hero-download');
+    for (const cta of await page.locator('.download-link').all()) assert.match(await cta.getAttribute('href'),/releases\/download\/v1\.0\.302\/app-release\.apk$/);
     const sticky=page.locator('.download-link.small');
     assert.ok(await hero.isVisible());
     const initial=await hero.boundingBox();
