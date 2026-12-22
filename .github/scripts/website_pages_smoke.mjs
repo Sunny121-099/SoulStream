@@ -35,7 +35,9 @@ try {
     console.log(width+'px layout + controls + Android CTAs passed');
     await page.close();
   }
-  const page=await browser.newPage({viewport:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 12) Chrome/130.0 Mobile'});
+  const page=await browser.newPage({viewport:{width:1366,height:900}});
+  page.on('pageerror', e=>console.log('Flutter browser page error:', String(e)));
+  page.on('requestfailed', r=>console.log('Browser request failed:', new URL(r.url()).hostname, r.failure()?.errorText));
   // Shared link routing uses the actual Flutter web bundle, not a substitute player.
   await page.goto(origin+'/');
   await page.locator('.secondary-link').click();
@@ -49,7 +51,7 @@ try {
   await page.goto(origin+'/song/?v=Abcd1234EFg&title=%3Cscript%3Eunsafe%3C%2Fscript%3E&artist=Example');
   assert.equal(await page.locator('#title').innerText(),'<script>unsafe</script>');
   assert.equal(await page.locator('#title script').count(),0);
-  assert.match(await page.locator('#open').getAttribute('href'),/^intent:\/\/song\/\?v=Abcd1234EFg/);
+  assert.match(await page.locator('#open').getAttribute('href'),/^(?:intent:\/\/song\/|soulstream:\/\/song)\?v=Abcd1234EFg/);
   assert.equal(await page.locator('#web-player').getAttribute('href'),'../player/?v=Abcd1234EFg');
   await page.locator('#web-player').click();
   assert.match(page.url(),/\/player\/\?v=Abcd1234EFg$/);
@@ -58,6 +60,10 @@ try {
   if(await semantics.count()) await semantics.evaluate(el=>el.click());
   await page.waitForFunction(()=>document.body.innerHTML.includes('YouTube video (Abcd1234EFg)'),undefined,{timeout:20000});
   await page.screenshot({path:'marketing-flutter-shared-track.png'});
+  const android=await browser.newPage({viewport:{width:390,height:844},userAgent:'Mozilla/5.0 (Linux; Android 12) Chrome/130.0 Mobile'});
+  await android.goto(origin+'/song/?v=Abcd1234EFg');
+  assert.match(await android.locator('#open').getAttribute('href'),/^intent:\/\/song\/\?v=Abcd1234EFg/);
+  await android.close();
   await page.goto(origin+'/song/?v=Abcd1234EFg&v=Abcd1234EFg');
   assert.match(await page.locator('#message').innerText(),/invalid or incomplete/);
   assert.equal(await page.locator('#web-player').isVisible(),false);
