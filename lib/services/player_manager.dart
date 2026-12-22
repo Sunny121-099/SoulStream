@@ -2316,6 +2316,10 @@ class PlayerManager extends ChangeNotifier {
     Diagnostics.record(DiagnosticEvent.playback);
     _isLoadingTrack = false;
     _hasLoadedTrack = false;
+    _readySeekVariant = null;
+    _localSeekable = false;
+    _buffered.value = Duration.zero;
+    if (_cachedSource == null) _playbackCache.keepInUse(null);
     _lastFailedSong = song;
     _playbackError = ErrorHumor.nextPlaybackLine(song.title);
     notifyListeners();
@@ -2471,7 +2475,7 @@ class PlayerManager extends ChangeNotifier {
     if (_duration > Duration.zero && position > _duration) position = _duration;
     if (_hasLoadedTrack) {
       final readyVariant = _readySeekVariant;
-      if (readyVariant != null && _playbackCache.limitMb > 0) {
+      if (readyVariant != null && _playbackCache.limitMb > 0 && !lossless.active) {
         // Switch on an explicit seek, not during uninterrupted playback.
         await _playSong(_currentSong!, queue: _queue, startAt: position,
             reuseCurrent: true, startPlaying: _playWhenReady,
