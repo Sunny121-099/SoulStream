@@ -17,6 +17,8 @@ import '../services/diagnostics.dart';
 import '../services/download_service.dart';
 import '../services/home_recommendations.dart';
 import '../services/home_feed_session.dart';
+import '../services/seasonal_discovery.dart';
+import '../services/seasonal_experience.dart';
 import '../services/weak_network_budget.dart';
 import '../services/listening_context.dart';
 import '../services/recommendation_copy.dart';
@@ -29,6 +31,7 @@ import '../services/session_discovery.dart' as discovery;
 import '../widgets/design_effects.dart';
 import '../widgets/cloudy_night.dart' show LakeSkyContinuation, lakeSceneSkyColors;
 import '../widgets/home_recommendations.dart';
+import '../widgets/seasonal_special_shelf.dart';
 import '../widgets/home_lake_backdrop.dart';
 import '../widgets/music_shelves.dart';
 import '../widgets/samsung_weather_canvas.dart';
@@ -1423,6 +1426,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
                                 context, song: song, playerManager: _player, anchor: anchor,
                               ),
                             )),
+                          section(_seasonalSpecialShelf()),
                           if (shelves != null && _hasMusic(shelves) &&
                               (!AppPreferences.instance.hideFindYourMood || !AppPreferences.instance.hideRecents))
                             MusicShelves(tracks: _quickPicks(shelves),
@@ -1495,6 +1499,75 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       ),
     );
   }
+
+  /// Seasonal discovery is additive and deliberately lazy. The seasonal chip
+  /// is below Quick Picks; no Home fetch or recommendation state depends on it.
+  Widget _seasonalSpecialShelf() => ListenableBuilder(
+    listenable: SeasonalExperienceClock.instance,
+    builder: (context, _) {
+      final prefs = AppPreferences.instance;
+      if (!prefs.seasonalExperience) return const SizedBox.shrink();
+      final kind = SeasonalExperienceClock.instance.current.shelf;
+      if (kind == null) return const SizedBox.shrink();
+      final locale = Localizations.localeOf(context).languageCode;
+      bool eligible(Song song) => RecommendationFilter.isEligibleSong(song) &&
+          (!AppPreferences.instance.hideVideosFromHome ||
+            !PlayerManager.isLikelyMusicVideo(song));
+      return SeasonalSpecialShelf(
+        key: ValueKey(kind),
+        kind: kind,
+        requestKey: (_seenAccountSession, _personalized,
+          prefs.preferOriginalRecordings, prefs.hideVideosFromHome, locale),
+        isEligible: eligible,
+        load: () async {
+          final personalized = _player.personalizedRecommendations;
+          final accountRevision = _auth.sessionRevision;
+          final original = prefs.preferOriginalRecordings;
+          final visible = _lastShelves;
+          final catalog = SeasonalDiscovery(
+            search: (query) async => (await _catalog.searchCatalog(query)).items,
+          );
+          final tracks = await catalog.load(
+            kind: kind,
+            languageCode: locale,
+            personalized: personalized,
+            dataSaver: _player.dataSaverMode,
+            favorites: personalized ? _player.favorites.toList() : const [],
+            history: personalized ? _player.history.toList() : const [],
+            searches: personalized ? _player.recentSearchPlays.toList() : const [],
+            preferredArtists: personalized ? [
+              ..._artists,
+              if (_listeningContext.enabled) ..._listeningContext.preferredArtists,
+            ] : const [],
+            knownCatalog: personalized && visible != null ? [
+              ...visible.accountTaste,
+              ...visible.personal,
+              for (final shelf in visible.ytmHome) ...shelf.items,
+            ] : const [],
+            allowsDisplay: eligible,
+          );
+          if (!mounted || !prefs.seasonalExperience ||
+              SeasonalExperienceClock.instance.current.shelf != kind ||
+              _player.personalizedRecommendations != personalized ||
+              _auth.sessionRevision != accountRevision ||
+              prefs.preferOriginalRecordings != original) {
+            return const [];
+          }
+          return tracks.where(eligible).toList(growable: false);
+        },
+        songRow: (context, song, shown) => SongTile(
+          song: song,
+          playerManager: _player,
+          ownInkSurface: true,
+          onPlay: () {
+            final queue = shown.where(eligible).toList(growable: false);
+            if (!queue.any((item) => item.id == song.id)) return;
+            _player.playSong(song, queue: queue, queueTitle: kind.title);
+          },
+        ),
+      );
+    },
+  );
 
   Set<String> _unfamiliar = const {};
 

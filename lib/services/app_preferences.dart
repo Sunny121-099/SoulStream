@@ -9,6 +9,7 @@ class AppPreferences extends ChangeNotifier {
   static const _liquidGlassKey = 'appearance_liquid_glass_v1';
   static const _glassPerformanceKey = 'appearance_glass_performance_v1';
   static const _glassProgressiveBlurKey = 'appearance_glass_progressive_blur_v1';
+  static const _seasonalExperienceKey = 'appearance_seasonal_experience_v1';
 
   static const _hinglishLyricsKey = 'lyrics_hinglish_v1';
   static const _fullScreenCoverArtKey = 'appearance_full_screen_cover_v1';
@@ -69,6 +70,9 @@ class AppPreferences extends ChangeNotifier {
   }
   bool _glassProgressiveBlur = true;
   bool get glassProgressiveBlur => _glassProgressiveBlur;
+
+  bool _seasonalExperience = true;
+  bool get seasonalExperience => _seasonalExperience;
 
   bool _hinglishLyrics = true;
   bool get hinglishLyrics => _hinglishLyrics;
@@ -152,6 +156,7 @@ class AppPreferences extends ChangeNotifier {
       _liquidGlass = prefs.getBool(_liquidGlassKey) ?? false;
       _glassPerformance = prefs.getBool(_glassPerformanceKey) ?? false;
       _glassProgressiveBlur = prefs.getBool(_glassProgressiveBlurKey) ?? true;
+      _seasonalExperience = prefs.getBool(_seasonalExperienceKey) ?? true;
       _hinglishLyrics = prefs.getBool(_hinglishLyricsKey) ?? true;
       _fullScreenCoverArt = prefs.getBool(_fullScreenCoverArtKey) ?? true;
       _fullScreenPageArtwork = prefs.getBool(_fullScreenPageArtworkKey) ?? false;
@@ -238,6 +243,12 @@ class AppPreferences extends ChangeNotifier {
   Future<void> setLiquidGlass(bool value) =>
       _setAudio(_liquidGlassKey, _liquidGlass, value,
           (v) => _liquidGlass = v, (prefs, v) => prefs.setBool(_liquidGlassKey, v));
+
+  Future<void> setSeasonalExperience(bool value) => _setAudio(
+        _seasonalExperienceKey, _seasonalExperience, value,
+        (v) => _seasonalExperience = v,
+        (prefs, v) => prefs.setBool(_seasonalExperienceKey, v),
+      );
 
   Future<void> setHinglishLyrics(bool value) => _setAudio(
         _hinglishLyricsKey, _hinglishLyrics, value,
