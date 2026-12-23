@@ -38,3 +38,19 @@ Run backend tests from this directory with `python -m unittest -v`.
 ## Local YouTube Data API companion
 
 Run `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers` for local use. Enable YouTube Data API v3 in your Google Cloud project and set `YOUTUBE_API_KEY` for search. Playlist access uses a desktop OAuth client saved as `client_secrets.json` beside `main.py` and is limited to connections from the same machine. The project ignores both that file and the OAuth token. The public Auto Moods service has its own entry point.
+
+
+### Soul chat conversation compatibility
+
+The chat contract remains `reply` + `query` (the latter may be empty). The
+client sends the latest request and at most three bounded prior turns **from
+that conversation only**. A legacy client's empty `last_query` is normalized
+to null; unrelated extra fields remain rejected. Conversational replies and
+clarifications should not generate a catalog query. The client searches its
+actual catalog only for a non-empty query or an explicit direct-search action.
+
+This source change requires an separately authorized deployment of the tested
+`auto_moods:app` code to the production service before the new conversational
+prompt or provider error classification reaches installed apps. Client retry,
+chat history and empty-query validation work with the existing endpoint. No
+change to provider secrets, budgets, model, or hosting plan is required.
