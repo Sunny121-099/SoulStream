@@ -1983,6 +1983,7 @@ void main() {
       await tester.tap(cover);
       await tester.pump();
       expect(player.currentSong?.id, seed.id);
+      expect(player.hasListAutoPlayContext, false);
       expect(player.queue.map((track) => track.id), [seed.id]);
       expect(seeds, isEmpty);
 
@@ -2015,6 +2016,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('quick_picks_play_all')));
       await tester.pump();
+      expect(player.hasListAutoPlayContext, true);
       expect(player.queue.map((track) => track.id),
           displayed.map((track) => track.id));
       expect(seeds, hasLength(2));
@@ -2045,6 +2047,10 @@ void main() {
 
   testWidgets('List AutoPlay controls switch queue without restarting and reject late radio',
       (tester) async {
+    tester.view.physicalSize = const Size(390, 830);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final player = PlayerManager();
     final old = player.autoPlayMix;
     const seed = Song(id: 'resume-list-seed', title: 'Current list song',
@@ -2106,6 +2112,49 @@ void main() {
     } finally {
       if (!reply.isCompleted) reply.complete(const []);
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await player.stopPlayback();
+        player.setAutoPlayMix(old);
+      });
+    }
+  });
+
+  testWidgets('Empty list radio retries once then restores guarded remaining songs',
+      (tester) async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    final seed = Song.fromJson({...resumedSong.toJson(), 'id': 'local-radio-recovery',
+      'artist': 'YouTube Music', 'audioUrl': 'content://media/external/audio/media/102'});
+    var requests = 0;
+    player.autoPlayMixLoaderForTesting = (_) async {
+      requests++;
+      return [];
+    };
+    addTearDown(() => player.autoPlayMixLoaderForTesting = null);
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+      await player.playSong(seed, queue: [seed, queuedSong], queueTitle: 'Downloads');
+      await player.pausePlayback();
+      player.setAutoPlayMix(true);
+    });
+    try {
+      final loads = mediaLoads;
+      expect(requests, 0);
+      player.setListAutoPlayMode(ListAutoPlayMode.similarSongs);
+      await tester.pump();
+      expect(requests, 1);
+      expect(player.queue, [seed]);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(requests, 2);
+      expect(player.listAutoPlayMode, ListAutoPlayMode.continueList);
+      expect(player.queue, [seed, queuedSong]);
+      expect(player.currentSong, same(seed));
+      expect(mediaLoads, loads);
+      await tester.pump(const Duration(seconds: 7));
+      expect(requests, 2, reason: 'automatic retries are bounded');
+    } finally {
       await tester.runAsync(() async {
         await player.stopPlayback();
         player.setAutoPlayMix(old);

@@ -378,7 +378,7 @@ class PlayerManager extends ChangeNotifier {
 
   Iterable<Song> get _pendingAutoPlayQueue {
     if (_finiteListShuffle) {
-      final visited = _shuffleCycle.snapshot();
+      final visited = _shuffleCycle.snapshot()..addAll(_playedOrder);
       final current = _currentIndex >= 0 && _currentIndex < _queue.length
           ? _queue[_currentIndex] : null;
       return _queue.where((song) => !identical(song, current) &&
@@ -421,6 +421,7 @@ class PlayerManager extends ChangeNotifier {
       unawaited(_appendUpNextMix(_playbackRequest, seed));
     } else {
       _restoreList();
+      if (!hasUpcomingSongs) unawaited(_appendUpNextMix(_playbackRequest, seed));
     }
     unawaited(_savePlayback());
     notifyListeners();
@@ -1196,7 +1197,7 @@ class PlayerManager extends ChangeNotifier {
     if (_isShuffling && _queue.length > 1) {
       final current = _queue[_currentIndex];
       final eligible = _queue.where((song) => identical(song, current) ||
-          _canAdvanceTo(song)).toList();
+          (_canAdvanceTo(song) && (!_finiteListShuffle || !_playedOrder.contains(song)))).toList();
       if (eligible.length < 2) return -1;
       final next = _shuffleCycle.next(eligible, eligible.indexOf(current),
           automatic: _autoPlayTracks, pinned: _pinnedNext,
@@ -3092,7 +3093,8 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _appendUpNextMix(int request, Song seed) {
     if (_soulmateGuest || !_extendMix || request != _playbackRequest || !_canAutoPlaySeed(seed) ||
-        (hasUpcomingSongs && !upcomingIsAutoPlay)) {
+        (hasUpcomingSongs && !upcomingIsAutoPlay &&
+          _listAutoPlay.mode != ListAutoPlayMode.similarSongs)) {
       return Future.value();
     }
     if (_autoPlayLoadingRequest == request) {
