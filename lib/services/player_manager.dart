@@ -23,6 +23,7 @@ import 'diagnostics.dart';
 import 'download_service.dart';
 import 'download_lyrics_store.dart';
 import 'lyrics_service.dart';
+import 'lyrics_meaning.dart';
 import 'music_request_order.dart';
 import 'playback_cache.dart';
 import 'playback_artwork.dart';
@@ -30,6 +31,7 @@ import 'playback_engine_config.dart';
 import 'recommendation_filter.dart';
 import 'disliked_tracks.dart';
 import 'session_discovery.dart';
+import 'list_autoplay_session.dart';
 import 'scrobble_service.dart';
 import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
@@ -128,6 +130,8 @@ class PlayerManager extends ChangeNotifier {
   late final AppLifecycleListener _playbackLifecycle;
   final YouTubeApiService _youtube = YouTubeApiService();
   final _shuffleCycle = ShuffleCycle();
+  final _listAutoPlay = ListAutoPlaySession();
+  final _autoPlayBudget = AutoPlayAttemptBudget();
   final _pinnedNext = Set<Song>.identity();
   final _discovery = SessionDiscovery();
   bool _sought = false;
@@ -142,6 +146,7 @@ class PlayerManager extends ChangeNotifier {
     _clearRadioMemory();
     _shuffleCycle.reset();
     _pinnedNext.clear();
+    _listAutoPlay.clear();
   }
 
   static const MethodChannel _platformChannel =
@@ -245,6 +250,7 @@ class PlayerManager extends ChangeNotifier {
     Song? song, List<Song> queue, String queueTitle, Duration position,
     List<Song> playedOrder, Set<Song> autoPlayTracks, Set<Song> pinnedNext,
     Set<Song> shuffleVisited, PlaybackOrigin? origin,
+    Map<String, dynamic>? listAutoPlay,
   })? _soulmateBackup;
   bool get isSoulmateGuest => _soulmateGuest;
   // Explicit guest UI intents only; internal reconciliation uses dedicated
@@ -261,7 +267,7 @@ class PlayerManager extends ChangeNotifier {
       autoPlayTracks: Set<Song>.identity()..addAll(_autoPlayTracks),
       pinnedNext: Set<Song>.identity()..addAll(_pinnedNext),
       shuffleVisited: _shuffleCycle.snapshot(),
-      origin: _origin);
+      origin: _origin, listAutoPlay: _listAutoPlay.snapshot(_queue));
     _soulmateGuest = true;
     manualQuality.cancel();
     higherLossy.cancel();
@@ -340,6 +346,9 @@ class PlayerManager extends ChangeNotifier {
       _autoPlayTracks..clear()..addAll(backup.autoPlayTracks);
       _pinnedNext..clear()..addAll(backup.pinnedNext.where(_queue.contains));
       _shuffleCycle.restore(backup.shuffleVisited);
+      _listAutoPlay.restore(backup.listAutoPlay,
+          {for (var i = 0; i < backup.queue.length; i++) i: backup.queue[i]},
+          AiCatalogPolicy.allowsPlayback);
     }
     _soulmateGuest = false;
     if (original != null) await _savePlayback(position: backup.position);
@@ -356,17 +365,85 @@ class PlayerManager extends ChangeNotifier {
   int? _autoPlayRetriedRequest;
   int? _autoPlayWaitingAtEnd;
   bool get isFindingAutoPlay => _autoPlayLoadingRequest == _playbackRequest;
-  bool get hasUpcomingSongs => _currentIndex + 1 < _queue.length;
+  bool get hasListAutoPlayContext => _listAutoPlay.active &&
+      _currentSong != null && !_soulmateGuest;
+  ListAutoPlayMode get listAutoPlayMode => _listAutoPlay.mode;
+  bool _canAutoPlaySeed(Song song) => song.isYouTubeMusic ||
+      (hasListAutoPlayContext && !song.isLiveRadio && song.isLocalDevice);
+  bool get autoPlayAvailable {
+    final song = _currentSong;
+    return song != null && !_soulmateGuest && _canAutoPlaySeed(song);
+  }
+
+  bool get _finiteListShuffle => _isShuffling && _listAutoPlay.active &&
+      _extendMix && _loopMode == LoopModeOption.off;
+
+  Iterable<Song> get _pendingAutoPlayQueue {
+    if (_finiteListShuffle) {
+      final visited = _shuffleCycle.snapshot()..addAll(_playedOrder);
+      final current = _currentIndex >= 0 && _currentIndex < _queue.length
+          ? _queue[_currentIndex] : null;
+      return _queue.where((song) => !identical(song, current) &&
+          !visited.contains(song) && _canAdvanceTo(song));
+    }
+    return _queue.skip((_currentIndex + 1).clamp(0, _queue.length).toInt())
+        .where(_canAdvanceTo);
+  }
+
+  bool get hasUpcomingSongs => _pendingAutoPlayQueue.isNotEmpty;
   bool get upcomingIsAutoPlay => hasUpcomingSongs &&
-      _queue.skip(_currentIndex + 1).every(_autoPlayTracks.contains);
-  bool get canSkipToNext => _queue.isNotEmpty &&
-      (hasUpcomingSongs || (_isShuffling && _queue.length > 1) ||
-       _loopMode == LoopModeOption.all);
+      _pendingAutoPlayQueue.every(_autoPlayTracks.contains);
+  bool get canSkipToNext => _hasNextTrackForAdvance() ||
+      (autoPlayAvailable && _extendMix && !_autoPlayBudget.exhausted(_playbackRequest, _autoPlayGeneration));
+
+  void _cancelPendingAutoPlay() {
+    _autoPlayGeneration++;
+    _autoPlayLoadingRequest = null;
+    _autoPlayPending = null;
+    _autoPlayRetriedRequest = null;
+  }
+
+  void setListAutoPlayMode(ListAutoPlayMode mode) {
+    if (!_extendMix || !hasListAutoPlayContext || !autoPlayAvailable ||
+        _listAutoPlay.mode == mode || _currentIndex < 0) return;
+    final seed = _currentSong!;
+    _cancelPendingAutoPlay();
+    _clearRadioMemory();
+    _cancelCrossfade();
+    if (mode == ListAutoPlayMode.similarSongs) {
+      _currentIndex = _listAutoPlay.park(_queue, _currentIndex,
+          shuffling: _isShuffling, visited: _shuffleCycle.snapshot(), played: _playedOrder);
+      // Discard speculative unplayed radio tracks from an earlier list end.
+      // Previous and explicit additions are not touched.
+      for (var i = _queue.length - 1; i > _currentIndex; i--) {
+        if (_autoPlayTracks.contains(_queue[i]) && !_playedOrder.contains(_queue[i])) {
+          _autoPlayTracks.remove(_queue.removeAt(i));
+        }
+      }
+      unawaited(_appendUpNextMix(_playbackRequest, seed));
+    } else {
+      _restoreList();
+      if (!hasUpcomingSongs) unawaited(_appendUpNextMix(_playbackRequest, seed));
+    }
+    unawaited(_savePlayback());
+    notifyListeners();
+  }
+
+  void _restoreList({bool automaticFallback = false}) {
+    _currentIndex = _listAutoPlay.resume(_queue, _currentIndex,
+      automatic: _autoPlayTracks, played: _playedOrder, shuffling: _isShuffling,
+      visited: _shuffleCycle.snapshot(), allowed: (song) => !DislikedTracks.instance.hides(song) &&
+          AiCatalogPolicy.allowsPlayback(song, automatic: automaticFallback) &&
+          (!automaticFallback || RecommendationFilter.allowsAutomaticSong(song)));
+  }
 
   void retryAutoPlay() {
     final seed = _currentSong;
-    if (_extendMix && seed != null && seed.isYouTubeMusic &&
+    if (_extendMix && seed != null && _canAutoPlaySeed(seed) &&
         !hasUpcomingSongs && !isFindingAutoPlay) {
+      if (_autoPlayBudget.exhausted(_playbackRequest, _autoPlayGeneration)) {
+        _cancelPendingAutoPlay(); // An explicit retry may open a fresh budget.
+      }
       unawaited(_appendUpNextMix(_playbackRequest, seed));
     }
   }
@@ -378,16 +455,14 @@ class PlayerManager extends ChangeNotifier {
     AnalyticsRuntime.instance.feature(AnalyticsFeature.recommendations, AnalyticsAction.use);
     _extendMix = enabled;
     // A rapid off/on must start a new request and never revive the old picks.
-    _autoPlayGeneration++;
-    _autoPlayLoadingRequest = null;
-    _autoPlayPending = null;
-    _autoPlayRetriedRequest = null;
+    _cancelPendingAutoPlay();
     if (!enabled) {
       _clearRadioMemory();
+      if (_listAutoPlay.mode == ListAutoPlayMode.similarSongs) _restoreList();
       _removeAutoPlayTracks();
     }
     final seed = _currentSong;
-    if (_extendMix && seed != null && seed.isYouTubeMusic) {
+    if (_extendMix && seed != null && _canAutoPlaySeed(seed)) {
       unawaited(_appendUpNextMix(_playbackRequest, seed));
     }
     unawaited(_saveAutoPlayPref(enabled));
@@ -456,8 +531,12 @@ class PlayerManager extends ChangeNotifier {
     // This explicit action is distinct from passive recommendation filtering.
     // Match the actual recording, not a similar title/artist or a queue object.
     bool matches(Song candidate) => DislikedTracks.recordingKey(candidate) == key;
+    final removedParked = _listAutoPlay.forgetWhere(matches);
     final removesCurrent = _currentSong != null && matches(_currentSong!);
-    if (!removesCurrent && !_queue.any(matches)) return hidden;
+    if (!removesCurrent && !_queue.any(matches)) {
+      if (removedParked) await _savePlayback();
+      return hidden;
+    }
     _clearRadioMemory();
     _cancelCrossfade();
 
@@ -1121,7 +1200,8 @@ class PlayerManager extends ChangeNotifier {
             remaining > Duration.zero && remaining <= const Duration(seconds: 90) &&
             !isFindingAutoPlay && _autoPlayRetriedRequest != _playbackRequest) {
           _autoPlayRetriedRequest = _playbackRequest;
-          retryAutoPlay();
+          final seed = _currentSong;
+          if (seed != null) unawaited(_appendUpNextMix(_playbackRequest, seed));
         }
         final crossfadeSec =
             _effectivePlaybackState.effectiveCrossfadeSeconds;
@@ -1156,6 +1236,7 @@ class PlayerManager extends ChangeNotifier {
 
   bool _hasNextTrackForAdvance() {
     if (_queue.isEmpty) return false;
+    if (_finiteListShuffle) return hasUpcomingSongs;
     if (_isShuffling && _queue.length > 1) return true;
     if (_currentIndex + 1 < _queue.length) return true;
     return _loopMode == LoopModeOption.all;
@@ -1175,10 +1256,11 @@ class PlayerManager extends ChangeNotifier {
     if (_isShuffling && _queue.length > 1) {
       final current = _queue[_currentIndex];
       final eligible = _queue.where((song) => identical(song, current) ||
-          _canAdvanceTo(song)).toList();
+          (_canAdvanceTo(song) && (!_finiteListShuffle || !_playedOrder.contains(song)))).toList();
       if (eligible.length < 2) return -1;
       final next = _shuffleCycle.next(eligible, eligible.indexOf(current),
-          automatic: _autoPlayTracks, pinned: _pinnedNext);
+          automatic: _autoPlayTracks, pinned: _pinnedNext,
+          allowRepeat: !_finiteListShuffle);
       return next < 0 ? -1 : _queue.indexOf(eligible[next]);
     }
     for (var i = _currentIndex + 1; i < _queue.length; i++) {
@@ -1422,14 +1504,14 @@ class PlayerManager extends ChangeNotifier {
       await _audioPlayer.play();
       return;
     }
-    if (_extendMix && song.isYouTubeMusic && !hasUpcomingSongs &&
+    if (_extendMix && _canAutoPlaySeed(song) && !hasUpcomingSongs &&
         _loopMode == LoopModeOption.off && _playWhenReady) {
       final request = _playbackRequest;
       if (_autoPlayWaitingAtEnd == request) return;
       _autoPlayWaitingAtEnd = request;
       try {
         await _appendUpNextMix(request, song).timeout(
-          const Duration(seconds: 6),
+          const Duration(seconds: 12),
           onTimeout: () {},
         );
       } finally {
@@ -1481,6 +1563,7 @@ class PlayerManager extends ChangeNotifier {
             _resumePosition = _validResumePosition(song, position);
             _position.value = _resumePosition!;
             final savedQueue = data['queue'];
+            final restoredByIndex = <int, Song>{};
             if (savedQueue is List) {
               final savedAuto = data['autoPlayIndexes'];
               final autoIndexes = savedAuto is List
@@ -1492,6 +1575,7 @@ class PlayerManager extends ChangeNotifier {
                   if (AiCatalogPolicy.allowsPlayback(restored,
                       automatic: autoIndexes.contains(index))) {
                     _queue.add(restored);
+                    restoredByIndex[index] = restored;
                     if (autoIndexes.contains(index)) _autoPlayTracks.add(restored);
                   }
                 } catch (_) {}
@@ -1505,6 +1589,11 @@ class PlayerManager extends ChangeNotifier {
             _queueTitle =
                 data['queueTitle'] is String ? data['queueTitle'] : 'Up next';
             _origin = PlaybackOrigin.read(data['origin']);
+            _listAutoPlay.restore(data['listAutoPlay'], restoredByIndex,
+                AiCatalogPolicy.allowsPlayback);
+            if (!_extendMix && _listAutoPlay.mode == ListAutoPlayMode.similarSongs) {
+              _restoreList();
+            }
             if (data['playedOrder'] case final List history) {
               for (final index in history.whereType<int>()) {
                 if (savedQueue is List && index >= 0 && index < savedQueue.length &&
@@ -1651,6 +1740,7 @@ class PlayerManager extends ChangeNotifier {
       'playedOrder': _playedOrder.map(_queue.indexOf).where((i) => i >= 0).toList(),
       if (_origin != null) 'origin': _origin!.toJson(),
       'extendMix': _extendMix,
+      if (_listAutoPlay.active) 'listAutoPlay': _listAutoPlay.snapshot(_queue),
     });
     _checkpointWrite = _checkpointWrite.then((_) async {
       try {
@@ -1945,6 +2035,7 @@ class PlayerManager extends ChangeNotifier {
     if (newIndex < 0 || newIndex >= _queue.length) return;
 
     final moved = _queue.removeAt(oldIndex);
+    _listAutoPlay.forget(moved); // Explicit reordering transfers ownership to the listener.
     _queue.insert(newIndex, moved);
     // A deliberately placed suggestion is now owned by the listener.
     _autoPlayTracks.remove(moved);
@@ -1965,6 +2056,7 @@ class PlayerManager extends ChangeNotifier {
     _cancelCrossfade();
     final removedCurrent = index == _currentIndex;
     final removed = _queue.removeAt(index);
+    _listAutoPlay.forget(removed);
     _pinnedNext.remove(removed);
     _autoPlayTracks.remove(removed);
     if (index < _currentIndex) {
@@ -2259,6 +2351,7 @@ class PlayerManager extends ChangeNotifier {
               !RecommendationFilter.allowsAutomaticSong(replacement)) continue;
           final wasAutomatic = _autoPlayTracks.remove(_queue[nextIndex]);
           if (_pinnedNext.remove(_queue[nextIndex])) _pinnedNext.add(replacement);
+          _listAutoPlay.replace(_queue[nextIndex], replacement);
           _queue[nextIndex] = replacement;
           if (wasAutomatic) _autoPlayTracks.add(replacement);
           if (!_dataSaverMode) {
@@ -2674,6 +2767,10 @@ class PlayerManager extends ChangeNotifier {
       _currentIndex = 0;
     }
 
+    if (!sameQueue) {
+      _listAutoPlay.start(_queue,
+          listOrigin: ListAutoPlaySession.isListOrigin(queue, queueTitle, origin));
+    }
     _currentSong = song;
     _pruneHiddenAutomaticQueue();
     _pinnedNext.remove(song);
@@ -2699,6 +2796,7 @@ class PlayerManager extends ChangeNotifier {
     if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
+      LyricsMeaningService.instance.invalidateTrack();
       // With all providers disabled, only a saved offline lyric can be loaded.
       // Do not show an indefinite spinner while independently opening audio.
       _isLoadingLyrics = !song.isAsset && !song.isLiveRadio &&
@@ -3005,7 +3103,7 @@ class PlayerManager extends ChangeNotifier {
       if (request == _playbackRequest && retryAttempt == 0 && !reuseCurrent) {
         unawaited(_loadLyrics(song));
         if (!_soulmateGuest && _extendMix &&
-            song.isYouTubeMusic &&
+            _canAutoPlaySeed(song) &&
             (!hasUpcomingSongs ||
                 (_queue.length - _currentIndex == 2 && upcomingIsAutoPlay))) {
           unawaited(_appendUpNextMix(request, song));
@@ -3066,17 +3164,19 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> _appendUpNextMix(int request, Song seed) {
-    if (_soulmateGuest || !_extendMix || request != _playbackRequest || !seed.isYouTubeMusic ||
-        (hasUpcomingSongs && !upcomingIsAutoPlay)) {
+    if (_soulmateGuest || !_extendMix || request != _playbackRequest || !_canAutoPlaySeed(seed) ||
+        (hasUpcomingSongs && !upcomingIsAutoPlay &&
+          _listAutoPlay.mode != ListAutoPlayMode.similarSongs)) {
       return Future.value();
     }
     if (_autoPlayLoadingRequest == request) {
       return _autoPlayPending ?? Future.value();
     }
-    _autoPlayLoadingRequest = request;
     final generation = _autoPlayGeneration;
+    if (_autoPlayBudget.exhausted(request, generation)) return Future.value();
+    _autoPlayLoadingRequest = request;
     final pending =
-        _fetchAndAppendUpNext(request, generation, seed).whenComplete(() {
+        _fillAutoPlay(request, generation, seed).whenComplete(() {
       if (_autoPlayLoadingRequest != request ||
           generation != _autoPlayGeneration) {
         return;
@@ -3088,6 +3188,29 @@ class PlayerManager extends ChangeNotifier {
     _autoPlayPending = pending;
     notifyListeners();
     return pending;
+  }
+
+  Future<void> _fillAutoPlay(int request, int generation, Song seed) async {
+    bool current() => !_soulmateGuest && _extendMix &&
+        request == _playbackRequest && generation == _autoPlayGeneration;
+    while (current() && _autoPlayBudget.reserve(request, generation)) {
+      try {
+        await _fetchAndAppendUpNext(request, generation, seed);
+      } catch (_) {
+        // Catalog outages must not abort the ongoing audio.
+      }
+      if (!current() || hasUpcomingSongs) return;
+      if (!_autoPlayBudget.exhausted(request, generation)) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
+    }
+    if (current() && !hasUpcomingSongs && _listAutoPlay.mode == ListAutoPlayMode.similarSongs &&
+        _listAutoPlay.hasParked) {
+      // Radio has no eligible related tracks; continue the remaining source
+      // list without a blocking Retry dialog. No replay or audio reload.
+      _restoreList(automaticFallback: true);
+      unawaited(_savePlayback());
+    }
   }
 
   bool _isQueuedAutoPlayItem(YouTubeVideoItem item) {
@@ -3120,13 +3243,14 @@ class PlayerManager extends ChangeNotifier {
     final picks = await RecommendationFilter.autoPlayCandidates(
       seed: seed,
       keepRadioOrder: true,
-      mix: () => radioPage(
+      mix: () => radio.isYouTubeMusic || autoPlayMixLoaderForTesting != null
+          ? radioPage(
         load: () => autoPlayMixLoaderForTesting?.call(radio) ??
             _youtube.fetchUpNextMix(radio.youtubeVideoId),
         reserve: reserve,
         dataSaver: _dataSaverMode,
         isCurrent: current,
-      ),
+      ) : Future.value(const <YouTubeVideoItem>[]),
       fallback: () async {
         if (!current() || artist.isEmpty || artist == 'YouTube Music') {
           return const [];
@@ -3248,6 +3372,10 @@ class PlayerManager extends ChangeNotifier {
       videoId: song.youtubeVideoId,
       rankByRecording: true,
       refresh: refresh,
+      retryTransient: true,
+      shouldRetry: () => identical(_currentSong, song) &&
+          (WidgetsBinding.instance.lifecycleState == null ||
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed),
     );
     if (request != _lyricsRequest || !identical(_currentSong, song)) return;
     _lyrics = fetched;
@@ -3436,6 +3564,7 @@ class PlayerManager extends ChangeNotifier {
       _lyricsRequest++;
       _lyricsService.cancel();
       _lyrics = const LyricsResult();
+      LyricsMeaningService.instance.invalidateTrack();
       _isLoadingLyrics = false;
       _currentSong = null;
       artwork.select(null);
@@ -3502,7 +3631,15 @@ class PlayerManager extends ChangeNotifier {
       notifyListeners();
     }
     _rememberTransition(manualNext: manualNext);
-    final index = _nextAdvanceIndex();
+    var index = _nextAdvanceIndex();
+    final seed = _currentSong;
+    if (manualNext && index < 0 && _extendMix && seed != null && _canAutoPlaySeed(seed)) {
+      final request = _playbackRequest;
+      final generation = _autoPlayGeneration;
+      await _appendUpNextMix(request, seed).timeout(const Duration(seconds: 12), onTimeout: () {});
+      if (request != _playbackRequest || generation != _autoPlayGeneration || _soulmateGuest) return;
+      index = _nextAdvanceIndex();
+    }
     if (index >= 0) {
       if (manualNext) _analyticsEndRecommendation(skipped: true);
       await playSong(_queue[index], queue: _queue);
@@ -3545,6 +3682,7 @@ class PlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelPendingAutoPlay();
     _lyricsRequest++;
     _lyricsService.cancel();
     _outputRefresh?.cancel();

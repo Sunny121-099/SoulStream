@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_preferences.dart';
 import '../services/lyrics_appearance.dart';
+import '../services/lyrics_display_options.dart';
+import '../services/lyrics_meaning.dart';
 import '../services/lyrics_service.dart';
 
 class LyricsCredit extends StatelessWidget {
@@ -74,30 +76,61 @@ class LyricsCredit extends StatelessWidget {
     if (style != null) await appearance.setStyle(style);
   }
 
-  Future<void> _chooseScript(BuildContext context) async {
-    final preferences = AppPreferences.instance;
-    final hinglish = await showDialog<bool>(
+  Future<void> _chooseSize(BuildContext context) async {
+    final options = LyricsDisplayOptions.instance;
+    final size = await showDialog<double>(
       context: context,
       builder: (dialog) => SoulGlassSimpleDialog(
-        title: const Text('Lyrics script'),
+        title: const Text('Lyrics text size'),
         children: [
-          for (final option in [false, true])
+          for (final entry in {0.85: 'Small', 1.0: 'Default', 1.15: 'Large', 1.3: 'Extra large'}.entries)
             SimpleDialogOption(
-              onPressed: () => Navigator.of(dialog).pop(option),
-              child: Row(
-                children: [
-                  Icon(option == preferences.hinglishLyrics
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(option ? 'Hinglish (Latin letters)' : 'Original')),
-                ],
-              ),
+              onPressed: () => Navigator.of(dialog).pop(entry.key),
+              child: Text(entry.value),
             ),
         ],
       ),
     );
-    if (hinglish != null) await preferences.setHinglishLyrics(hinglish);
+    if (size != null) await options.setFontScale(size);
+  }
+
+  Future<void> _chooseScript(BuildContext context) async {
+    final preferences = AppPreferences.instance;
+    final options = LyricsDisplayOptions.instance;
+    final supported = LyricsMeaningService.instance.supported;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) => SoulGlassSimpleDialog(
+          title: const Text('Translate lyrics'),
+          children: [
+            SwitchListTile(
+              title: const Text('Hinglish (Latin letters)'),
+              value: preferences.hinglishLyrics,
+              onChanged: (value) async {
+                await preferences.setHinglishLyrics(value);
+                if (context.mounted) update(() {});
+              },
+            ),
+            SwitchListTile(
+              title: const Text('English meaning'),
+              subtitle: Text(supported
+                  ? 'Translate with Google • On-device; models download over Wi-Fi.'
+                  : 'On-device translation is not available in this build.'),
+              value: supported && options.englishMeaning,
+              onChanged: supported ? (value) async {
+                await options.setEnglishMeaning(value);
+                if (context.mounted) update(() {});
+              } : null,
+            ),
+            if (supported) const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Translations are machine-generated and may not be accurate.'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -113,13 +146,19 @@ class LyricsCredit extends StatelessWidget {
       final controls = <Widget>[
         IconButton(
           onPressed: () => _chooseScript(context),
-          tooltip: 'Lyrics script',
+          tooltip: 'Translate lyrics',
           color: Colors.white70,
           icon: const Icon(Icons.translate_rounded, size: 19),
         ),
+        IconButton(
+          onPressed: () => _chooseSize(context),
+          tooltip: 'Lyrics text size',
+          color: Colors.white70,
+          icon: const Icon(Icons.text_fields_rounded, size: 19),
+        ),
         TextButton.icon(
           onPressed: () => _chooseStyle(context),
-          icon: const Icon(Icons.text_fields_rounded, size: 18),
+          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
           label: const Text('Lyrics Style', style: TextStyle(fontSize: 13)),
           style: TextButton.styleFrom(foregroundColor: Colors.white),
         ),
@@ -164,4 +203,14 @@ class LyricsCredit extends StatelessWidget {
       ],
     );
   }
+}
+
+class LyricsMeaningAttribution extends StatelessWidget {
+  const LyricsMeaningAttribution({super.key});
+  @override
+  Widget build(BuildContext context) => localLyricsTranslationReady
+      ? Image.asset('assets/translation/google-translate-attribution.png',
+          height: 14, fit: BoxFit.contain,
+          semanticLabel: 'Powered by Google Translate')
+      : const SizedBox.shrink();
 }

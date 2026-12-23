@@ -6,6 +6,21 @@ class _LyricsSources {
   final _Track track;
   final CaptionLookup? captions;
   final MusicLookup? music;
+  bool hadTransientFailure = false;
+  bool rateLimited = false;
+
+  void noteTransportFailure(Object error) {
+    if (error is TimeoutException || error is http.ClientException) {
+      hadTransientFailure = true;
+    }
+  }
+
+  void noteStatus(int code) {
+    if (code == 429) rateLimited = true;
+    if (code == 408 || (code >= 500 && code <= 599)) {
+      hadTransientFailure = true;
+    }
+  }
   static const empty = LyricsResult();
   static const contact = String.fromEnvironment('SOULSTREAM_LYRICS_CONTACT',
       defaultValue: 'kaboj72125@celebgp.com');
@@ -43,6 +58,7 @@ class _LyricsSources {
     }
     final limit = Duration(milliseconds: timeout);
     final response = await client.send(request).timeout(limit);
+    noteStatus(response.statusCode);
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.stream.timeout(limit)) {
       if (response.statusCode != 200 || bytes.length + chunk.length > 2500000) return '';
@@ -201,7 +217,8 @@ class _LyricsSources {
         if (match == null) continue;
         final result = LyricsService.parseLyricsPlus(data);
         if (!result.isEmpty) return result.attributed(LyricsProvider.lyricsPlus, confidence: match);
-      } catch (_) {
+      } catch (error) {
+        noteTransportFailure(error);
         // Continue with the next community mirror.
       }
     }
@@ -255,12 +272,14 @@ class _LyricsSources {
   Future<LyricsResult> _youtubeMusic() async {
     final send = music ?? postYouTubeMusic;
     final next = await send('next', {'videoId': track.videoId, 'isAudioOnly': true});
+    noteStatus(next.statusCode);
     if (next.statusCode != 200) return empty;
     final browseId = LyricsFormats.lyricsTab(jsonDecode(utf8.decode(next.bodyBytes)));
     if (browseId == null) return empty;
     final response = music == null
         ? await browseTimedLyrics(browseId)
         : await send('browse', {'browseId': browseId});
+    noteStatus(response.statusCode);
     if (response.statusCode != 200) return empty;
     return LyricsFormats.youtubeMusic(jsonDecode(utf8.decode(response.bodyBytes)));
   }

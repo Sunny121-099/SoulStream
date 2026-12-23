@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 import '../widgets/glass_overlays.dart';
 
 import '../models/playlist.dart';
@@ -1071,10 +1072,10 @@ class _LikedSongsScreen extends StatelessWidget {
     final playerManager = PlayerManager();
     final auth = YouTubeMusicAuth();
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
         title: const Text('Liked Songs', style: TextStyle(color: Colors.white)),
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
       ),
       body: ListenableBuilder(
         listenable: Listenable.merge([playerManager, auth]),
@@ -1213,10 +1214,10 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
         title: const Text('Local Music', style: TextStyle(color: Colors.white)),
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         actions: [
           IconButton(
             tooltip: 'Rescan device audio',
@@ -1315,10 +1316,10 @@ class PlaylistDetailScreen extends StatelessWidget {
         }
         final wideCover = prefs.fullScreenPageArtwork;
         return Scaffold(
-          backgroundColor: Colors.black,
+          backgroundColor: SoulPalette.page(context),
           appBar: AppBar(
             title: Text(pl.name, style: const TextStyle(color: Colors.white)),
-            backgroundColor: Colors.black,
+            backgroundColor: SoulPalette.page(context),
           ),
           body: tracks.isEmpty
               ? const Center(

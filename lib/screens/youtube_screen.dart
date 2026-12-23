@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 import '../widgets/glass_overlays.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
@@ -558,7 +559,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     final keyboardOpen = View.of(context).viewInsets.bottom > 0;
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
         title: const Text(
           'Search',
@@ -568,7 +569,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
             letterSpacing: -0.4,
           ),
         ),
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         elevation: 0,
         leading: widget.onBack == null
             ? const Center(child: SoulStreamLogo(size: 32))
@@ -655,7 +656,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                             tooltip: 'Collapse search', onPressed: _collapseInput),
                         ]),
                         filled: true,
-                        fillColor: const Color(0xFF18181C),
+                        fillColor: SoulPalette.tone(context, const Color(0xFF18181C), SoulPalette.surface),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(999),
                           borderSide: BorderSide(

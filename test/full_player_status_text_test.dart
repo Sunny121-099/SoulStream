@@ -78,16 +78,16 @@ void main() {
     Future<void> show(bool active, {bool reduced = false}) => tester.pumpWidget(
       MaterialApp(home: MediaQuery(data:MediaQueryData(disableAnimations:reduced),
         child:Scaffold(body:InlineLyricStatus(line.text, line:0,
-          timedLine:line,position:const Duration(seconds:1),waveActive:active)))));
+          timedLine:line,position:const Duration(seconds:2),lineEnd:const Duration(seconds:3),waveActive:active)))));
     await show(true);
-    expect(tester.widget<PlayerTextWave>(find.byType(PlayerTextWave)).active,isTrue);
+    expect(tester.widget<TimedLineShimmer>(find.byType(TimedLineShimmer)).progress,.5);
     final text = tester.widget<Text>(find.text(line.text));
     expect(text.style?.fontWeight, FontWeight.w600);
     expect(text.style?.color,Colors.white70);
     expect(text.style?.fontSize,isNull);
     expect(text.maxLines,1);
     await show(false);
-    expect(tester.widget<PlayerTextWave>(find.byType(PlayerTextWave)).active,isFalse);
+    expect(find.byType(TimedLineShimmer),findsNothing);
     await show(true,reduced:true);
     expect(find.byType(PlayerTextWave),findsNothing);
     expect(find.text(line.text),findsOneWidget);
@@ -211,7 +211,7 @@ void main() {
           onTap: () {}))))));
     await show(Duration.zero);
     final credit = find.widgetWithText(TextButton, 'lrc.red');
-    final open = find.text('Lyrics');
+    final open = find.byKey(const ValueKey('instrumental_lyric_cue'));
     expect(open, findsOneWidget);
     expect(credit, findsOneWidget);
     expect(tester.getSize(find.byType(InlineLyricPreview)).height, lessThanOrEqualTo(32.0));
@@ -237,7 +237,7 @@ void main() {
         ));
     const uncredited = LyricsResult(isSynced: true, syncedLines: [line]);
     await show(uncredited, const Duration(seconds: 1));
-    expect(find.text('Lyrics'), findsOneWidget);
+    expect(find.byKey(const ValueKey('instrumental_lyric_cue')), findsOneWidget);
     await show(uncredited, const Duration(seconds: 2));
     await tester.pumpAndSettle();
     final text = tester.widget<Text>(find.text('One line'));
@@ -249,7 +249,7 @@ void main() {
           link: Uri.https(host, '/song')), const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('One line'), findsOneWidget);
-      expect(find.text('Lyrics'), findsNothing);
+      expect(find.byKey(const ValueKey('instrumental_lyric_cue')), findsNothing);
       final credit = host == 'lrc.red' ? 'lrc.red' : 'Lyrics from Unison';
       expect(find.widgetWithText(TextButton,credit),findsOneWidget);
       await tester.tap(find.text('One line'));

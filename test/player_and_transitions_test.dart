@@ -27,6 +27,7 @@ import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/analytics_consent.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
+import 'package:soulstream/services/list_autoplay_session.dart';
 import 'package:soulstream/services/manual_quality_upgrade.dart';
 import 'package:soulstream/services/soulmate_firebase_transport.dart';
 import 'package:soulstream/services/soulmate_player_bridge.dart';
@@ -1982,6 +1983,7 @@ void main() {
       await tester.tap(cover);
       await tester.pump();
       expect(player.currentSong?.id, seed.id);
+      expect(player.hasListAutoPlayContext, false);
       expect(player.queue.map((track) => track.id), [seed.id]);
       expect(seeds, isEmpty);
 
@@ -2014,6 +2016,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('quick_picks_play_all')));
       await tester.pump();
+      expect(player.hasListAutoPlayContext, true);
       expect(player.queue.map((track) => track.id),
           displayed.map((track) => track.id));
       expect(seeds, hasLength(2));
@@ -2040,6 +2043,125 @@ void main() {
       await player.stopPlayback();
       player.setAutoPlayMix(true);
     });
+  });
+
+  testWidgets('List AutoPlay controls switch queue without restarting and reject late radio',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 830);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    const seed = Song(id: 'resume-list-seed', title: 'Current list song',
+      artist: 'Seed Artist', album: '', imageUrl: '', duration: Duration(seconds: 12),
+      audioUrl: 'https://example.test/current.mp3');
+    // Local metadata allows the same bounded radio fallback as Downloads.
+    final reply = Completer<List<YouTubeVideoItem>>();
+    final local = Song.fromJson({...seed.toJson(), 'audioUrl': 'content://media/external/audio/media/101'});
+    final manual = Song.fromJson({...queuedSong.toJson(), 'id': 'manual-list-test'});
+    final loadsBeforeStart = mediaLoads;
+    player.autoPlayMixLoaderForTesting = (_) => reply.future;
+    final panel = ValueNotifier(true);
+    addTearDown(() { panel.dispose(); player.autoPlayMixLoaderForTesting = null; });
+    await tester.runAsync(() async {
+      await player.stopPlayback();
+      player.setAutoPlayMix(false);
+      await player.playSong(local, queue: [local, queuedSong, resumedSong], queueTitle: 'Liked Songs');
+      await player.pausePlayback();
+      await player.seek(const Duration(seconds: 3));
+      player.setAutoPlayMix(true);
+    });
+    try {
+      expect(mediaLoads, greaterThan(loadsBeforeStart));
+      final loads = mediaLoads;
+      final position = player.positionListenable.value;
+      expect(player.hasListAutoPlayContext, true);
+      expect(player.listAutoPlayMode, ListAutoPlayMode.continueList);
+      await tester.pumpWidget(MaterialApp(home: PlayerScreen(lyricsNotifier: panel)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byTooltip('Queue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Continue this list'), findsOneWidget);
+      expect(find.text('Play similar songs'), findsOneWidget);
+      await tester.runAsync(() async {
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Play similar songs')).onSelected!(true);
+      });
+      await tester.pump();
+      expect(player.listAutoPlayMode, ListAutoPlayMode.similarSongs);
+      expect(player.queue, [local]);
+      expect(player.currentSong, same(local));
+      expect(player.positionListenable.value, position);
+      expect(player.audioPlayer.playing, isFalse);
+      expect(mediaLoads, loads);
+      await tester.runAsync(() async => player.playNextInQueue(manual));
+      await tester.pump();
+      await tester.runAsync(() async {
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Continue this list')).onSelected!(true);
+      });
+      await tester.pump();
+      expect(player.queue, [local, manual, queuedSong, resumedSong]);
+      reply.complete(const [YouTubeVideoItem(videoId: 'abcdefghijk', title: 'Radio',
+          channelTitle: 'Seed Artist', thumbnailUrl: '', duration: Duration(minutes: 3))]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(player.queue, [local, manual, queuedSong, resumedSong]);
+      expect(player.currentSong, same(local));
+      expect(mediaLoads, loads);
+      await tester.runAsync(() async {
+        tester.widget<IconButton>(find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'AutoPlay')).onPressed!();
+      });
+      await tester.pump();
+      expect(find.text('Play similar songs'), findsNothing);
+    } finally {
+      if (!reply.isCompleted) reply.complete(const []);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await player.stopPlayback();
+        player.setAutoPlayMix(old);
+      });
+    }
+  });
+
+  test('Empty list radio retries once then restores guarded remaining songs',
+      () async {
+    final player = PlayerManager();
+    final old = player.autoPlayMix;
+    final seed = Song.fromJson({...resumedSong.toJson(), 'id': 'local-radio-recovery',
+      'artist': 'YouTube Music', 'audioUrl': 'content://media/external/audio/media/102'});
+    var requests = 0;
+    player.autoPlayMixLoaderForTesting = (_) async {
+      requests++;
+      return [];
+    };
+    addTearDown(() => player.autoPlayMixLoaderForTesting = null);
+    await player.stopPlayback();
+    player.setAutoPlayMix(false);
+    await player.playSong(seed, queue: [seed, queuedSong], queueTitle: 'Downloads');
+    await player.pausePlayback();
+    player.setAutoPlayMix(true);
+    try {
+      final loads = mediaLoads;
+      expect(requests, 0);
+      player.setListAutoPlayMode(ListAutoPlayMode.similarSongs);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(requests, 1);
+      expect(player.queue, [seed]);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(requests, 2);
+      expect(player.listAutoPlayMode, ListAutoPlayMode.continueList);
+      expect(player.queue, [seed, queuedSong]);
+      expect(player.currentSong, same(seed));
+      expect(mediaLoads, loads);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(requests, 2, reason: 'automatic retries are bounded');
+    } finally {
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
+    }
   });
 
   test('Shuffle honors Play next on a manual queue without enabling AutoPlay',

@@ -257,12 +257,12 @@ void main() {
     artwork.select(roomSong,preferMusicCatalog:true);
     await tester.pump();
     expect(lookups,[roomSong.youtubeVideoId]);
+    expect(providers.length, 3);
     providers[2].loaded(width:8,height:4);
-    providers[3].loaded(width:8,height:4);
     await tester.pump();
-    // CDN returned a wide image despite the catalog's square claim; keep
-    // the existing exact video frame, not a false album-art upgrade.
-    expect(artwork.resolvedUrl,roomSong.imageUrl);
+    // A fresh non-square CDN result cannot erase the already-decoded,
+    // exact square cover of this same track.
+    expect(artwork.resolvedUrl,exact);
   });
 
   testWidgets('Previous song completions and pending retries are ignored',
