@@ -26,7 +26,7 @@ Discover something new, sing along to your favorites, and listen together. A per
 
 <br />
 
-<img src="assets/readme/posters/soulstream-v4.webp" width="100%" alt="SoulStream promotional poster featuring lyrics, personal mixes, and a weather-aware home" />
+<img src="assets/readme/posters/soulstream-pearl-white.png" width="100%" alt="SoulStream promotional poster with Explore, Now Playing and Soulmate on a pearl-white background" />
 
 <br />
 
@@ -88,6 +88,8 @@ Your soundtrack changes with you. Find familiar favorites and new music through 
 <summary><strong>Explore more SoulStream artwork</strong></summary>
 <br />
 <div align="center">
+<a href="assets/readme/posters/soulstream-v4.webp"><img src="assets/readme/posters/soulstream-v4.webp" width="100%" alt="SoulStream promotional poster featuring lyrics, personal mixes, and a weather-aware home" /></a>
+<br /><br />
 <a href="assets/readme/posters/soulstream-v2.webp"><img src="assets/readme/posters/soulstream-v2.webp" width="100%" alt="SoulStream bold blue promotional poster" /></a>
 <br /><br />
 <a href="assets/readme/posters/soulstream-v3.webp"><img src="assets/readme/posters/soulstream-v3.webp" width="100%" alt="SoulStream alternate cinematic promotional poster" /></a>
