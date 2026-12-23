@@ -153,6 +153,7 @@ class InlineLyricPreview extends StatelessWidget {
           ],
           Expanded(
             child: Align(
+              heightFactor: 1,
               alignment: credited
                   ? AlignmentDirectional.centerEnd
                   : AlignmentDirectional.centerStart,

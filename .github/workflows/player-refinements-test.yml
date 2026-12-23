@@ -2,7 +2,7 @@ name: Player refinements source verification
 on:
   push:
     branches: ['verify/player-refinements-328']
-    paths: ['.github/workflows/player-refinements-test.yml']
+    paths: ['.github/workflows/player-refinements-test.yml', 'lib/widgets/player_status_text.dart']
 permissions:
   contents: read
 jobs:
