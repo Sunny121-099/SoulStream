@@ -103,11 +103,21 @@ jobs:
           VERSION: ${{ inputs.version || '322' }}
         run: |
           set -euxo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/official-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk
           echo 'a7d9e3449060245a5b6cd3bc234f431f0119a18a132fc3cfb4acd4decee3b478  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
           image='system-images;android-33;google_apis;x86_64'
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/swift "$ANDROID_HOME/ndk"
           timeout 300 sdkmanager --install emulator "$image" >/dev/null
-          echo no | avdmanager create avd --force -n official-smoke -k "$image"
+          avdmanager create avd --force -n official-smoke -k "$image" -d pixel -p "$ANDROID_AVD_HOME/official-smoke.avd"
+          test -f "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/official-smoke.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/official-smoke.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/official-smoke.ini"
+          fi
+          sed -i '/^disk.dataPartition.size=/d' "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
+          echo 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
           if [[ ! -w /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
