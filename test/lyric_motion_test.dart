@@ -185,6 +185,34 @@ void main() {
     }
   });
 
+  testWidgets('Provider boundary whitespace preserves real word animation',
+      (tester) async {
+    const padded = LyricLine(
+      timestamp: Duration.zero,
+      text: 'Hello sky',
+      words: [
+        LyricWord(timestamp: Duration.zero, text: '  Hello '),
+        LyricWord(timestamp: Duration(seconds: 1), text: 'sky   '),
+      ],
+    );
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: MotionLyricText(
+          line: padded,
+          position: Duration(milliseconds: 200),
+          mode: LyricMotionMode.kinetic,
+          accent: Colors.cyan,
+        ),
+      ),
+    ));
+    final overlay = tester.widget<CustomPaint>(find.byKey(overlayKey))
+        .foregroundPainter! as MotionLyricPainter;
+    expect(overlay.line.words.map((word) => word.text).join(), padded.text);
+    expect(overlay.frame.firstActive, 0);
+    expect(overlay.frame.progress, .2);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Bounded interpolation never invents a word or runs when paused',
       (tester) async {
     Future<void> set(bool playing, {int ms = 2370, double speed = 4}) async {
