@@ -1243,19 +1243,22 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: PlayerScreen(lyricsNotifier: panel)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    final beforeRetry = lookups;
     final loads = mediaLoads;
-    expect(find.text('Retry lyrics'), findsOneWidget);
-    await tester.runAsync(() => http.runWithClient(player.retryCurrentLyrics, lyricClient));
-    await tester.pump();
     expect(find.text('Retry lyrics'), findsNothing);
     final afterRetry = lookups;
-    expect(afterRetry, greaterThan(beforeRetry));
+    expect(afterRetry, greaterThanOrEqualTo(2),
+        reason: 'the transient 503 must automatically recover before a manual retry');
     expect(find.text('arz kiya hai', findRichText: true), findsOneWidget);
-    await tester.tap(find.byTooltip('Lyrics script'));
+    await tester.tap(find.byTooltip('Translate lyrics'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('Original'));
+    final hinglish = find.widgetWithText(SwitchListTile, 'Hinglish (Latin letters)');
+    expect(tester.widget<SwitchListTile>(hinglish).value, isTrue);
+    await tester.tap(hinglish);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.widget<SwitchListTile>(hinglish).value, isFalse);
+    Navigator.of(tester.element(find.text('Translate lyrics'))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('अर्ज़ किया है', findRichText: true), findsOneWidget);
@@ -1281,7 +1284,7 @@ void main() {
     );
     expect(tester.getBottomLeft(controls).dy, tester.getBottomLeft(lyricsButton).dy);
     expect(tester.getSize(controls).height, tester.getSize(volume).height + tester.getSize(lyricsButton).height);
-    for (final style in [LyricsStyle.bitChord, LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic]) {
+    for (final style in [LyricsStyle.bitChord, LyricsStyle.spotlight, LyricsStyle.underline, LyricsStyle.stacked, LyricsStyle.classic, LyricsStyle.kinetic, LyricsStyle.cinematicFlow]) {
       await tester.tap(find.text('Lyrics Style'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));

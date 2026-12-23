@@ -23,6 +23,22 @@ void main() {
     expect(count,2);
     expect(result.isEmpty,isFalse);
   });
+  test('bounded retry exhaustion allows a later manual refresh', () async {
+    var count = 0;
+    final service = LyricsService(client: MockClient((_) async => http.Response('',404)),
+      captions: (_) async {
+        if (++count <= 2) throw TimeoutException('network');
+        return song;
+      });
+    final exhausted = await service.fetchLyrics(title:'Hello',artist:'Test',
+      videoId:'abcdefghijk',only:LyricsProvider.youtubeCaptions,retryTransient:true);
+    expect(count,2);
+    expect(exhausted.isEmpty,isTrue);
+    final manual = await service.fetchLyrics(title:'Hello',artist:'Test',
+      videoId:'abcdefghijk',only:LyricsProvider.youtubeCaptions,refresh:true);
+    expect(count,3);
+    expect(manual.isEmpty,isFalse);
+  });
   test('no retry on a normal unavailable result', () async {
     var count = 0;
     final service = LyricsService(client: MockClient((_) async => http.Response('',404)),
