@@ -1,0 +1,30 @@
+name: Combined core 328 source review
+
+on:
+  push:
+    branches: ['review/combined-core-328']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/combined-core-328' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Resolve dependencies and analyze all source
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+      - name: Run all deterministic tests including player transition harness
+        run: |
+          mapfile -t files < <(find test -name '*_test.dart' ! -name 'youtube_stream_test.dart' | sort)
+          timeout 900 flutter test --no-pub "${files[@]}"
+      - name: Verify new canonical track link configuration
+        run: |
+          flutter test --no-pub --dart-define=SOULSTREAM_TRACK_LINKS_READY=true --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io test/song_share_link_test.dart test/shared_song_screen_test.dart
