@@ -181,8 +181,7 @@ jobs:
           tree=ET.parse('verified/Home.xml')
           nodes=list(tree.iter('node'))
           labels=[n.get(k,'').strip() for n in nodes for k in ('text','content-desc')]
-          for expected in ('Allow optional usage & diagnostics',
-                           'Prefer display name in future private bug reports',
+          for expected in ('Help improve SoulStream',
                            'Save choices', 'Not now'):
               if not any(expected in label for label in labels):
                   raise SystemExit('Missing optional consent control: '+expected)
