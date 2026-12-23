@@ -2,6 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 import auto_moods
@@ -116,6 +117,53 @@ class AutoMoodsSecurityTest(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 422)
             ai.assert_awaited_once()
+
+    def test_chat_continues_after_an_empty_legacy_query(self):
+        request = {
+            "kind": "mood", "request": "Thanks", "time": "Evening",
+            "previous": ["Listener: Hi | Soul: How are you?"],
+            "last_query": "",
+        }
+        with patch.object(auto_moods, "ask_gemini",
+                          return_value='{"reply":"You’re welcome!","query":""}') as ai:
+            response = self.client.post("/v1/auto-moods/chat", json=request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"reply": "You’re welcome!", "query": ""})
+        self.assertIn('"last_query":null', ai.call_args.args[1])
+        self.assertIn("ask one useful", ai.call_args.args[1])
+        self.assertIn("return an empty query and continue talking", ai.call_args.args[1])
+        self.assertIn("Never claim to have searched", ai.call_args.args[1])
+
+    def test_chat_preserves_provider_rate_limit_and_rejects_other_upstream_4xx(self):
+        request = {"kind": "mood", "request": "Hello", "time": "Night"}
+        for upstream_status, expected in [(429, 429), (401, 424), (500, 502)]:
+            with self.subTest(status=upstream_status):
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+                    with patch.object(auto_moods.httpx, "AsyncClient") as upstream:
+                        post = upstream.return_value.__aenter__.return_value.post
+                        post.return_value = httpx.Response(
+                            upstream_status,
+                            request=httpx.Request("POST", "https://example.test"),
+                            headers={"retry-after": "90"},
+                            json={"error": "private upstream details"},
+                        )
+                        response = self.client.post("/v1/auto-moods/chat", json=request)
+                        self.assertEqual(response.status_code, expected)
+                        self.assertNotIn("private upstream details", response.text)
+                        if expected == 429:
+                            self.assertEqual(response.headers["retry-after"], "90")
+                        post.assert_awaited_once()
+
+    def test_chat_reports_provider_timeout_without_exposing_details(self):
+        request = {"kind": "mood", "request": "Hello", "time": "Night"}
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            with patch.object(auto_moods.httpx, "AsyncClient") as upstream:
+                post = upstream.return_value.__aenter__.return_value.post
+                post.side_effect = httpx.ReadTimeout("private upstream details")
+                response = self.client.post("/v1/auto-moods/chat", json=request)
+                self.assertEqual(response.status_code, 504)
+                self.assertNotIn("private upstream details", response.text)
+                post.assert_awaited_once()
 
     def test_public_app_has_no_youtube_account_routes(self):
         self.assertEqual(self.client.get("/playlists").status_code, 404)

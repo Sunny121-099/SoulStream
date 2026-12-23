@@ -28,3 +28,15 @@ Run backend tests from this directory with `python -m unittest -v`.
 ## Local YouTube Data API companion
 
 Run `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers` for local use. Enable YouTube Data API v3 in your Google Cloud project and set `YOUTUBE_API_KEY` for search. Playlist access uses a desktop OAuth client saved as `client_secrets.json` beside `main.py` and is limited to connections from the same machine. The project ignores both that file and the OAuth token. The public Auto Moods service has its own entry point.
+
+
+### Soul chat review
+This deployment candidate preserves the existing Render branch ranking,
+song-recognition, health checks, provider model and quota limits. It only
+changes chat's conversational prompt, empty legacy query validation and
+upstream error classification. No billing, environment, key or deploy
+changes are part of this source review. After approval, merge this exact
+review into the configured deployment branch and verify health and two
+ordinary chat turns (including one with an empty query followed by another
+message) using synthetic requests. A status 200 health response alone is
+not proof of Gemini availability.
