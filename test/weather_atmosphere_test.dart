@@ -240,8 +240,14 @@ void main() {
       expect(find.byType(DraggableScrollableSheet), findsNothing);
       Navigator.of(tester.element(find.byType(ListeningDashboardScreen))).pop();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byTooltip('Listening history'));
+      // Material route reverse transition may exceed 400 ms. Wait until
+      // the dashboard overlay no longer absorbs the Library tap.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(ListeningDashboardScreen, skipOffstage: false), findsNothing);
+      final history = find.byTooltip('Listening history');
+      await tester.ensureVisible(history);
+      await tester.tap(history.hitTestable());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(DraggableScrollableSheet), findsOneWidget);
