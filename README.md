@@ -43,40 +43,8 @@ Your soundtrack changes with you. Find familiar favorites and new music through 
 <div align="center">
 <a href="assets/readme/posters/soulstream-ui-showcase.png"><img src="assets/readme/posters/soulstream-ui-showcase.png" width="100%" alt="SoulStream feature showcase: Now Playing, Lyrics, Explore and SoulMate" /></a><br />
 <br /><a href="assets/readme/posters/soulstream-discovery-library.png"><img src="assets/readme/posters/soulstream-discovery-library.png" width="100%" alt="SoulStream feature showcase: Soul recommendations, Library and Downloads" /></a><br />
-<sub>Promotional feature showcases. Actual in-app screenshots below.</sub>
+<sub>SoulStream app feature showcases. Appearance may vary by version, device and settings.</sub>
 </div>
-
-<div align="center">
-<table>
-<tr>
-<td align="center" width="50%"><a href="assets/readme/screens/home-preview.webp"><img src="assets/readme/screens/home-preview.webp" alt="SoulStream Home with a nighttime weather scene and Quick Picks" width="230" /></a><br /><strong>Home</strong><br /><sub>Your music, your moment.</sub></td>
-<td align="center" width="50%"><a href="assets/readme/screens/soul-preview.webp"><img src="assets/readme/screens/soul-preview.webp" alt="Soul tab showing a late-night mix and track suggestions" width="230" /></a><br /><strong>Soul</strong><br /><sub>Discover mixes shaped by your listening.</sub></td>
-</tr>
-<tr>
-<td align="center"><a href="assets/readme/screens/lyrics-preview.webp"><img src="assets/readme/screens/lyrics-preview.webp" alt="Now Playing with synchronized lyrics and player controls" width="230" /></a><br /><strong>Now Playing</strong><br /><sub>Feel every word.</sub></td>
-<td align="center"><a href="assets/readme/screens/soulmate-preview.webp"><img src="assets/readme/screens/soulmate-preview.webp" alt="Soulmate listening session screen" width="230" /></a><br /><strong>Soulmate</strong><br /><sub>Music sounds better together.</sub></td>
-</tr>
-</table>
-<sub>Actual app screenshots. Appearance and available content may vary by version, device and settings.</sub>
-</div>
-
-<details>
-<summary><strong>More real app screenshots</strong></summary>
-<br />
-
-<div align="center">
-<table>
-<tr>
-<td align="center" width="50%"><a href="assets/readme/screens/artwork-preview.webp"><img src="assets/readme/screens/artwork-preview.webp" width="230" alt="SoulStream full-player artwork mode with Pink Venom, audio details and playback controls" /></a><br /><strong>Artwork & player</strong><br /><sub>A full-screen listening experience.</sub></td>
-<td align="center" width="50%"><a href="assets/readme/screens/queue-preview.webp"><img src="assets/readme/screens/queue-preview.webp" width="230" alt="SoulStream playback queue and AutoPlay recommendations" /></a><br /><strong>Queue & AutoPlay</strong><br /><sub>Keep the next songs in view.</sub></td>
-</tr>
-<tr>
-<td align="center"><a href="assets/readme/screens/explore-preview.webp"><img src="assets/readme/screens/explore-preview.webp" width="230" alt="SoulStream Explore mood and language categories" /></a><br /><strong>Explore</strong><br /><sub>Browse by mood and language.</sub></td>
-<td align="center"><a href="assets/readme/screens/library-preview.webp"><img src="assets/readme/screens/library-preview.webp" width="230" alt="SoulStream Library with downloads, local music and playlists" /></a><br /><strong>Library</strong><br /><sub>Your collection in one place.</sub></td>
-</tr>
-</table>
-</div>
-</details>
 
 ## Features
 
