@@ -23,6 +23,10 @@ class ListeningDashboardScreen extends StatefulWidget {
 class _ListeningDashboardScreenState extends State<ListeningDashboardScreen> {
   late ListeningMetric _metric = widget.initialMetric;
   ListeningRange _range = ListeningRange.allTime;
+  ListeningSnapshot? _lastSnapshot;
+  ListeningRange? _lastRange;
+  DateTime? _lastDate;
+  int _lastPlays = -1, _lastTimeBucket = -1;
 
   String _metricTitle(ListeningMetric metric) => switch (metric) {
     ListeningMetric.time => 'Listening time',
@@ -49,8 +53,21 @@ class _ListeningDashboardScreenState extends State<ListeningDashboardScreen> {
           listenable: usage,
           builder: (context, _) {
             final now = widget.now?.call() ?? DateTime.now();
-            final snapshot = ListeningSnapshot.build(usage.listeningDetails, _range, now,
+            final date = DateTime(now.year, now.month, now.day);
+            // The playback ticker notifies each second. Keep the stopwatch
+            // current without rebuilding the full retained ranking on every tick.
+            final timeBucket = usage.totalListeningSeconds ~/ 10;
+            if (_lastSnapshot == null || _lastRange != _range ||
+                _lastDate != date || _lastPlays != usage.totalPlays ||
+                _lastTimeBucket != timeBucket) {
+              _lastRange = _range;
+              _lastDate = date;
+              _lastPlays = usage.totalPlays;
+              _lastTimeBucket = timeBucket;
+              _lastSnapshot = ListeningSnapshot.build(usage.listeningDetails, _range, now,
                 knownAllTimePlayCounts: _range == ListeningRange.allTime ? widget.knownPlayCounts() : const {});
+            }
+            final snapshot = _lastSnapshot!;
             final totalSeconds = switch (_range) {
               ListeningRange.allTime => math.max(snapshot.seconds, usage.totalListeningSeconds),
               ListeningRange.today => math.max(snapshot.seconds, usage.listeningSeconds),

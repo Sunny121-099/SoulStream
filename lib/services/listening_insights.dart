@@ -89,7 +89,10 @@ class ListeningLedger {
       for (final item in data) {
         final entry = ListeningEntry.fromJson(item);
         if (entry == null) continue;
-        _entries[entry.key] = entry;
+        final pending = _entries[entry.key];
+        // A play may have started before preferences finished loading.
+        _entries[entry.key] = pending == null ? entry :
+            entry.plus(pending.plays, pending.seconds);
       }
       _trim();
     } catch (_) {

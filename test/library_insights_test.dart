@@ -114,6 +114,15 @@ void main() {
     expect(all.seconds, 125);
   });
 
+  test('play that starts before preferences load does not overwrite old hour details', () {
+    final a = track('a', 'First');
+    final old = ListeningLedger()..add(a, DateTime(2026, 12, 23, 10), plays: 2, seconds: 30);
+    final pending = ListeningLedger()..add(a, DateTime(2026, 12, 23, 10), plays: 1);
+    pending.load(old.encode());
+    expect(pending.entries.single.plays, 3);
+    expect(pending.entries.single.seconds, 30);
+  });
+
   test('bounded detail retention and malformed disk data remain honest and safe', () {
     final a = track('a', 'First');
     final ledger = ListeningLedger(maxEntries: 2);

@@ -21,20 +21,31 @@ class UsageTracker extends ChangeNotifier {
   final ListeningLedger _ledger = ListeningLedger();
   Future<void> _insightsWrite = Future<void>.value();
   Song? _activeSong;
+  bool _insightsDirty = false;
+  bool _insightsReady = false;
+  bool _detailsClearedBeforeLoad = false;
   List<ListeningEntry> get listeningDetails => _ledger.entries;
 
   void clearListeningDetails() {
+    if (!_insightsReady) _detailsClearedBeforeLoad = true;
     _ledger.clear();
+    _insightsDirty = true;
     _persistInsights();
     notifyListeners();
   }
 
   void _persistInsights() {
+    if (!_insightsReady || !_insightsDirty) return;
+    _insightsDirty = false;
     _insightsWrite = _insightsWrite.then((_) async {
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_insightsKey, _ledger.encode());
-      } catch (_) {}
+        if (!await prefs.setString(_insightsKey, _ledger.encode())) {
+          _insightsDirty = true;
+        }
+      } catch (_) {
+        _insightsDirty = true;
+      }
     });
   }
 
@@ -63,6 +74,7 @@ class UsageTracker extends ChangeNotifier {
     _totalPlays++;
     if (song != null) {
       _ledger.add(song, DateTime.now(), plays: 1);
+      _insightsDirty = true;
       _persistInsights();
     }
     unawaited(_saveTotals());
@@ -77,13 +89,15 @@ class UsageTracker extends ChangeNotifier {
     if (_initialized) return;
     _initialized = true;
     await _load();
+    _insightsReady = true;
+    _persistInsights();
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
   }
 
   void setPlaying(bool playing, {Song? song}) {
     _isPlaying = playing;
-    if (song != null) _activeSong = song;
+    _activeSong = playing ? song : null;
     if (!playing) _persistInsights();
   }
 
@@ -100,7 +114,10 @@ class UsageTracker extends ChangeNotifier {
       _listeningSeconds++;
       _totalListeningSeconds++;
       final song = _activeSong;
-      if (song != null) _ledger.add(song, DateTime.now(), seconds: 1);
+      if (song != null) {
+        _ledger.add(song, DateTime.now(), seconds: 1);
+        _insightsDirty = true;
+      }
     }
 
     if (_appSeconds % 10 == 0) {
@@ -118,7 +135,7 @@ class UsageTracker extends ChangeNotifier {
       final today = _todayKey();
       _totalListeningSeconds = prefs.getInt(_totalListeningKey) ?? 0;
       _totalPlays = prefs.getInt(_totalPlaysKey) ?? 0;
-      _ledger.load(prefs.getString(_insightsKey));
+      if (!_detailsClearedBeforeLoad) _ledger.load(prefs.getString(_insightsKey));
       _memberSince = prefs.getString(_memberSinceKey) ?? '';
       if (_memberSince.isEmpty) {
         final now = DateTime.now();
