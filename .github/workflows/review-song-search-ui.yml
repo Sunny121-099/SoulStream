@@ -1,0 +1,23 @@
+name: Search UI regression checks (isolated review only)
+on:
+  push:
+    branches: [ci/song-search-v327-ui-verify]
+    paths:
+      - '.github/workflows/review-song-search-ui.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/ci/song-search-v327-ui-verify' && github.event.head_commit.message == 'Verify isolated search UI (no APK)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos
+      - name: Test whole player transitions harness
+        run: timeout 300 flutter test --no-pub test/player_and_transitions_test.dart
