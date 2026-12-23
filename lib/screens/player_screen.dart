@@ -76,6 +76,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _dragOffset = 0.0;
   final _scrub = ValueNotifier<({Song song, Duration at})?>(null);
   final _upgradeFeedback = LosslessUpgradeFeedback();
+  final _menuUpgradeFeedback = LosslessUpgradeFeedback();
   int _seekRevision = 0;
 
   void _preview(Song song, double? ms) {
@@ -135,6 +136,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _lyricsScrollController.dispose();
     _scrub.dispose();
     _upgradeFeedback.dispose();
+    _menuUpgradeFeedback.dispose();
     super.dispose();
   }
 
@@ -231,8 +233,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     onPressed: () => _options(player, song),
   );
 
-  void _requestUpgrade(PlayerManager player, Song song) {
-    _upgradeFeedback.request(context,
+  void _requestUpgrade(PlayerManager player, Song song,
+      LosslessUpgradeFeedback feedback) {
+    feedback.request(
       quality: player.manualQuality,
       currentChanges: player,
       isCurrent: () => mounted && player.isCurrentSong(song),
@@ -255,6 +258,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       canReturn: controller.canReturn, playlistExists: playlistExists,
       mixExists: mixExists, catalog: YouTubeApiService(),
     ).catchError((Object _) => null);
+    _menuUpgradeFeedback.clear();
     final action = await showSoulGlassSheet<String>(
       context: context, useRootNavigator: true, isScrollControlled: true,
       useSafeArea: true,
@@ -296,7 +300,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                       if (soulmate?.connected == true) return const SizedBox.shrink();
                       return LosslessUpgradeMenuTile(
                         quality: player.manualQuality,
-                        onTap: () => _requestUpgrade(player, song),
+                        feedback: _menuUpgradeFeedback,
+                        onTap: () => _requestUpgrade(player, song, _menuUpgradeFeedback),
                       );
                     }),
                     if (soulmate != null)
@@ -341,7 +346,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ])));
       },
     );
-    if (!mounted || action == null) return;
+    if (!mounted) return;
+    _menuUpgradeFeedback.clear();
+    if (action == null) return;
     switch (action) {
       case 'Soulmate':
         if (soulmate != null && !soulmate.disposing) {
@@ -1083,23 +1090,41 @@ class _PlayerScreenState extends State<PlayerScreen>
                           playerManager.checkLosslessOffer(song, roomConnected: connected);
                         }
                       });
-                      if (connected || AudioSources.instance.streamQuality != AudioQuality.high ||
-                          !upgrade.available || !playerManager.isCurrentSong(song)) {
-                        return const SizedBox.shrink();
-                      }
-                      return Align(
-                        alignment: Alignment.center,
-                        child: TextButton.icon(
-                          key: const ValueKey('verified_lossless_upgrade'),
-                          onPressed: () => _requestUpgrade(playerManager, song),
-                          icon: const Icon(Icons.high_quality_outlined, size: 16),
-                          label: const Text('Upgrade quality', style: TextStyle(fontSize: 12)),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                        ),
+                      return ListenableBuilder(
+                        listenable: Listenable.merge([
+                          playerManager.manualQuality.changes, _upgradeFeedback,
+                        ]),
+                        builder: (context, _) {
+                          final message = _upgradeFeedback.message;
+                          if (connected ||
+                              AudioSources.instance.streamQuality != AudioQuality.high ||
+                              (!upgrade.available && message == null) ||
+                              !playerManager.isCurrentSong(song)) {
+                            return const SizedBox.shrink();
+                          }
+                          final quality = playerManager.manualQuality;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton.icon(
+                                key: const ValueKey('verified_lossless_upgrade'),
+                                onPressed: quality.busy || _upgradeFeedback.pending ||
+                                    quality.activeLabel != null
+                                    ? null
+                                    : () => _requestUpgrade(playerManager, song, _upgradeFeedback),
+                                icon: const Icon(Icons.high_quality_outlined, size: 16),
+                                label: const Text('Upgrade quality', style: TextStyle(fontSize: 12)),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                ),
+                              ),
+                              if (message != null)
+                                LosslessUpgradeNotice(message),
+                            ],
+                          );
+                        },
                       );
                     },
                   ),

@@ -158,6 +158,13 @@ class AppHaptics extends ChangeNotifier {
     }
   }
 
+  /// A single gentle selection pulse for a real volume-step change.
+  /// The platform haptic call respects the device's system touch settings.
+  void volumeStep() {
+    if (_strength == HapticStrength.off || !_playerVibration) return;
+    unawaited(HapticFeedback.selectionClick());
+  }
+
   /// Crisp pulse on Next / Previous track actions.
   void transport() {
     if (_strength == HapticStrength.off || !_playerVibration) return;

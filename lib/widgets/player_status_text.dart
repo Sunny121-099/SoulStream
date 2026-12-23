@@ -135,31 +135,44 @@ class InlineLyricPreview extends StatelessWidget {
     final lyric = source == null || !hinglish
         ? source
         : HinglishLyrics.line(source);
-    // Restore v1.0.302's compact row: one lyric line, then only any
-    // mandatory source/author links, then the original expand chevron.
-    // No measured text layout or second credit row as playback advances.
+    // Keep attribution at the opposite leading corner, in this same
+    // compact row. Give the timed lyric the remaining trailing space.
+    final credited = lines.isNotEmpty && lyrics.needsCredit;
     return InkWell(
       onTap: onTap,
-      child: Row(children: [
-        Expanded(
-          child: InlineLyricStatus(
-            lyric?.text ?? 'Lyrics',
-            key: ValueKey((lyrics.provider, lyrics.requiredCreditLink)),
-            line: i,
-            timedLine: lyric,
-            position: position,
-            waveActive: waveActive,
+      child: LayoutBuilder(builder: (context, constraints) {
+        return Row(children: [
+          if (credited) ...[
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .48),
+              child: openCreditLink == null
+                  ? LyricsCredit(lyrics, compact: true)
+                  : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Align(
+              alignment: credited
+                  ? AlignmentDirectional.centerEnd
+                  : AlignmentDirectional.centerStart,
+              child: InlineLyricStatus(
+                lyric?.text ?? 'Lyrics',
+                key: ValueKey((lyrics.provider, lyrics.requiredCreditLink)),
+                line: i,
+                timedLine: lyric,
+                position: position,
+                waveActive: waveActive,
+                trailing: credited,
+              ),
+            ),
           ),
-        ),
-        if (lines.isNotEmpty && lyrics.needsCredit)
-          Flexible(child: openCreditLink == null
-              ? LyricsCredit(lyrics, compact: true)
-              : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!)),
-        const Tooltip(
-          message: 'Open full lyrics',
-          child: Icon(Icons.chevron_right, size: 18),
-        ),
-      ]),
+          const Tooltip(
+            message: 'Open full lyrics',
+            child: Icon(Icons.chevron_right, size: 18),
+          ),
+        ]);
+      }),
     );
   }
 }
@@ -174,6 +187,7 @@ class InlineLyricStatus extends StatelessWidget {
     this.timedLine,
     this.position = Duration.zero,
     this.waveActive = false,
+    this.trailing = false,
   });
 
   final String text;
@@ -181,6 +195,7 @@ class InlineLyricStatus extends StatelessWidget {
   final LyricLine? timedLine;
   final Duration position;
   final bool waveActive;
+  final bool trailing;
 
   // Inherit the original player font/line metrics and accessibility scale.
   static const _style = TextStyle(
@@ -198,7 +213,7 @@ class InlineLyricStatus extends StatelessWidget {
     // text treatment when timing spans are absent or inconsistent.
     if (lyric == null || !_hasValidWordTiming) {
       return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: _style);
+          textAlign: trailing ? TextAlign.end : null, style: _style);
     }
 
     final words = lyric.words;
@@ -227,6 +242,7 @@ class InlineLyricStatus extends StatelessWidget {
       ]),
       style: _style,
       semanticsLabel: text,
+      textAlign: trailing ? TextAlign.end : null,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -243,13 +259,13 @@ class InlineLyricStatus extends StatelessWidget {
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       layoutBuilder: (current, previous) => Stack(
-        alignment: AlignmentDirectional.centerStart,
+        alignment: trailing ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
         children: [
           // Fast seeks can cross multiple lines; retain only the most recent
           // outgoing line so older words cannot stack or affect row size.
           if (previous.isNotEmpty)
             Positioned.fill(child: Align(
-              alignment: AlignmentDirectional.centerStart,
+              alignment: trailing ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
               child: ExcludeSemantics(child: previous.last),
             )),
           if (current != null) current,

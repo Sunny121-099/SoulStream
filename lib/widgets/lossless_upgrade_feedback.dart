@@ -4,84 +4,107 @@ import 'package:flutter/material.dart';
 
 import '../services/manual_quality_upgrade.dart';
 
-/// The full-player overflow entry includes all native-verified higher formats.
+/// A small, transient status attached to the action that requested quality.
+class LosslessUpgradeNotice extends StatelessWidget {
+  const LosslessUpgradeNotice(this.message, {super.key});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Text(message,
+      key: const ValueKey('lossless_upgrade_notice'),
+      style: const TextStyle(fontSize: 11),
+    ),
+  );
+}
+
+/// Keep the menu open and the title stable; only a deliberate request adds
+/// a temporary status immediately below this particular entry.
 class LosslessUpgradeMenuTile extends StatelessWidget {
   const LosslessUpgradeMenuTile({
     super.key,
     required this.quality,
+    required this.feedback,
     required this.onTap,
   });
 
   final ManualQualityUpgrade quality;
+  final LosslessUpgradeFeedback feedback;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: quality.changes,
+    listenable: Listenable.merge([quality.changes, feedback]),
     builder: (context, _) {
-      final active = quality.activeLabel;
+      final busy = quality.busy || feedback.pending;
+      final message = feedback.message;
       return ListTile(
         key: const ValueKey('lossless_upgrade_menu_tile'),
-        leading: quality.busy
+        leading: busy
             ? const SizedBox.square(
                 dimension: 22, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.high_quality_outlined),
-        title: Text(quality.busy ? 'Checking…' : active ?? 'Upgrade quality'),
-        subtitle: Text(active != null
-            ? 'Playing this song at upgraded quality'
-            : 'This song only · Saved quality stays unchanged'),
-        onTap: quality.busy || active != null ? null : onTap,
+        title: const Text('Upgrade quality'),
+        subtitle: message == null ? null : LosslessUpgradeNotice(message),
+        onTap: busy || quality.activeLabel != null ? null : onTap,
       );
     },
   );
 }
 
-/// One transient, non-interactive notice for a deliberate tap. Keep it
-/// independent of playhead changes and the lossless-only preparation result.
-class LosslessUpgradeFeedback {
-  OverlayEntry? _notice;
+/// Own just the feedback for one action surface. Closing that surface
+/// discards its notice, without cancelling the requested playback operation.
+class LosslessUpgradeFeedback extends ChangeNotifier {
+  String? _message;
+  String? get message => _message;
+  bool _pending = false;
+  bool get pending => _pending;
   Timer? _dismissTimer;
   Listenable? _currentChanges;
   VoidCallback? _listener;
   int _revision = 0;
-  bool Function()? _isCurrent;
-  bool _settled = false;
 
-  void request(
-    BuildContext context, {
+  void request({
     required ManualQualityUpgrade quality,
     required Listenable currentChanges,
     required bool Function() isCurrent,
     required Future<QualityUpgradeResult> Function() run,
   }) {
-    if (!isCurrent() || quality.activeLabel != null || quality.busy) return;
-    dispose();
+    if (!isCurrent() || quality.activeLabel != null ||
+        quality.busy || _pending) return;
+    _reset();
     final revision = _revision;
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    _isCurrent = isCurrent;
+    _pending = true;
     _currentChanges = currentChanges;
-    _settled = false;
     void changed() {
-      if (revision == _revision && !isCurrent()) dispose();
+      if (revision == _revision && !isCurrent()) clear();
     }
     _listener = changed;
     currentChanges.addListener(changed);
-    _show(overlay, 'Checking…');
+    _message = 'Checking…';
+    notifyListeners();
+
+    void finish(String message) {
+      _pending = false;
+      _message = message;
+      _dismissTimer = Timer(const Duration(milliseconds: 2500), clear);
+      notifyListeners();
+    }
     void failed() {
-      _settled = true;
       // A stricter route, buffer or recording-verification gate can reject
       // the switch even when better metadata exists. Never claim otherwise.
-      _show(overlay, 'Higher quality not safely available\nCurrent quality kept');
+      finish('Higher quality unavailable · Current quality kept');
     }
     unawaited(Future<QualityUpgradeResult>.sync(run).then((result) {
       if (revision != _revision || !isCurrent()) return;
-      _settled = true;
       final active = quality.activeLabel;
       if ((result == QualityUpgradeResult.upgraded ||
           result == QualityUpgradeResult.alreadyActive) && active != null) {
-        _show(overlay, 'Upgraded to $active');
+        finish('Upgraded to $active');
       } else if (result == QualityUpgradeResult.cancelled) {
-        dispose();
+        clear();
       } else {
         failed();
       }
@@ -90,68 +113,28 @@ class LosslessUpgradeFeedback {
     }));
   }
 
-  void _show(OverlayState? overlay, String message) {
-    _removeNotice();
-    if (overlay == null || !overlay.mounted || _isCurrent?.call() != true) {
-      if (_settled) _stopListening();
-      return;
-    }
-    final entry = OverlayEntry(builder: (context) => Positioned(
-      left: 24,
-      right: 24,
-      bottom: 24,
-      child: IgnorePointer(child: SafeArea(
-        top: false,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: Material(
-            color: const Color(0xF029292B),
-            borderRadius: BorderRadius.circular(18),
-            elevation: 3,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(message,
-                  key: const ValueKey('lossless_upgrade_notice'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 13)),
-              ),
-            ),
-          ),
-        ),
-      )),
-    ));
-    _notice = entry;
-    overlay.insert(entry);
-    _dismissTimer = Timer(const Duration(milliseconds: 2500), () {
-      _removeNotice();
-      if (_settled) _stopListening();
-    });
-  }
-
-  void _removeNotice() {
+  void _reset() {
+    _revision++;
     _dismissTimer?.cancel();
     _dismissTimer = null;
-    final entry = _notice;
-    _notice = null;
-    if (entry != null) {
-      entry.remove();
-      entry.dispose();
-    }
-  }
-
-  void _stopListening() {
     final listener = _listener;
     if (listener != null) _currentChanges?.removeListener(listener);
     _currentChanges = null;
     _listener = null;
-    _isCurrent = null;
+    _message = null;
+    _pending = false;
   }
 
+  /// Forget this surface's notice and ignore a late completion.
+  void clear() {
+    final changed = _message != null || _pending;
+    _reset();
+    if (changed) notifyListeners();
+  }
+
+  @override
   void dispose() {
-    _revision++;
-    _stopListening();
-    _removeNotice();
+    _reset();
+    super.dispose();
   }
 }
