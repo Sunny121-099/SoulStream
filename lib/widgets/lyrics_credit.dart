@@ -83,7 +83,7 @@ class LyricsCredit extends StatelessWidget {
       builder: (dialog) => SoulGlassSimpleDialog(
         title: const Text('Lyrics text size'),
         children: [
-          for (final entry in const {0.85: 'Small', 1.0: 'Default', 1.15: 'Large', 1.3: 'Extra large'}.entries)
+          for (final entry in {0.85: 'Small', 1.0: 'Default', 1.15: 'Large', 1.3: 'Extra large'}.entries)
             SimpleDialogOption(
               onPressed: () => Navigator.of(dialog).pop(entry.key),
               child: Text(entry.value),
