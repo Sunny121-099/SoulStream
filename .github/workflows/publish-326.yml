@@ -1,0 +1,89 @@
+name: Publish verified SoulStream v1.0.326
+
+on:
+  push:
+    branches: ['release/publish-326']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: github.repository == 'Sunny121-099/SoulStream' && github.ref == 'refs/heads/release/publish-326'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_SHA: 671d24881502d177a889635aeda38dfa9ae864da
+      VERIFIED_RUN: '51290825812'
+      VERIFIED_ARTIFACT: '17645806964'
+      TAG: v1.0.326
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact tested source and artifact
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$VERIFIED_SHA"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .head_sha)" = "$VERIFIED_SHA"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .name)" = official-signed-candidate
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .workflow_run.id)" = "$VERIFIED_RUN"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .digest)" = 'sha256:651f5cf3874c7dbf036a3c4ce4993ca938fa31c3947a1fec68ebaaa2e0b789fc'
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Release already exists; stopping to avoid overwrite'; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-signed-candidate
+          run-id: 51290825812
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Independently validate APK and release poster
+        run: |
+          set -euo pipefail
+          sha256sum -c verified/APK-SHA256.txt
+          echo '366f6f1c031d819e07a51c700219a304c413fa169f97aaf73339cbeeba1a7f59  verified/app-release.apk' | sha256sum -c -
+          test "$(cat verified/SourceCommit.txt)" = "$VERIFIED_SHA"
+          test "$(cat verified/PosterBlob.txt)" = 4cfa0e3a099ae781238578a620ba13daf4459c3a
+          test -s verified/Home.png
+          grep -F 'sunny121-099.github.io: verified' verified/AppLinks.txt
+          grep -E 'topResumedActivity|mResumedActivity' verified/LinkActivity.txt | grep -F 'com.soulstream.app/'
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs verified/app-release.apk > /tmp/publish-signature.txt
+          cert=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' /tmp/publish-signature.txt | sort -u)
+          test "$cert" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
+          "$(dirname "$signer")/aapt" dump badging verified/app-release.apk | grep -F "package: name='com.soulstream.app' versionCode='326' versionName='1.0.326'"
+          test "$(git hash-object assets/readme/posters/soulstream-pearl-white.png)" = 7695512e802bab7f4fadde2c80d64b8b84f4ac0a
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)" = v1.0.325
+      - name: Publish the verified official release
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$VERIFIED_SHA"
+          cat > release-notes.md <<'NOTES'
+          <!-- soulstream-update: important | Compatibility and listening improvements -->
+          
+          # SoulStream v1.0.326
+          
+          ![SoulStream — Pearl White](https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.326/soulstream-pearl-white.png)
+          
+          **Important compatibility update**
+          
+          - Refreshed the update dialog with a Pearl White poster, actual release notes, and download progress; updating is always optional.
+          - Added **Save to your storage device** in Settings. New downloads are app-only by default; opt in to save them to accessible device storage. Existing downloads are not moved or deleted.
+          - Improved SoulMate participant-name selection and remembered names, including account-aware Spotify display names.
+          - Separated optional diagnostics consent from the local display-name preference for future private bug reports; the latter does not send any personal data.
+          - Improved GitHub repository and shared-link compatibility checks in preparation for a possible future account change. No account rename or domain switch has been made; the current published Android link host was verified.
+          - General reliability and privacy refinements.
+          
+          **Download:** Choose `app-release.apk` below. This is the official Android package with the same production signing certificate. An actual in-place upgrade from v1.0.325, offline Home launch and current HTTPS song-link routing passed automated Android 13 checks. Track and service availability can vary. Remote named reporting is not activated.
+          
+          Crafted by Sunny.
+          NOTES
+          gh release create "$TAG" verified/app-release.apk assets/readme/posters/soulstream-pearl-white.png --target "$VERIFIED_SHA" --title 'SoulStream v1.0.326' --notes-file release-notes.md --draft
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json assets --jq '[.assets[] | select(.name == "app-release.apk" and .size == 80337051)] | length')" = 1
+          test "$(gh release view "$TAG" --json assets --jq '[.assets[] | select(.name == "soulstream-pearl-white.png")] | length')" = 1
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$VERIFIED_SHA"
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)" = "$TAG"
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq '.assets[] | select(.name=="app-release.apk") | .digest')" = 'sha256:366f6f1c031d819e07a51c700219a304c413fa169f97aaf73339cbeeba1a7f59'
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets
