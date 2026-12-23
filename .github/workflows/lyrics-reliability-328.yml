@@ -1,0 +1,25 @@
+name: Lyrics reliability isolated tests
+on:
+  push:
+    branches: [verify/lyrics-reliability-final-328]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --no-pub test/lyrics_reliability_328_test.dart test/full_player_status_text_test.dart test/player_lyrics_style_test.dart test/playback_artwork_test.dart
+      - name: Compile native translation bridge (no APK)
+        working-directory: android
+        run: ./gradlew :app:compileDebugKotlin
