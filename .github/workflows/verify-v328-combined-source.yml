@@ -1,0 +1,80 @@
+name: Verify combined v328 source only
+on:
+  push:
+    branches: [verify/v328-combined-source-r3]
+permissions:
+  contents: read
+jobs:
+  flutter:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/v328-combined-source-r3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm immutable integrated product
+        run: |
+          test "$(git rev-parse HEAD^)" = '5270d17d4121a0b172b84419dd5de8de1cb515a1'
+          test "$(git rev-parse HEAD^^{tree})" = '80e821390ecb5953ad896a22228942de260e5de1'
+          test "$(git diff HEAD^ HEAD --name-only)" = '.github/workflows/verify-v328-combined-source.yml'
+          test "$(git diff --name-only 1bc4e7587e59dbe5d304668d14566ed6536ffe63 HEAD^ | wc -l)" -eq 63
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Analyze and test entire deterministic Flutter suite
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          mapfile -t files < <(find test -type f -name '*_test.dart' ! -path test/youtube_stream_test.dart | sort)
+          test "${#files[@]}" -gt 0
+          timeout 1000 flutter test --no-pub "${files[@]}"
+          flutter test --no-pub test/soulmate_phone_config_test.dart --dart-define=SOULSTREAM_PRIVATE_TEST_BUILD=true --dart-define=SOULSTREAM_SOULMATE_TEST=true --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_ANALYTICS_PREVIEW=true --dart-define=SOULSTREAM_SOULMATE_API_KEY=placeholder --dart-define=SOULSTREAM_SOULMATE_APP_ID=placeholder --dart-define=SOULSTREAM_SOULMATE_PROJECT_ID=demo-soulmate-local --dart-define=SOULSTREAM_SOULMATE_SENDER_ID=placeholder --dart-define=SOULSTREAM_SOULMATE_DATABASE_URL=https://demo-soulmate-local.asia-southeast1.firebasedatabase.app
+          flutter test --no-pub --plain-name 'Soulmate is gated, searchable, and navigates from Settings' test/settings_and_recommendations_regression_test.dart --dart-define=SOULSTREAM_PRIVATE_TEST_BUILD=true --dart-define=SOULSTREAM_SOULMATE_TEST=true --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_ANALYTICS_PREVIEW=true
+          flutter test --no-pub --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_TRACK_LINKS_READY=true --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io test/shared_song_screen_test.dart test/song_share_link_test.dart
+          flutter test --no-pub --dart-define=SOULSTREAM_TRACK_LINKS_READY=true --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io test/shared_song_screen_test.dart test/song_share_link_test.dart
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/song_share_web_test.mjs
+  native:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/v328-combined-source-r3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Native audio continuity and updater policy
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/audio-probe" "$RUNNER_TEMP/update-policy"
+          javac --release 8 -d "$RUNNER_TEMP/audio-probe" android/playback/com/soulstream/audio/{PcmSplice,LosslessHeader}.java android/checks/{ContinuityProbe,LosslessHeaderProbe}.java
+          java -cp "$RUNNER_TEMP/audio-probe" com.soulstream.audio.ContinuityProbe
+          java -cp "$RUNNER_TEMP/audio-probe" com.soulstream.audio.LosslessHeaderProbe
+          javac --release 8 -d "$RUNNER_TEMP/update-policy" android/app/src/main/java/com/soulstream/app/AppUpdateUrlPolicy.java android/checks/AppUpdatePolicyProbe.java
+          java -cp "$RUNNER_TEMP/update-policy" AppUpdatePolicyProbe
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - name: Compile native Kotlin including gated ML Kit bridge (no APK)
+        working-directory: android
+        run: bash ./gradlew :app:compileDebugKotlin
+  backend:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/v328-combined-source-r3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Backend deterministic security, retry and recognition tests (no deployment)
+        working-directory: backend
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m unittest -v test_security test_song_recognition
