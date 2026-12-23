@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/models/song.dart';
+import 'package:soulstream/screens/audio_converter_screen.dart';
+import 'package:soulstream/screens/downloads_screen.dart';
 import 'package:soulstream/screens/settings_screen.dart';
 import 'package:soulstream/services/app_preferences.dart';
 import 'package:soulstream/services/home_recommendations.dart';
@@ -405,6 +407,37 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'spotify');
     await tester.pumpAndSettle();
     expect(find.text('Account'), findsOneWidget);
+  });
+
+  testWidgets('Audio Converter is available only on the Downloads screen',
+      (tester) async {
+    registerPlatformMocks();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await AppPreferences.instance.init();
+
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Downloads'));
+    await tester.pumpAndSettle();
+    expect(find.text('Downloads'), findsOneWidget);
+    expect(find.text('Playback'), findsOneWidget);
+    expect(find.text('Audio Converter'), findsNothing);
+    expect(find.byTooltip('Audio Converter'), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'audio converter');
+    await tester.pumpAndSettle();
+    expect(find.text('Audio Converter'), findsNothing);
+    expect(find.byTooltip('Audio Converter'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+    await tester.pumpAndSettle();
+    final converter = find.byTooltip('Audio Converter');
+    expect(converter, findsOneWidget);
+    await tester.tap(converter);
+    await tester.pumpAndSettle();
+    expect(find.byType(AudioConverterScreen), findsOneWidget);
+    expect(find.text('Pick & Convert Audio File'), findsOneWidget);
   });
 
   group('Settings subpages live switch tapping & persistence', () {
