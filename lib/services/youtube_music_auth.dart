@@ -22,6 +22,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
   static const _cookieKey = 'ytm_auth_cookie';
   static const _accountKey = 'ytm_account_name';
   static const _historySyncKey = 'ytm_history_sync_session_v1';
+  static const _likedSongsImportKey = 'ytm_liked_songs_import_session_v1';
   static const _givenNameKey = 'ytm_given_name';
   static const _channel = MethodChannel('com.soulstream.app/local_audio');
 
@@ -32,6 +33,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
   int _historyConsentRevision = 0;
   String _historySession = '';
   String _historyConsent = '';
+  String _likedSongsConsent = '';
+  int _likedSongsConsentChange = 0;
   Future<void>? _loadFuture;
   Future<String?>? _profileLookup;
   int _profileLookupRevision = -1;
@@ -44,6 +47,31 @@ class YouTubeMusicAuth extends ChangeNotifier {
   int get historyConsentRevision => _historyConsentRevision;
   bool get historySyncEnabled => isSignedIn &&
       _historySession.isNotEmpty && _historyConsent == _historySession;
+
+  /// Read-only account library permission; separate from listening history sync.
+  /// The stored marker binds to the same local session, never a remote identity.
+  bool get likedSongsImportEnabled => isSignedIn &&
+      _historySession.isNotEmpty && _likedSongsConsent == _historySession;
+
+  Future<void> setLikedSongsImportEnabled(bool enabled) async {
+    if (enabled && !isSignedIn) return;
+    final revision = _sessionChange;
+    final change = ++_likedSongsConsentChange;
+    final session = _historySession;
+    if (!enabled) {
+      _likedSongsConsent = '';
+      notifyListeners();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (revision != _sessionChange || change != _likedSongsConsentChange) return;
+    final saved = enabled
+        ? await prefs.setString(_likedSongsImportKey, session)
+        : await prefs.remove(_likedSongsImportKey);
+    if (!saved) throw StateError('Could not save liked songs preference.');
+    if (revision != _sessionChange || change != _likedSongsConsentChange) return;
+    _likedSongsConsent = enabled ? session : '';
+    notifyListeners();
+  }
 
   static String _historySessionFor(String cookie) =>
       extractSapisid(cookie) == null ? '' :
@@ -204,6 +232,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
       _accountName = (prefs.getString(_accountKey) ?? '').trim();
       _historySession = _historySessionFor(_cookie);
       _historyConsent = prefs.getString(_historySyncKey) ?? '';
+      _likedSongsConsent = prefs.getString(_likedSongsImportKey) ?? '';
       notifyListeners();
     } catch (_) {}
   }
@@ -215,6 +244,10 @@ class YouTubeMusicAuth extends ChangeNotifier {
   }) async {
     final change = ++_sessionChange;
     final sameSession = _historySessionFor(cookie.trim()) == _historySession && _historySession.isNotEmpty;
+    if (!sameSession) {
+      _likedSongsConsent = '';
+      _likedSongsConsentChange++;
+    }
     final oldGivenName = _givenName;
     final oldAccountName = _accountName;
     _givenName = safeFirstName(givenName) ?? (sameSession ? oldGivenName : '');
@@ -224,6 +257,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (change != _sessionChange) return;
+      if (!sameSession) await prefs.remove(_likedSongsImportKey);
       if (change != _sessionChange) return;
       await prefs.setString(_cookieKey, _cookie);
       if (change != _sessionChange) return;
@@ -248,6 +283,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
     _accountName = '';
     _historySession = '';
     _historyConsent = '';
+    _likedSongsConsent = '';
+    _likedSongsConsentChange++;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -257,6 +294,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
         prefs.remove(_accountKey),
         prefs.remove(_givenNameKey),
         prefs.remove(_historySyncKey),
+        prefs.remove(_likedSongsImportKey),
       ]);
     } catch (_) {}
   }

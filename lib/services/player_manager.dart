@@ -35,6 +35,7 @@ import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_history_sync.dart';
+import 'liked_song_identity.dart';
 import 'youtube_public_client.dart' show normalizationGain, ResolvedAudio, resolveYouTubeUpgradeFormats;
 import 'lossless_upgrade.dart';
 import 'higher_lossy_upgrade.dart';
@@ -588,7 +589,62 @@ class PlayerManager extends ChangeNotifier {
   Song? get requestedYouTubeSong => _requestedYouTubeSong;
 
   List<Song> _favorites = [];
-  List<Song> get favorites => List.unmodifiable(_favorites.where(AiCatalogPolicy.allowsSong));
+  // Account likes are kept separate from device-owned favorites, and discarded
+  // immediately on logout, account change or revoked read permission.
+  List<Song> _ytmLikes = [];
+  int _ytmLikesSession = -1;
+  int _ytmLikesGeneration = 0;
+  bool _ytmLikesLoaded = false;
+  bool _ytmLikesLoading = false;
+  String? _ytmLikesError;
+
+  bool get _validYouTubeLikesScope => YouTubeMusicAuth().likedSongsImportEnabled &&
+      YouTubeMusicAuth().sessionRevision == _ytmLikesSession;
+  List<Song> get _visibleYouTubeLikes => _validYouTubeLikesScope ? _ytmLikes : const [];
+  bool get isSyncingYouTubeLikes => _validYouTubeLikesScope && _ytmLikesLoading;
+  bool get hasSyncedYouTubeLikes => _validYouTubeLikesScope && _ytmLikesLoaded;
+  String? get youtubeLikesError => _validYouTubeLikesScope ? _ytmLikesError : null;
+
+  List<Song> get favorites => List.unmodifiable(
+      mergeLikedSongs(_favorites, _visibleYouTubeLikes).where(AiCatalogPolicy.allowsSong));
+
+  void _reconcileYouTubeLikesScope() {
+    final auth = YouTubeMusicAuth();
+    if (_ytmLikesSession != auth.sessionRevision || !auth.likedSongsImportEnabled) {
+      _ytmLikesGeneration++;
+      _ytmLikesSession = auth.sessionRevision;
+      _ytmLikes = [];
+      _ytmLikesLoaded = false;
+      _ytmLikesLoading = false;
+      _ytmLikesError = null;
+    }
+  }
+
+  Future<void> syncYouTubeLikes() async {
+    final auth = YouTubeMusicAuth();
+    await auth.ensureLoaded();
+    _reconcileYouTubeLikesScope();
+    if (!_validYouTubeLikesScope || _ytmLikesLoading || _likeWrites.isNotEmpty) return;
+    final generation = ++_ytmLikesGeneration;
+    _ytmLikesLoading = true;
+    _ytmLikesError = null;
+    notifyListeners();
+    bool current() => _validYouTubeLikesScope && generation == _ytmLikesGeneration;
+    try {
+      final remote = await _youtube.fetchSignedInLikedSongs();
+      if (!current()) return;
+      // Only a complete successful read may replace the snapshot.
+      _ytmLikes = remote.map((item) => item.toSong()).toList(growable: false);
+      _ytmLikesLoaded = true;
+    } catch (_) {
+      if (current()) _ytmLikesError = 'YouTube Music liked songs could not be refreshed.';
+    } finally {
+      if (current()) {
+        _ytmLikesLoading = false;
+        notifyListeners();
+      }
+    }
+  }
 
   bool _personalizedRecommendations = true;
   bool get personalizedRecommendations => _personalizedRecommendations;
@@ -739,12 +795,14 @@ class PlayerManager extends ChangeNotifier {
   }
 
   void _onYouTubeAuthChanged() {
+    _reconcileYouTubeLikesScope();
     if (YouTubeMusicAuth().isSignedIn) {
       unawaited(syncYouTubeLibrary());
+      if (_validYouTubeLikesScope && !_ytmLikesLoaded) unawaited(syncYouTubeLikes());
     } else if (_ytmPlaylists.isNotEmpty) {
       _ytmPlaylists = [];
-      notifyListeners();
     }
+    notifyListeners();
   }
 
   AudioRouteSnapshot _parseAudioRoute(dynamic raw) {
@@ -1007,7 +1065,7 @@ class PlayerManager extends ChangeNotifier {
           _bufferTimer?.cancel();
           _bufferTimer = null;
         }
-        UsageTracker().setPlaying(state.playing);
+        UsageTracker().setPlaying(state.playing && state.processingState == ProcessingState.ready, song: song);
         if (state.processingState == ProcessingState.completed) {
           _handleTrackCompleted();
         }
@@ -1527,6 +1585,7 @@ class PlayerManager extends ChangeNotifier {
       await YouTubeMusicAuth().ensureLoaded();
       if (YouTubeMusicAuth().isSignedIn) {
         unawaited(syncYouTubeLibrary());
+        if (YouTubeMusicAuth().likedSongsImportEnabled) unawaited(syncYouTubeLikes());
       }
     } catch (_) {}
   }
@@ -1537,28 +1596,14 @@ class PlayerManager extends ChangeNotifier {
     if (!auth.isSignedIn || _isSyncingLibrary) return;
 
     _isSyncingLibrary = true;
+    final revision = auth.sessionRevision;
     notifyListeners();
     try {
-      final results = await Future.wait([
-        _youtube.fetchSignedInLikedSongs(),
-        _youtube.fetchSignedInPlaylists(),
-      ]);
-      final remoteLikes = (results[0] as List<YouTubeVideoItem>)
-          .map((item) => item.toSong())
-          .toList();
-      final remotePlaylists = results[1] as List<YouTubePlaylist>;
-
-      var favChanged = false;
-      for (final liked in remoteLikes.reversed) {
-        if (!_favorites.any((existing) => _matchesSong(existing, liked))) {
-          _favorites.insert(0, liked);
-          favChanged = true;
-        }
+      final remotePlaylists = await _youtube.fetchSignedInPlaylists();
+      if (auth.isSignedIn && auth.sessionRevision == revision) {
+        _ytmPlaylists = remotePlaylists;
       }
-      if (favChanged) {
-        await _saveList(_favKey, _favorites.map((s) => s.toJson()).toList());
-      }
-      _ytmPlaylists = remotePlaylists;
+      if (auth.likedSongsImportEnabled) unawaited(syncYouTubeLikes());
     } catch (_) {
       // Keep local library available if network fails.
     } finally {
@@ -1639,7 +1684,8 @@ class PlayerManager extends ChangeNotifier {
   }
 
   bool isFavorite(Song song) {
-    return _favorites.any((item) => _matchesSong(item, song));
+    return [..._favorites, ..._visibleYouTubeLikes]
+        .any((item) => _matchesSong(item, song) || matchesLikedSong(item, song));
   }
 
   final _likeWrites = <String, Future<void>>{};
@@ -1648,7 +1694,12 @@ class PlayerManager extends ChangeNotifier {
     if (!AiCatalogPolicy.allowsSong(song)) return;
     final bool nowLiked;
     if (isFavorite(song)) {
-      _favorites.removeWhere((item) => _matchesSong(item, song));
+      _favorites.removeWhere((item) => _matchesSong(item, song) || matchesLikedSong(item, song));
+      // This is an explicit heart tap, not an automatic remote edit.
+      if (_validYouTubeLikesScope) {
+        _ytmLikes = _ytmLikes.where((item) =>
+            !matchesLikedSong(item, song) && !_matchesSong(item, song)).toList(growable: false);
+      }
       nowLiked = false;
     } else {
       _favorites.insert(0, song);
@@ -1669,15 +1720,33 @@ class PlayerManager extends ChangeNotifier {
     if (song.isYouTubeMusic && YouTubeMusicAuth().isSignedIn) {
       // Preserve tap order per recording even if the network is slow.
       final id = song.youtubeVideoId;
+      final auth = YouTubeMusicAuth();
+      final revision = auth.sessionRevision;
+      // Do not let a response started before this explicit tap restore a
+      // pre-tap snapshot; refresh only after the newest write concludes.
+      if (_validYouTubeLikesScope) {
+        _ytmLikesGeneration++;
+        _ytmLikesLoading = false;
+      }
       final pending = _likeWrites[id] ?? Future<void>.value();
       final write = pending.then((_) async {
-        if (isFavorite(song) == nowLiked) {
-          await _youtube.setVideoLikeStatus(id, liked: nowLiked);
+        if (auth.isSignedIn && auth.sessionRevision == revision &&
+            isFavorite(song) == nowLiked) {
+          final saved = await _youtube.setVideoLikeStatus(id, liked: nowLiked,
+              expectedSessionRevision: revision);
+          if (auth.sessionRevision == revision && _validYouTubeLikesScope && !saved) {
+            _ytmLikesError = 'YouTube Music did not confirm the heart change. Refresh to check.';
+            notifyListeners();
+          }
         }
       }).catchError((Object _) {});
       _likeWrites[id] = write;
       unawaited(write.whenComplete(() {
-        if (_likeWrites[id] == write) _likeWrites.remove(id);
+        if (_likeWrites[id] == write) {
+          _likeWrites.remove(id);
+          if (auth.sessionRevision == revision && _validYouTubeLikesScope &&
+              _likeWrites.isEmpty) unawaited(syncYouTubeLikes());
+        }
       }));
     }
   }
@@ -1692,7 +1761,7 @@ class PlayerManager extends ChangeNotifier {
       _playCounts.update(song.id, (c) => c + 1, ifAbsent: () => 1);
       unawaited(_savePlayCounts());
     }
-    UsageTracker().recordPlay();
+    UsageTracker().recordPlay(song);
     _saveList(_historyKey, _history.map((s) => s.toJson()).toList());
   }
 
@@ -1705,6 +1774,7 @@ class PlayerManager extends ChangeNotifier {
 
   void clearHistory() {
     _history.clear();
+    UsageTracker().clearListeningDetails();
     _clearRadioMemory();
     _saveList(_historyKey, const []);
     notifyListeners();

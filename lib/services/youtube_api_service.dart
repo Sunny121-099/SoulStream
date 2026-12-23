@@ -359,24 +359,136 @@ class YouTubeApiService {
     return shelves;
   }
 
+  /// Read the entire authenticated Liked Songs playlist. The account/consent
+  /// guard is checked before every page and after every awaited response.
+  /// An incomplete response is never presented as the full collection.
   Future<List<YouTubeVideoItem>> fetchSignedInLikedSongs() async {
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
-    if (!auth.isSignedIn) return const [];
-    try {
-      final response = await browseYouTubeMusic('FEmusic_liked_videos');
-      if (response.statusCode == 200) {
-        final items = parseCatalogTracks(
-          jsonDecode(response.body)['contents'],
-          fromPlaylist: true,
-        );
-        if (items.isNotEmpty) return items;
+    final revision = auth.sessionRevision;
+    bool current() => auth.sessionRevision == revision &&
+        auth.isSignedIn && auth.likedSongsImportEnabled;
+    Future<Object?> read(Future<http.Response> request) async {
+      final response = await request;
+      if (!current()) throw StateError('Liked Songs session changed');
+      if (response.statusCode != 200) {
+        throw StateError('Liked Songs unavailable');
       }
-      final fallback = await playlistTracks('VLLM');
-      return fallback.items;
-    } catch (_) {
-      return const [];
+      return jsonDecode(response.body);
     }
+    if (!current()) throw StateError('Liked Songs permission required');
+    // VLLM is YouTube Music's account Liked Songs playlist, not a public search.
+    final first = await read(browseYouTubeMusic('VLLM', sessionHeaders: auth.authHeaders()));
+    final initial = _likedPlaylistPage(first);
+    final Object? selected;
+    if (initial.found) {
+      selected = first;
+    } else {
+      selected = await read(browseYouTubeMusic('FEmusic_liked_videos', sessionHeaders: auth.authHeaders()));
+    }
+    return collectLikedSongsPages(
+      selected,
+      (token) async {
+        if (!current()) throw StateError('Liked Songs session changed');
+        return read(postYouTubeMusic('browse', {'continuation': token}, sessionHeaders: auth.authHeaders()));
+      },
+      isCurrent: current,
+    );
+  }
+
+  /// Page traversal is injectable for deterministic tests without account data.
+  @visibleForTesting
+  static Future<List<YouTubeVideoItem>> collectLikedSongsPages(
+    Object? initial,
+    Future<Object?> Function(String token) continuation, {
+    bool Function()? isCurrent,
+  }) async {
+    final tracks = <String, YouTubeVideoItem>{};
+    final seenTokens = <String>{};
+    var next = initial;
+    for (var page = 0; page < 100; page++) {
+      if (isCurrent?.call() == false) throw StateError('Liked Songs session changed');
+      final parsed = _likedPlaylistPage(next);
+      if (!parsed.found) throw const FormatException('Invalid Liked Songs page');
+      for (final item in parseCatalogTracks(parsed.rows, fromPlaylist: true)) {
+        tracks.putIfAbsent(item.videoId, () => item);
+      }
+      if (parsed.tokens.isEmpty) return List.unmodifiable(tracks.values);
+      // The playlist stream has one next page. Refuse ambiguous or cycling
+      // cursors rather than silently dropping tracks, or visiting other shelves.
+      if (parsed.tokens.length != 1 || !seenTokens.add(parsed.tokens.single)) {
+        throw const FormatException('Incomplete Liked Songs playlist');
+      }
+      next = await continuation(parsed.tokens.single);
+    }
+    throw const FormatException('Liked Songs pagination limit reached');
+  }
+
+  static ({bool found, List<Object?> rows, Set<String> tokens}) _likedPlaylistPage(Object? payload) {
+    var found = false;
+    final rows = <Object?>[];
+    final tokens = <String>{};
+
+    void token(Object? value) {
+      if (value is String && value.isNotEmpty) tokens.add(value);
+    }
+
+    void collectContinuation(Object? value) {
+      if (value is List) {
+        for (final child in value) {
+          collectContinuation(child);
+        }
+      } else if (value is Map) {
+        final next = value['nextContinuationData'];
+        if (next is Map) token(next['continuation']);
+        final cursor = value['continuationItemRenderer'];
+        if (cursor is Map) {
+          final endpoint = cursor['continuationEndpoint'];
+          if (endpoint is Map) {
+            final command = endpoint['continuationCommand'];
+            if (command is Map) token(command['token']);
+          }
+        }
+      }
+    }
+
+    void addRows(Object? value) {
+      if (value is! List) return;
+      found = true;
+      rows.addAll(value);
+      collectContinuation(value);
+    }
+
+    void visit(Object? value) {
+      if (value is List) {
+        for (final child in value) {
+          visit(child);
+        }
+      } else if (value is Map) {
+        for (final key in const [
+          'musicPlaylistShelfRenderer', 'musicPlaylistShelfContinuation',
+          'musicShelfRenderer', 'musicShelfContinuation',
+        ]) {
+          final shelf = value[key];
+          if (shelf is Map) {
+            addRows(shelf['contents']);
+            collectContinuation(shelf['continuations']);
+            return;
+          }
+        }
+        final append = value['appendContinuationItemsAction'];
+        if (append is Map) {
+          addRows(append['continuationItems']);
+          return;
+        }
+        for (final child in value.values) {
+          visit(child);
+        }
+      }
+    }
+
+    visit(payload);
+    return (found: found, rows: rows, tokens: tokens);
   }
 
   Future<List<YouTubePlaylist>> fetchSignedInPlaylists() async {
@@ -395,14 +507,19 @@ class YouTubeApiService {
     return const [];
   }
 
-  Future<bool> setVideoLikeStatus(String videoId, {required bool liked}) async {
+  Future<bool> setVideoLikeStatus(String videoId, {required bool liked,
+      int? expectedSessionRevision}) async {
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
-    if (!auth.isSignedIn || videoId.isEmpty) return false;
+    if (!auth.isSignedIn || videoId.isEmpty ||
+        (expectedSessionRevision != null && auth.sessionRevision != expectedSessionRevision)) {
+      return false;
+    }
     try {
       final response = await postYouTubeMusic(
         liked ? 'like/like' : 'like/removelike',
         {'target': {'videoId': videoId}},
+        sessionHeaders: auth.authHeaders(),
       );
       return response.statusCode == 200;
     } catch (_) {

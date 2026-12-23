@@ -10,7 +10,9 @@ enum LyricsStyle {
   bitChord('Apple Music Style'),
   spotlight('Spotlight'),
   underline('Underline'),
-  stacked('Stacked');
+  stacked('Stacked'),
+  kinetic('Kinetic'),
+  cinematicFlow('Cinematic Flow');
 
   const LyricsStyle(this.label);
   final String label;

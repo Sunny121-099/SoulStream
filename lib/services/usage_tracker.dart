@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/song.dart';
+import 'listening_insights.dart';
 
 /// Tracks daily in-app and active playback time, persisted per calendar day.
 class UsageTracker extends ChangeNotifier {
@@ -15,6 +17,37 @@ class UsageTracker extends ChangeNotifier {
   static const String _totalListeningKey = 'usage_total_listening_seconds';
   static const String _totalPlaysKey = 'usage_total_plays';
   static const String _memberSinceKey = 'usage_member_since';
+  static const String _insightsKey = 'usage_local_listening_details_v1';
+  final ListeningLedger _ledger = ListeningLedger();
+  Future<void> _insightsWrite = Future<void>.value();
+  Song? _activeSong;
+  bool _insightsDirty = false;
+  bool _insightsReady = false;
+  bool _detailsClearedBeforeLoad = false;
+  List<ListeningEntry> get listeningDetails => _ledger.entries;
+
+  void clearListeningDetails() {
+    if (!_insightsReady) _detailsClearedBeforeLoad = true;
+    _ledger.clear();
+    _insightsDirty = true;
+    _persistInsights();
+    notifyListeners();
+  }
+
+  void _persistInsights() {
+    if (!_insightsReady || !_insightsDirty) return;
+    _insightsDirty = false;
+    _insightsWrite = _insightsWrite.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!await prefs.setString(_insightsKey, _ledger.encode())) {
+          _insightsDirty = true;
+        }
+      } catch (_) {
+        _insightsDirty = true;
+      }
+    });
+  }
 
   Timer? _ticker;
   bool _initialized = false;
@@ -37,8 +70,13 @@ class UsageTracker extends ChangeNotifier {
     return '${now.month.toString().padLeft(2, '0')}/${(now.year % 100).toString().padLeft(2, '0')}';
   }
 
-  void recordPlay() {
+  void recordPlay([Song? song]) {
     _totalPlays++;
+    if (song != null) {
+      _ledger.add(song, DateTime.now(), plays: 1);
+      _insightsDirty = true;
+      _persistInsights();
+    }
     unawaited(_saveTotals());
     notifyListeners();
   }
@@ -51,12 +89,16 @@ class UsageTracker extends ChangeNotifier {
     if (_initialized) return;
     _initialized = true;
     await _load();
+    _insightsReady = true;
+    _persistInsights();
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
   }
 
-  void setPlaying(bool playing) {
+  void setPlaying(bool playing, {Song? song}) {
     _isPlaying = playing;
+    _activeSong = playing ? song : null;
+    if (!playing) _persistInsights();
   }
 
   void _onTick() {
@@ -71,11 +113,17 @@ class UsageTracker extends ChangeNotifier {
     if (_isPlaying) {
       _listeningSeconds++;
       _totalListeningSeconds++;
+      final song = _activeSong;
+      if (song != null) {
+        _ledger.add(song, DateTime.now(), seconds: 1);
+        _insightsDirty = true;
+      }
     }
 
     if (_appSeconds % 10 == 0) {
       _save();
       unawaited(_saveTotals());
+      _persistInsights();
     }
     notifyListeners();
   }
@@ -87,6 +135,7 @@ class UsageTracker extends ChangeNotifier {
       final today = _todayKey();
       _totalListeningSeconds = prefs.getInt(_totalListeningKey) ?? 0;
       _totalPlays = prefs.getInt(_totalPlaysKey) ?? 0;
+      if (!_detailsClearedBeforeLoad) _ledger.load(prefs.getString(_insightsKey));
       _memberSince = prefs.getString(_memberSinceKey) ?? '';
       if (_memberSince.isEmpty) {
         final now = DateTime.now();
