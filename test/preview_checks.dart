@@ -201,7 +201,9 @@ void previewChecks() {
     await tester.pump();
     expect(find.text('Last Christmas (AI cover)'), findsOneWidget);
 
-    await tester.testTextInput.receiveAction(TextInputAction.search);
+    // Use the on-screen submit control rather than awaiting an IME platform
+    // message whose handler can own an intentionally unresolved request.
+    await tester.tap(find.byTooltip('Search'));
     await tester.pump();
     final second = api.songs[query]!;
     expect(second, isNot(same(first)));
