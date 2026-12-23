@@ -64,7 +64,6 @@ void main() {
   testWidgets('Both modes keep identical row geometry and semantics on seek',
       (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     Future<void> set(LyricMotionMode mode, int ms) async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
@@ -117,6 +116,7 @@ void main() {
       expect(tester.getSize(find.byKey(const ValueKey('row'))), size);
       expect(tester.takeException(), isNull);
     }
+    semantics.dispose();
   });
 
   testWidgets('Line-only fallback and reduced motion leave text readable',
@@ -183,6 +183,50 @@ void main() {
       expect(find.byKey(overlayKey), disable ? findsNothing : findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Bounded interpolation never invents a word or runs when paused',
+      (tester) async {
+    Future<void> set(bool playing, {int ms = 2370, double speed = 4}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: MotionLyricText(
+            line: fixtureLine,
+            position: Duration(milliseconds: ms),
+            mode: LyricMotionMode.kinetic,
+            accent: Colors.cyan,
+            playing: playing,
+            playbackSpeed: speed,
+          ),
+        ),
+      ));
+      await tester.pump();
+    }
+    LyricMotionFrame frame() =>
+        (tester.widget<CustomPaint>(find.byKey(overlayKey))
+            .foregroundPainter! as MotionLyricPainter).frame;
+    await set(true);
+    final initial = frame();
+    expect(initial.firstActive, 1);
+    expect(initial.progress, 0);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(frame().progress, greaterThan(0));
+    expect(frame().firstActive, 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(frame().firstActive, 1);
+    expect(frame().progress, lessThan(1));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await set(false);
+    expect(frame().firstActive, 1);
+    expect(frame().progress, 0);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(frame().progress, 0);
+    await set(true, ms: 2000, speed: .5);
+    expect(frame().firstActive, 0);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(frame().progress, greaterThan(0));
+    expect(frame().progress, lessThan(.2));
+    await set(false, ms: 2000);
   });
 
   testWidgets('Paints distinct motion frames and rewinds deterministically',
