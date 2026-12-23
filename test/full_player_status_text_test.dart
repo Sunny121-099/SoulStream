@@ -139,9 +139,11 @@ void main() {
     final button=find.widgetWithText(TextButton,'lrc.red');
     expect(button,findsOneWidget);
     final hitSize=tester.getSize(button);
+    expect(tester.getRect(find.text('Primary line')).right,
+        lessThan(tester.getRect(button).left),
+        reason:'timed lyric must appear before the required source');
     expect(tester.getRect(button).right,
-        lessThan(tester.getRect(find.text('Primary line')).left),
-        reason:'required source belongs at the left corner, opposite the lyric');
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('Open full lyrics')).left));
     expect(hitSize.width,greaterThan(0));
     expect(hitSize.height, inInclusiveRange(24.0, 32.0),
         reason:'the original compact credit must not reserve a 48px row');
@@ -192,6 +194,12 @@ void main() {
     expect(find.byTooltip('Open full lyrics'),findsOneWidget);
     expect(find.text('Lyrics from Unison'),findsOneWidget);
     expect(find.text('Curator'),findsOneWidget);
+    expect(tester.getRect(find.text(long.text)).right,
+        lessThan(tester.getRect(find.widgetWithText(TextButton,'Lyrics from Unison')).left));
+    expect(tester.getRect(find.widgetWithText(TextButton,'Lyrics from Unison')).right,
+        lessThanOrEqualTo(tester.getRect(find.widgetWithText(TextButton,'Curator')).left));
+    expect(tester.getRect(find.widgetWithText(TextButton,'Curator')).right,
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('Open full lyrics')).left));
     expect(tester.takeException(),isNull);
     await tester.tap(find.byTooltip('Open full lyrics'));
     expect(opened,1);
@@ -220,7 +228,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Short line'), findsOneWidget);
     expect(tester.getCenter(credit).dy, closeTo(tester.getCenter(find.text('Short line')).dy, 1));
-    expect(tester.getRect(credit).right, lessThan(tester.getRect(find.text('Short line')).left));
+    expect(tester.getRect(find.text('Short line')).right, lessThan(tester.getRect(credit).left));
     expect(tester.takeException(), isNull);
   });
 
