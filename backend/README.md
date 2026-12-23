@@ -49,7 +49,7 @@ to null; unrelated extra fields remain rejected. Conversational replies and
 clarifications should not generate a catalog query. The client searches its
 actual catalog only for a non-empty query or an explicit direct-search action.
 
-This source change requires an separately authorized deployment of the tested
+This source change requires a separately authorized deployment of the tested
 `auto_moods:app` code to the production service before the new conversational
 prompt or provider error classification reaches installed apps. Client retry,
 chat history and empty-query validation work with the existing endpoint. No

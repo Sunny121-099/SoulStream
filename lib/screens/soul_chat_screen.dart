@@ -203,7 +203,9 @@ class _SoulChatScreenState extends State<SoulChatScreen> {
     final message = String.fromCharCodes(value.trim().runes.take(240));
     final target = _active;
     if (!_loaded || message.isEmpty || target == null ||
-        _inFlight.contains(target.id)) return;
+        _inFlight.contains(target.id)) {
+      return;
+    }
 
     // Only the active thread's most recent listener/Soul context leaves this
     // device. The service limits it to the deployed server's 3×160 contract.
