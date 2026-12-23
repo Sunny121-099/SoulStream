@@ -42,7 +42,8 @@ Your soundtrack changes with you. Find familiar favorites and new music through 
 
 <div align="center">
 <a href="assets/readme/posters/soulstream-ui-showcase.png"><img src="assets/readme/posters/soulstream-ui-showcase.png" width="100%" alt="SoulStream feature showcase: Now Playing, Lyrics, Explore and SoulMate" /></a><br />
-<sub>Promotional feature showcase. Actual in-app screenshots below.</sub>
+<br /><a href="assets/readme/posters/soulstream-discovery-library.png"><img src="assets/readme/posters/soulstream-discovery-library.png" width="100%" alt="SoulStream feature showcase: Soul recommendations, Library and Downloads" /></a><br />
+<sub>Promotional feature showcases. Actual in-app screenshots below.</sub>
 </div>
 
 <div align="center">
