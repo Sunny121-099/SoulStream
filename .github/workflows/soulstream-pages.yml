@@ -20,7 +20,8 @@ jobs:
       - name: Guard website branch
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = 'Sunny121-099/SoulStream'
+          test "$GITHUB_REPOSITORY" = 'craftedbysunny/SoulStream'
+          test "$GITHUB_REPOSITORY_ID" = '1358941411'
           [[ "$GITHUB_REF" == 'refs/heads/website/soulstream-pages' || "$GITHUB_REF" == 'refs/heads/verify/astryx-landing' ]]
           test ! -e docs/player/main.dart.js
       - uses: actions/setup-node@v4
@@ -67,3 +68,32 @@ jobs:
       - name: Deploy verified Android website
         id: deployment
         uses: actions/deploy-pages@v4
+
+  verify-live:
+    if: github.ref == 'refs/heads/website/soulstream-pages'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Verify public migrated website and exact latest Android release
+        env:
+          SOULSTREAM_GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/website_live_migration_smoke.mjs
+      - name: Verify Android App Links at the renamed host root
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --max-time 15 https://craftedbysunny.github.io/.well-known/assetlinks.json > /tmp/soulstream-assetlinks.json
+          python3 - <<'PY'
+          import json
+          data=json.load(open('/tmp/soulstream-assetlinks.json'))
+          fingerprint='96:0D:F3:58:75:79:FF:93:C8:57:CF:1B:6F:67:AF:00:26:68:2A:3F:88:3F:5F:BA:0C:8B:0A:64:B6:89:6F:B4'
+          assert any('delegate_permission/common.handle_all_urls' in row.get('relation',[]) and row.get('target',{}).get('namespace')=='android_app' and row.get('target',{}).get('package_name')=='com.soulstream.app' and fingerprint in row.get('target',{}).get('sha256_cert_fingerprints',[]) for row in data), 'production package/cert missing at new root'
+          print('New domain root assetlinks contains the exact production Android package and signer.')
+          PY

@@ -9,9 +9,9 @@ import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 import {Button} from '@astryxdesign/core/Button';
 import {Link} from '@astryxdesign/core/Link';
 import './site.css';
-const repo='https://github.com/Sunny121-099/SoulStream';
+const repo='https://github.com/craftedbysunny/SoulStream';
 const releaseApi='https://api.github.com/repositories/1358941411/releases/latest';
-const canonicalReleaseApi='https://api.github.com/repos/Sunny121-099/SoulStream/releases/latest';
+const canonicalReleaseApi='https://api.github.com/repos/craftedbysunny/SoulStream/releases/latest';
 const latest=repo+'/releases/latest';
 const download=latest+'/download/app-release.apk';
 function verifiedVersion(value){
@@ -20,7 +20,7 @@ function verifiedVersion(value){
   if (apk.length!==1) return null;
   try {
     const url=new URL(apk[0].browser_download_url);
-    const pathname='/Sunny121-099/SoulStream/releases/download/'+value.tag_name+'/app-release.apk';
+    const pathname='/craftedbysunny/SoulStream/releases/download/'+value.tag_name+'/app-release.apk';
     if(url.origin!=='https://github.com'||url.pathname.toLowerCase()!==pathname.toLowerCase()||url.search||url.hash||url.username||url.password) return null;
   } catch {return null;}
   return value.tag_name;

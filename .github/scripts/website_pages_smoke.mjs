@@ -3,8 +3,8 @@ import { chromium } from 'playwright';
 const origin='http://127.0.0.1:8080/SoulStream';
 const browser=await chromium.launch({headless:true, ...(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {})});
 try {
-  const releaseEndpoint=/^https:\/\/api\.github\.com\/(repositories\/1358941411|repos\/Sunny121-099\/SoulStream)\/releases\/latest$/;
-  const stableFixture={draft:false,prerelease:false,tag_name:'v1.0.325',assets:[{name:'app-release.apk',state:'uploaded',size:100,browser_download_url:'https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.325/app-release.apk'}]};
+  const releaseEndpoint=/^https:\/\/api\.github\.com\/(repositories\/1358941411|repos\/craftedbysunny\/SoulStream)\/releases\/latest$/;
+  const stableFixture={draft:false,prerelease:false,tag_name:'v1.0.326',assets:[{name:'app-release.apk',state:'uploaded',size:100,browser_download_url:'https://github.com/craftedbysunny/SoulStream/releases/download/v1.0.326/app-release.apk'}]};
   for (const [width,height] of [[1440,900],[390,844],[320,720]]) {
     const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'});
     const errors=[];
@@ -19,7 +19,7 @@ try {
     const hero=page.locator('.hero .hero-download');
     assert.match(await page.locator('#main').evaluate(e=>getComputedStyle(e,'::before').backgroundImage),/radial-gradient/);
     assert.equal(await page.locator('#main').evaluate(e=>getComputedStyle(e,'::before').pointerEvents),'none');
-    for (const cta of await page.locator('.download-link').all()) assert.match(await cta.getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
+    for (const cta of await page.locator('.download-link').all()) assert.match(await cta.getAttribute('href'),/^https:\/\/github\.com\/craftedbysunny\/SoulStream\/releases\/latest\/download\/app-release\.apk$/);
     const sticky=page.locator('.download-link.small');
     assert.ok(await hero.isVisible());
     const ratios=await page.evaluate(()=>{
@@ -35,7 +35,7 @@ try {
     const initial=await hero.boundingBox();
     assert.ok(initial.y>=0 && initial.y+initial.height<=height,'hero APK link must be above fold');
     assert.ok(await sticky.isVisible());
-    assert.match(await sticky.getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
+    assert.match(await sticky.getAttribute('href'),/^https:\/\/github\.com\/craftedbysunny\/SoulStream\/releases\/latest\/download\/app-release\.apk$/);
     assert.match(await sticky.innerText(),/Android/);
     assert.equal(await page.locator('.app-screen').count(),2,'unique focused Home and Now Playing screenshots');
     assert.equal(await page.locator('.preview-card').count(),0,'no repeated standalone photos');
@@ -57,7 +57,7 @@ try {
     }
     assert.equal(await page.locator('.poster-link,.screen-link').count(),5);
     assert.equal(await page.locator('.hero-download').first().evaluate(e=>getComputedStyle(e).transitionDuration),'0s','reduced motion disables tactile motion');
-    await page.waitForFunction(()=>document.querySelector('[data-release-version]').textContent==='v1.0.325');
+    await page.waitForFunction(()=>document.querySelector('[data-release-version]').textContent==='v1.0.326');
     for(const poster of await page.locator('.brand-poster img').all()) await poster.scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>[...document.querySelectorAll('.brand-poster img')].every(i=>i.complete&&i.naturalWidth>0));
     await page.locator('#player').scrollIntoViewIfNeeded();
@@ -80,7 +80,7 @@ try {
     await fallback.route(releaseEndpoint,route=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(body)}));
     await fallback.goto(origin+'/',{waitUntil:'networkidle'});
     assert.equal(await fallback.locator('[data-release-version]').innerText(),'Latest stable');
-    assert.match(await fallback.locator('.hero-download').first().getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
+    assert.match(await fallback.locator('.hero-download').first().getAttribute('href'),/^https:\/\/github\.com\/craftedbysunny\/SoulStream\/releases\/latest\/download\/app-release\.apk$/);
     await fallback.close();
   }
   const page=await browser.newPage({viewport:{width:1366,height:900}});
@@ -109,7 +109,7 @@ try {
       assert.equal(await shared.locator('#artist').innerText(),'Example');
       assert.equal(await shared.locator('#track-id').innerText(),'Track ID: '+id);
       assert.match(await shared.locator('#message').innerText(),/supplied by the sender/);
-      assert.match(await shared.locator('.primary').getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
+      assert.match(await shared.locator('.primary').getAttribute('href'),/^https:\/\/github\.com\/craftedbysunny\/SoulStream\/releases\/latest\/download\/app-release\.apk$/);
       assert.ok(await shared.locator('.primary').isVisible());
       assert.equal(await shared.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await shared.screenshot({path:'marketing-shared-'+route+'-'+width+'.png'});
