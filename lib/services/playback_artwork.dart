@@ -20,16 +20,14 @@ class PlaybackArtwork extends ChangeNotifier {
 
   final Future<String?> Function(String id) _refresh;
   final Future<String?> Function(Song song) _catalogArtwork;
-  // Share pending and successful exact metadata requests across revisits.
-  // Failed/empty metadata or a failed image decode must not poison the
-  // bounded room-session cache. No artwork request delays audio transport.
+  // One exact metadata lookup per recording while it remains in the bounded
+  // room-session cache, shared across retries and revisits. It is artwork
+  // only; a pending network request never delays the audio transport.
   final _catalogRequests = <String, Future<String?>>{};
   final ImageProvider Function(String url) _network;
   static const _delays = [500, 1500, 4000, 10000, 20000];
   int _revision = 0;
   Timer? _retry;
-  Timer? _catalogRetry;
-  static const _catalogDelays = [1500, 4000];
   final _detaches = <VoidCallback>{};
   int _priority = -1;
   Song? _song;
@@ -64,20 +62,7 @@ class PlaybackArtwork extends ChangeNotifier {
       } catch (_) { return null; }
     })();
     _catalogRequests[id] = request;
-    // A temporary network failure or a missing seed is not a permanent
-    // negative cache entry. Only remove the very request that failed.
-    unawaited(request.then((url) {
-      if (url == null || !url.startsWith('https://')) {
-        _forgetCatalog(id, request);
-      }
-    }));
     return request;
-  }
-
-  void _forgetCatalog(String id, Future<String?> request) {
-    if (identical(_catalogRequests[id], request)) {
-      _catalogRequests.remove(id);
-    }
   }
 
   void _cancelResolves() {
@@ -108,7 +93,6 @@ class PlaybackArtwork extends ChangeNotifier {
   void select(Song? song, {bool preferMusicCatalog = false}) {
     final ticket = ++_revision;
     _retry?.cancel();
-    _catalogRetry?.cancel();
     _cancelResolves();
     _priority = -1;
     _song = song;
@@ -130,30 +114,16 @@ class PlaybackArtwork extends ChangeNotifier {
     // and the square image decode happen independently, without blanking a
     // working preview while a weak network completes the lookup.
     unawaited(_attempt(song, ticket, song.imageUrl, 0));
-    unawaited(_attemptCatalog(song, ticket, 0));
-  }
-
-  Future<void> _attemptCatalog(Song song, int ticket, int attempt) async {
-    if (ticket != _revision || _priority > 0) return;
-    final id = song.youtubeVideoId;
-    final request = _catalogFor(song);
     try {
-      final fresh = await request;
+      final fresh = await _catalogFor(song);
       if (ticket != _revision) return;
       if (fresh != null && fresh != song.imageUrl && fresh.startsWith('https://')) {
-        final failure = await _resolve(_network(fresh), ticket, fresh,
+        await _resolve(_network(fresh), ticket, fresh,
             priority: 1, budget: const Duration(seconds: 4));
-        if (ticket != _revision || failure == null) return;
       }
     } catch (_) {
-      // Metadata and CDN failures are independent of a working video frame.
+      // Keep only the existing recording frame if catalog/CDN lookup fails.
     }
-    if (ticket != _revision || _priority > 0) return;
-    _forgetCatalog(id, request);
-    if (attempt >= _catalogDelays.length) return;
-    _catalogRetry = Timer(Duration(milliseconds: _catalogDelays[attempt]), () {
-      unawaited(_attemptCatalog(song, ticket, attempt + 1));
-    });
   }
 
   Future<void> _attempt(Song song, int ticket, String url, int attempt) async {
@@ -219,23 +189,15 @@ class PlaybackArtwork extends ChangeNotifier {
       {int priority = 0, Duration budget = const Duration(seconds: 7)}) async {
     final done = Completer<Object?>();
     final stream = provider.resolve(ImageConfiguration.empty);
-    var decodedSmallSquare = false;
     final listener = ImageStreamListener((frame, _) {
       final w = frame.image.width;
       final h = frame.image.height;
       frame.dispose();
       // An exact CDN track thumbnail may still be a wide video frame. Do
       // not pass a mislabeled landscape/portrait frame off as square art.
-      final side = w < h ? w : h;
-      // Check real decoded pixels, rather than trusting URL dimensions.
-      // A tiny square thumbnail is a valid fallback, not a quality upgrade.
-      if (!done.isCompleted) {
-        final square = (w - h).abs() <= side * .12;
-        decodedSmallSquare = priority > 0 && square && side < 320;
-        done.complete(priority > 0 && (!square || decodedSmallSquare)
-            ? StateError('Catalog artwork is not a high-resolution square')
-            : null);
-      }
+      if (!done.isCompleted) done.complete(priority > 0 &&
+          ((w - h).abs() > (w < h ? w : h) * .12)
+          ? StateError('Catalog artwork is not square') : null);
     }, onError: (error, _) {
       if (!done.isCompleted) done.complete(error);
     });
@@ -250,28 +212,13 @@ class PlaybackArtwork extends ChangeNotifier {
           onTimeout: () => TimeoutException('Artwork timeout'));
       if (ticket != _revision) return null;
       if (error != null) {
-        if (decodedSmallSquare) {
-          // A real, small album cover is still preferable to a blank player.
-          // Keep any existing video/album frame and continue seeking better
-          // catalog artwork. Do not evict or repeatedly fetch valid pixels.
-          if (_image == null) {
-            _priority = 0;
-            _resolvedUrl = url;
-            _image = provider;
-            notifyListeners();
-          }
-        } else {
-          // Release a stalled or failed lookup before resolving the same key.
-          await provider.evict();
-        }
+        // Release a stalled or failed lookup before resolving the same key.
+        await provider.evict();
         return error;
       }
       if (priority >= _priority) {
         _priority = priority;
-        if (priority > 0) {
-          _retry?.cancel();
-          _catalogRetry?.cancel();
-        }
+        if (priority > 0) _retry?.cancel();
         _resolvedUrl = url;
         _image = provider;
         notifyListeners();
@@ -288,7 +235,6 @@ class PlaybackArtwork extends ChangeNotifier {
     _revision++;
     _resolvedUrl = null;
     _retry?.cancel();
-    _catalogRetry?.cancel();
     _cancelResolves();
     _catalogRequests.clear();
     super.dispose();
