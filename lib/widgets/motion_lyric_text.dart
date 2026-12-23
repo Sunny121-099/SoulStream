@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../services/lyrics_service.dart';
 
-/// The two opt-in motion styles. No clock or independent animation controller:
-/// every visual is a pure function of the playback position supplied by the
-/// player, so pause, seeks, repeated lines, and speed changes remain in sync.
+/// The two opt-in motion styles. The renderer is a pure function of the
+/// playback position; an optional bounded bridge smooths the samples of that
+/// clock, without ever advancing to a word not confirmed by the player.
 enum LyricMotionMode { kinetic, cinematicFlow }
 
 @immutable
@@ -62,7 +62,7 @@ class LyricMotionFrame {
 /// are shaped and wrapped as a full line, not as individual word widgets.
 /// Animation of a word/syllable group overlays that same layout, preserving
 /// Arabic/Indic shaping, text scaling, wrapping and scroll/seek row geometry.
-class MotionLyricText extends StatelessWidget {
+class MotionLyricText extends StatefulWidget {
   const MotionLyricText({
     super.key,
     required this.line,
@@ -71,6 +71,115 @@ class MotionLyricText extends StatelessWidget {
     required this.accent,
     this.align,
     this.reduceMotion = false,
+    this.playing = false,
+    this.playbackSpeed = 1,
+  });
+
+  final LyricLine line;
+  final Duration position;
+  final LyricMotionMode mode;
+  final Color accent;
+  final TextAlign? align;
+  final bool reduceMotion;
+
+  /// Use true only while audio is actually playing and not buffering.
+  final bool playing;
+  final double playbackSpeed;
+
+  @override
+  State<MotionLyricText> createState() => _MotionLyricTextState();
+}
+
+class _MotionLyricTextState extends State<MotionLyricText>
+    with SingleTickerProviderStateMixin {
+  // just_audio's position stream can report at 200ms intervals on long
+  // songs. A short, single bridge keeps the active word smooth without
+  // creating a free-running lyric animation clock. We never cross its next
+  // supplied timestamp until a real position sample confirms it.
+  static const bridgeDuration = Duration(milliseconds: 170);
+  late final AnimationController _bridge = AnimationController(
+    vsync: this,
+    duration: bridgeDuration,
+  );
+  bool _platformReduced = false;
+
+  void _resetBridge() {
+    _bridge.stop();
+    _bridge.value = 0;
+    final frame = LyricMotionFrame.at(widget.line, widget.position);
+    if (widget.playing &&
+        !widget.reduceMotion &&
+        !_platformReduced &&
+        TickerMode.of(context) &&
+        frame.hasEnd) {
+      _bridge.forward();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _platformReduced = MediaQuery.disableAnimationsOf(context);
+    _resetBridge();
+  }
+
+  @override
+  void didUpdateWidget(covariant MotionLyricText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.line != widget.line ||
+        oldWidget.position != widget.position ||
+        oldWidget.playing != widget.playing ||
+        oldWidget.playbackSpeed != widget.playbackSpeed ||
+        oldWidget.reduceMotion != widget.reduceMotion ||
+        oldWidget.mode != widget.mode) {
+      _resetBridge();
+    }
+  }
+
+  Duration get _visualPosition {
+    if (!widget.playing || widget.reduceMotion || _platformReduced) {
+      return widget.position;
+    }
+    final frame = LyricMotionFrame.at(widget.line, widget.position);
+    if (!frame.hasEnd) return widget.position;
+    final speed = widget.playbackSpeed.isFinite && widget.playbackSpeed > 0
+        ? widget.playbackSpeed.clamp(.1, 5.0)
+        : 1.0;
+    final advance = (_bridge.value * bridgeDuration.inMicroseconds * speed).round();
+    final next = widget.line.words[frame.lastActive + 1].timestamp.inMicroseconds;
+    final microseconds = math.min(
+        widget.position.inMicroseconds + advance, next - 1);
+    return Duration(microseconds: microseconds);
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _bridge,
+        builder: (context, _) => _MotionLyricFrameText(
+          line: widget.line,
+          position: _visualPosition,
+          mode: widget.mode,
+          accent: widget.accent,
+          align: widget.align,
+          reduceMotion: widget.reduceMotion || _platformReduced,
+        ),
+      );
+
+  @override
+  void dispose() {
+    _bridge.dispose();
+    super.dispose();
+  }
+}
+
+class _MotionLyricFrameText extends StatelessWidget {
+  const _MotionLyricFrameText({
+    required this.line,
+    required this.position,
+    required this.mode,
+    required this.accent,
+    required this.align,
+    required this.reduceMotion,
   });
 
   final LyricLine line;
