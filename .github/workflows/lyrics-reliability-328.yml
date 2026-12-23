@@ -22,4 +22,4 @@ jobs:
       - run: flutter test --no-pub test/lyrics_reliability_328_test.dart test/full_player_status_text_test.dart test/player_lyrics_style_test.dart test/playback_artwork_test.dart
       - name: Compile native translation bridge (no APK)
         working-directory: android
-        run: ./gradlew :app:compileDebugKotlin
+        run: bash ./gradlew :app:compileDebugKotlin
