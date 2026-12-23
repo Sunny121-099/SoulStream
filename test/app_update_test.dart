@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -175,4 +176,47 @@ void main() {
       }
     }
   });
+  test('concurrent manual and automatic lookups share one verified request', () async {
+    final response = Completer<http.Response>();
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      expect(req.url, SoulStreamGitHub.latest);
+      return response.future;
+    });
+    final results = await http.runWithClient(() async {
+      final first = AppUpdate.checkRelease('1.0.326');
+      final second = AppUpdate.checkRelease('1.0.326');
+      expect(identical(first, second), isTrue);
+      response.complete(http.Response(
+        jsonEncode(release('v1.0.327', owner: 'craftedbysunny')), 200,
+      ));
+      return Future.wait([first, second]);
+    }, () => client);
+    expect(calls, 1);
+    expect(results.map((result) => result.latestVersion), ['1.0.327', '1.0.327']);
+  });
+
+  test('failed lookup lease is cleared so a new manual retry succeeds', () async {
+    var calls = 0;
+    await expectLater(http.runWithClient(
+      () => AppUpdate.checkRelease('1.0.326'),
+      () => MockClient((req) async {
+        calls++;
+        return http.Response('', 503);
+      }),
+    ), throwsStateError);
+    final after = await http.runWithClient(
+      () => AppUpdate.checkRelease('1.0.326'),
+      () => MockClient((req) async {
+        calls++;
+        return http.Response(
+          jsonEncode(release('v1.0.327', owner: 'craftedbysunny')), 200,
+        );
+      }),
+    );
+    expect(calls, 3);
+    expect(after.latestVersion, '1.0.327');
+  });
+
 }

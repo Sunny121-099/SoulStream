@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_logo_service.dart';
 import '../services/app_update.dart';
+import '../services/foreground_update_scheduler.dart';
 
 class AppUpdateTile extends StatelessWidget {
   const AppUpdateTile({
@@ -25,47 +26,17 @@ class AppUpdateTile extends StatelessWidget {
 
   static Object? _dialogToken;
   static bool get _dialogOpen => _dialogToken != null;
-  static bool _checking = false;
-  static AppUpdate? _pending;
-  static bool get hasPendingPrompt => _pending != null && !_checking;
+  static String? _shownVersion;
+  static const _promptedKey = 'app_update_prompted_version';
 
-  static Future<void> promptIfAvailable(
-    BuildContext context, {
-    required bool Function() canPrompt,
-  }) async {
-    if (!kReleaseMode || !available || _checking || _dialogOpen) return;
-    _checking = true;
+  static Future<void> _rememberShownVersion(String version) async {
+    // Session guard is immediate, even if preferences are unavailable.
+    _shownVersion = version;
     try {
       final prefs = await SharedPreferences.getInstance();
-      const checked = 'app_update_checked_at';
-      const prompted = 'app_update_prompted_version';
-      final now = DateTime.now();
-      final last = prefs.getInt(checked);
-      if (_pending == null &&
-          last != null &&
-          now.millisecondsSinceEpoch >= last &&
-          now.difference(DateTime.fromMillisecondsSinceEpoch(last)) <
-              const Duration(hours: 12)) {
-        return;
-      }
-      final update =
-          _pending ?? await AppUpdate.check(await AppUpdate.installedVersion());
-      if (update == null || prefs.getString(prompted) == update.version) {
-        _pending = null;
-        await prefs.setInt(checked, now.millisecondsSinceEpoch);
-        return;
-      }
-      _pending = update;
-      if (!context.mounted || !canPrompt() || _dialogOpen) return;
-      final dialog = _show(context, update: update);
-      _pending = null;
-      await prefs.setString(prompted, update.version);
-      await prefs.setInt(checked, now.millisecondsSinceEpoch);
-      await dialog;
+      await prefs.setString(_promptedKey, version);
     } catch (_) {
-      // A failed background check is retried on the next launch.
-    } finally {
-      _checking = false;
+      // Failure to save a UI preference must not block the update dialog.
     }
   }
 
@@ -111,6 +82,68 @@ class AppUpdateTile extends StatelessWidget {
       );
 }
 
+/// A process-local verified pending update. Its scheduler keeps trying while
+/// the app is active, and preference state only suppresses an already shown
+/// version (not every lookup for the next twelve hours on a fresh launch).
+class AutomaticAppUpdatePrompt {
+  AutomaticAppUpdatePrompt({
+    bool? enabled,
+    this.checkRelease = AppUpdate.checkRelease,
+    this.installedVersion = AppUpdate.installedVersion,
+  }) : enabled = enabled ?? (kReleaseMode && AppUpdateTile.available);
+
+  final bool enabled;
+  final Future<AppReleaseCheck> Function(String) checkRelease;
+  final Future<String> Function() installedVersion;
+  AppUpdate? _pending;
+  bool _checking = false;
+
+  Future<ForegroundUpdateOutcome> attempt(
+    BuildContext context, {
+    required bool Function() isForeground,
+    required bool Function() canPrompt,
+  }) async {
+    if (!enabled) return ForegroundUpdateOutcome.settled;
+    if (_checking || !context.mounted || !isForeground() ||
+        AppUpdateTile._dialogOpen) {
+      return ForegroundUpdateOutcome.waitingForUi;
+    }
+    _checking = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!context.mounted || !isForeground()) {
+        return ForegroundUpdateOutcome.waitingForUi;
+      }
+      if (_pending == null) {
+        final installed = await installedVersion();
+        if (!context.mounted || !isForeground()) {
+          return ForegroundUpdateOutcome.waitingForUi;
+        }
+        _pending = (await checkRelease(installed)).update;
+      }
+      final update = _pending;
+      if (update == null ||
+          prefs.getString(AppUpdateTile._promptedKey) == update.version ||
+          AppUpdateTile._shownVersion == update.version) {
+        _pending = null;
+        return ForegroundUpdateOutcome.settled;
+      }
+      if (!context.mounted || !isForeground() || !canPrompt() ||
+          AppUpdateTile._dialogOpen) {
+        return ForegroundUpdateOutcome.waitingForUi;
+      }
+      await AppUpdateTile._show(context, update: update);
+      _pending = null;
+      return ForegroundUpdateOutcome.settled;
+    } catch (_) {
+      // Offline/timeout/unverified state is not a successful release check.
+      return ForegroundUpdateOutcome.retry;
+    } finally {
+      _checking = false;
+    }
+  }
+}
+
 class _AppUpdateDialog extends StatefulWidget {
   const _AppUpdateDialog({
     this.initialUpdate,
@@ -147,6 +180,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     _checking = _update == null;
     unawaited(_readStatus());
     unawaited(_check(initialUpdate: widget.initialUpdate));
+    _recordShownVersion(_update);
   }
 
   Future<void> _check({AppUpdate? initialUpdate}) async {
@@ -169,6 +203,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           _latestVersion = release.latestVersion;
           _update = release.update;
         });
+        _recordShownVersion(release.update);
       }
     } on AppReleaseUnavailable catch (failure) {
       if (mounted) setState(() => _checkError = failure.message);
@@ -181,6 +216,16 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  void _recordShownVersion(AppUpdate? update) {
+    if (update == null) return;
+    // Do not count an update that finished fetching after its dialog closed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _update?.version != update.version ||
+          ModalRoute.of(context)?.isCurrent != true) return;
+      unawaited(AppUpdateTile._rememberShownVersion(update.version));
+    });
   }
 
   Future<void> _readStatus() async {

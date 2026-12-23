@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/services/app_update.dart';
 import 'package:soulstream/widgets/app_update_tile.dart';
 
@@ -9,6 +12,7 @@ void main() {
   Map<String, Object> downloaded = {'state': 'idle'};
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     calls.clear();
     downloaded = {'state': 'idle'};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -275,4 +279,22 @@ void main() {
       await close(tester);
     }
   });
+  testWidgets('manual check identifies timeout then immediate Check again works',
+      (tester) async {
+    var attempts = 0;
+    await open(tester, (_) async {
+      if (++attempts == 1) throw TimeoutException('fixture');
+      return AppReleaseCheck(latestVersion: version,
+          update: AppUpdate(version, officialApk));
+    });
+    expect(find.text('GitHub took too long to respond. Check again.'), findsOneWidget);
+    expect(find.text('Check again'), findsOneWidget);
+    await tester.tap(find.text('Check again'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('GitHub Latest: $version'), findsOneWidget);
+    expect(find.text('Update Now'), findsOneWidget);
+    await close(tester);
+  });
+
 }

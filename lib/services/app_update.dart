@@ -46,7 +46,24 @@ class AppUpdate {
   static Future<AppUpdate?> check(String installedVersion) async =>
       (await checkRelease(installedVersion)).update;
 
-  static Future<AppReleaseCheck> checkRelease(String installedVersion) async {
+  // A manual check opened during the automatic lookup joins that lookup.
+  // Failed requests are removed as well, so explicit retries start fresh.
+  static final _inFlight = <String, Future<AppReleaseCheck>>{};
+
+  static Future<AppReleaseCheck> checkRelease(String installedVersion) {
+    final existing = _inFlight[installedVersion];
+    if (existing != null) return existing;
+    late final Future<AppReleaseCheck> request;
+    request = _checkReleaseOnce(installedVersion).whenComplete(() {
+      if (identical(_inFlight[installedVersion], request)) {
+        _inFlight.remove(installedVersion);
+      }
+    });
+    _inFlight[installedVersion] = request;
+    return request;
+  }
+
+  static Future<AppReleaseCheck> _checkReleaseOnce(String installedVersion) async {
     final client = http.Client();
     try {
       try {

@@ -28,6 +28,8 @@ internal class AppUpdateDownloads(private val activity: Activity) {
 
     @Synchronized
     fun start(url: String) {
+        // Private side-by-side previews must never install the production APK.
+        require(app.packageName == "com.soulstream.app")
         val tag = requireNotNull(AppUpdateUrlPolicy.stableTag(url))
         if (transfer?.get("state") == "downloading") return
         val version = installedVersion
@@ -127,6 +129,7 @@ internal class AppUpdateDownloads(private val activity: Activity) {
     }
 
     fun status(): Map<String, Any> {
+        if (app.packageName != "com.soulstream.app") return mapOf("state" to "idle")
         transfer?.let { return it }
         val url = prefs.getString("url", null)
         if (url != null && AppUpdateUrlPolicy.stableTag(url) != null &&
@@ -137,6 +140,7 @@ internal class AppUpdateDownloads(private val activity: Activity) {
     }
 
     fun install() {
+        require(app.packageName == "com.soulstream.app")
         require(status()["state"] == "ready")
         val tag = requireNotNull(AppUpdateUrlPolicy.stableTag(
             requireNotNull(prefs.getString("url", null))))
