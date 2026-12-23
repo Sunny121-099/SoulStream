@@ -1,0 +1,20 @@
+name: Player refinements source verification
+on:
+  push:
+    branches: ['verify/player-refinements-328']
+    paths: ['.github/workflows/player-refinements-test.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: github.ref == 'refs/heads/verify/player-refinements-328' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.event.head_commit.message == 'Run isolated player refinement tests (no APK)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --no-pub test/lossless_upgrade_feedback_test.dart test/full_player_status_text_test.dart test/player_lyrics_style_test.dart test/player_status_test.dart test/settings_and_recommendations_regression_test.dart test/player_and_transitions_test.dart
