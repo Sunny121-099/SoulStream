@@ -4,7 +4,7 @@ const clean = (text) => Array.from((text ?? '').replace(/[\u0000-\u001f\u007f]/g
 const releasesForHost = (host) =>
   host === 'craftedbysunny.github.io'
     ? 'https://github.com/craftedbysunny/SoulStream/releases/latest'
-    : 'https://github.com/Sunny121-099/SoulStream/releases/latest';
+    : 'https://github.com/craftedbysunny/SoulStream/releases/latest';
 
 export function sharedSongLinks(search, host = '') {
   const params = new URLSearchParams(search);

@@ -1,14 +1,12 @@
 name: Official signed candidate
 
 on:
-  push:
-    branches: ['release/review-326']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Numeric version above 325, e.g. 326'
+        description: 'Numeric version above 327, e.g. 328'
         required: true
-        default: '326'
+        default: '328'
         type: string
 
 permissions:
@@ -16,6 +14,8 @@ permissions:
 
 jobs:
   candidate:
+    # Explicit manual candidate from canonical main; never publishes a release.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -52,7 +52,7 @@ jobs:
           python -m unittest -v test_song_recognition
       - name: Build signed production candidate (no publication)
         env:
-          VERSION: ${{ inputs.version || '326' }}
+          VERSION: ${{ inputs.version }}
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
@@ -63,18 +63,12 @@ jobs:
           HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
           AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_OFFICIAL_RELEASE: 'true'
-          SOULSTREAM_TRACK_LINKS_HOST: ${{ vars.SOULSTREAM_TRACK_LINKS_HOST || 'sunny121-099.github.io' }}
+          SOULSTREAM_TRACK_LINKS_HOST: craftedbysunny.github.io
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]{3,6}$ ]] && (( VERSION > 325 ))
-          case "${GITHUB_REPOSITORY_OWNER,,}" in
-            sunny121-099) expected_host=sunny121-099.github.io ;;
-            craftedbysunny) expected_host=craftedbysunny.github.io ;;
-            *) echo "::error::Unexpected production repository owner"; exit 1 ;;
-          esac
-          [[ "$SOULSTREAM_TRACK_LINKS_HOST" == "$expected_host" ]] || {
-            echo "::error::Configure the verified owner-specific track links host after migration"; exit 1;
-          }
+          [[ "$VERSION" =~ ^[0-9]{3,6}$ ]] && (( VERSION > 327 ))
+          [[ "${GITHUB_REPOSITORY_OWNER,,}" == craftedbysunny ]]
+          [[ "$SOULSTREAM_TRACK_LINKS_HOST" == craftedbysunny.github.io ]]
           for key in SOULSTREAM_ANDROID_KEYSTORE SOULSTREAM_ANDROID_KEYSTORE_PASSWORD SOULSTREAM_ANDROID_KEY_ALIAS SOULSTREAM_ANDROID_KEY_PASSWORD FIREBASE_CONFIG; do
             [[ -n "${!key:-}" ]] || { echo "::error::Missing required production secret: $key"; exit 1; }
           done
@@ -115,22 +109,17 @@ jobs:
           git rev-parse HEAD > verified/SourceCommit.txt
           git hash-object assets/readme/posters/soulstream-pearl-white.png | grep -Fx 7695512e802bab7f4fadde2c80d64b8b84f4ac0a
           git hash-object assets/update/soulstream-pearl-white.webp > verified/PosterBlob.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: internal-signed-production-candidate
-          path: verified/
-          retention-days: 3
-      - name: Verify in-place upgrade from stable v1.0.325
+      - name: Verify in-place upgrade from stable v1.0.327
         env:
-          VERSION: ${{ inputs.version || '326' }}
-          SOULSTREAM_TRACK_LINKS_HOST: ${{ vars.SOULSTREAM_TRACK_LINKS_HOST || 'sunny121-099.github.io' }}
+          VERSION: ${{ inputs.version }}
+          SOULSTREAM_TRACK_LINKS_HOST: craftedbysunny.github.io
         run: |
           set -euxo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/official-avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" "https://github.com/${GITHUB_REPOSITORY_OWNER}/SoulStream/releases/download/v1.0.325/app-release.apk"
-          echo '0a4f136695b3b02017394a8ec892e45cb8470bdf96d9db32231edaa2b7fd7ae0  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" "https://github.com/craftedbysunny/SoulStream/releases/download/v1.0.327/app-release.apk"
+          echo '3dbc0e8c7fc1ebe63b9e489f35ab33fc4db2a4b1b8fc661c62d7b00fa5604765  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
           image='system-images;android-33;google_apis;x86_64'
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/swift "$ANDROID_HOME/ndk"
           timeout 300 sdkmanager --install emulator "$image" >/dev/null
@@ -280,6 +269,14 @@ jobs:
             timeout 10 adb exec-out screencap -p > smoke-diagnostics/LinkScreen.png || true
             exit 1
           fi
+
+          # Custom-scheme import remains available independently of the HTTPS host.
+          timeout 10 adb shell am force-stop com.soulstream.app
+          timeout 20 adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'soulstream://song/?v=Abcd1234EFg' | tee verified/NativeLinkLaunch.txt
+          timeout 10 adb shell dumpsys activity activities > verified/NativeLinkActivity.txt
+          grep -E 'topResumedActivity|mResumedActivity' verified/NativeLinkActivity.txt | grep -F 'com.soulstream.app/'
+          timeout 10 adb logcat -d -s AndroidRuntime:E > verified/FinalAndroidRuntime.txt
+          if grep -q 'FATAL EXCEPTION' verified/FinalAndroidRuntime.txt; then exit 1; fi
 
       - uses: actions/upload-artifact@v4
         if: failure()

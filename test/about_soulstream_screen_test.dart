@@ -31,9 +31,9 @@ void main() {
     expect(find.text('Legal'), findsOneWidget);
     expect(opened, isEmpty);
     for (final (label, url) in [
-      ('Developer', 'https://github.com/Sunny121-099'),
-      ('GitHub', 'https://github.com/Sunny121-099/SoulStream'),
-      ('Report a Bug', 'https://github.com/Sunny121-099/SoulStream/issues/new'),
+      ('Developer', 'https://github.com/craftedbysunny'),
+      ('GitHub', 'https://github.com/craftedbysunny/SoulStream'),
+      ('Report a Bug', 'https://github.com/craftedbysunny/SoulStream/issues/new'),
     ]) {
       final tile = find.text(label);
       await tester.scrollUntilVisible(tile, 100);

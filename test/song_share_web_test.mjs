@@ -10,7 +10,7 @@ test('exact ID makes explicit stable package intent and official fallback', () =
   assert.equal(value.official,'https://music.youtube.com/watch?v=12345678901');
   assert.equal(value.webPlayer,'../player/?v=12345678901');
   assert.match(value.androidIntent,/intent:\/\/song\/\?v=12345678901#Intent;scheme=soulstream;package=com\.soulstream\.app;/);
-  assert.match(value.androidIntent,/S\.browser_fallback_url=https%3A%2F%2Fgithub\.com%2FSunny121-099%2FSoulStream%2Freleases%2Flatest;end;$/);
+  assert.match(value.androidIntent,/S\.browser_fallback_url=https%3A%2F%2Fgithub\.com%2Fcraftedbysunny%2FSoulStream%2Freleases%2Flatest;end;$/);
 });
 test('malformed, duplicate and arbitrary URLs do not generate any playback action', () => {
   for (const query of ['', '?v=', '?v=short', '?v=12345678901&v=00000000000',
@@ -31,5 +31,5 @@ test('exact migrated host chooses canonical new download action and same native 
   assert.equal(next.download,'https://github.com/craftedbysunny/SoulStream/releases/latest');
   assert.match(next.androidIntent,/package=com\.soulstream\.app;S\.browser_fallback_url=https%3A%2F%2Fgithub\.com%2Fcraftedbysunny%2FSoulStream%2Freleases%2Flatest;end;$/);
   assert.equal(sharedSongLinks('?v=12345678901','craftedbysunny.github.io.evil.test').download,
-    'https://github.com/Sunny121-099/SoulStream/releases/latest');
+    'https://github.com/craftedbysunny/SoulStream/releases/latest');
 });

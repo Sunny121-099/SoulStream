@@ -58,9 +58,9 @@ class _SoulStreamAboutFooterState extends State<SoulStreamAboutFooter> {
           style: const TextStyle(fontSize: 13, color: Colors.white70),
         ),
         Wrap(alignment: WrapAlignment.center, children: [
-          _link('GitHub', ()=>_visit('https://github.com/Sunny121-099/SoulStream')),
-          _link('Developer', ()=>_visit('https://github.com/Sunny121-099')),
-          _link('Report a Bug', ()=>_visit('https://github.com/Sunny121-099/SoulStream/issues/new')),
+          _link('GitHub', ()=>_visit('https://github.com/craftedbysunny/SoulStream')),
+          _link('Developer', ()=>_visit('https://github.com/craftedbysunny')),
+          _link('Report a Bug', ()=>_visit('https://github.com/craftedbysunny/SoulStream/issues/new')),
           _link('Legal', ()=>Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => SoulStreamLegalScreen(
               version: snapshot.data, openLink: widget.openLink),

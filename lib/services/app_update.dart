@@ -23,7 +23,7 @@ class AppUpdate {
   const AppUpdate(this.version, this.apk, {this.releaseNotes, this.releasePage,
     this.releaseKind = AppReleaseKind.recommended, this.releaseSummary});
 
-  static final releases = SoulStreamGitHub.releaseList(SoulStreamGitHub.legacyOwner);
+  static final releases = SoulStreamGitHub.releaseList(SoulStreamGitHub.migratedOwner);
   static final _stableTag = RegExp(r'^v\d+\.\d+\.\d+$');
   static const _redirectCodes = {301, 302, 303, 307, 308};
   final String version;

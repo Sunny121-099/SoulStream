@@ -156,7 +156,7 @@ class _LocalAdminScreen extends StatelessWidget {
       }),
     );
     if (open != true) return;
-    final url = Uri.https('github.com', '/Sunny121-099/SoulStream/issues/new', {
+    final url = Uri.https('github.com', '/craftedbysunny/SoulStream/issues/new', {
       'title': 'SoulStream issue report',
       'body':
           '${summary.isEmpty ? '' : '$summary\n\n'}$report\n\nWhat happened?\n',
