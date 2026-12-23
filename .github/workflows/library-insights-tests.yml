@@ -1,0 +1,24 @@
+name: Library final source tests
+on:
+  push:
+    branches: [verify/library-insights-v328-final]
+permissions:
+  contents: read
+jobs:
+  library:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - name: Analyze library changes
+        run: flutter analyze --no-fatal-infos lib/services/youtube_music_auth.dart lib/services/youtube_api_service.dart lib/services/youtube_public_client.dart lib/services/liked_song_identity.dart lib/services/player_manager.dart lib/services/listening_insights.dart lib/services/usage_tracker.dart lib/screens/listening_dashboard_screen.dart lib/screens/library_screen.dart test/library_insights_test.dart test/ytm_liked_songs_consent_test.dart test/listening_dashboard_screen_test.dart
+      - name: Test paginated likes and account consent
+        run: timeout 180 flutter test --no-pub test/library_insights_test.dart test/ytm_liked_songs_consent_test.dart
+      - name: Test dashboard route and filters
+        run: timeout 180 flutter test --no-pub test/listening_dashboard_screen_test.dart
+      - name: Existing play and account regressions
+        run: timeout 180 flutter test --no-pub test/youtube_history_sync_test.dart test/soulmate_name_sheet_widget_test.dart
