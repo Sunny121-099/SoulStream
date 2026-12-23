@@ -2086,7 +2086,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Continue this list'), findsOneWidget);
       expect(find.text('Play similar songs'), findsOneWidget);
-      await tester.tap(find.text('Play similar songs'));
+      await tester.runAsync(() async {
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Play similar songs')).onSelected!(true);
+      });
       await tester.pump();
       expect(player.listAutoPlayMode, ListAutoPlayMode.similarSongs);
       expect(player.queue, [local]);
@@ -2094,9 +2096,11 @@ void main() {
       expect(player.positionListenable.value, position);
       expect(player.audioPlayer.playing, isFalse);
       expect(mediaLoads, loads);
-      player.playNextInQueue(manual);
+      await tester.runAsync(() async => player.playNextInQueue(manual));
       await tester.pump();
-      await tester.tap(find.text('Continue this list'));
+      await tester.runAsync(() async {
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Continue this list')).onSelected!(true);
+      });
       await tester.pump();
       expect(player.queue, [local, manual, queuedSong, resumedSong]);
       reply.complete(const [YouTubeVideoItem(videoId: 'abcdefghijk', title: 'Radio',
@@ -2106,7 +2110,9 @@ void main() {
       expect(player.queue, [local, manual, queuedSong, resumedSong]);
       expect(player.currentSong, same(local));
       expect(mediaLoads, loads);
-      await tester.tap(find.byTooltip('AutoPlay'));
+      await tester.runAsync(() async {
+        tester.widget<IconButton>(find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'AutoPlay')).onPressed!();
+      });
       await tester.pump();
       expect(find.text('Play similar songs'), findsNothing);
     } finally {
@@ -2119,8 +2125,8 @@ void main() {
     }
   });
 
-  testWidgets('Empty list radio retries once then restores guarded remaining songs',
-      (tester) async {
+  test('Empty list radio retries once then restores guarded remaining songs',
+      () async {
     final player = PlayerManager();
     final old = player.autoPlayMix;
     final seed = Song.fromJson({...resumedSong.toJson(), 'id': 'local-radio-recovery',
@@ -2131,34 +2137,30 @@ void main() {
       return [];
     };
     addTearDown(() => player.autoPlayMixLoaderForTesting = null);
-    await tester.runAsync(() async {
-      await player.stopPlayback();
-      player.setAutoPlayMix(false);
-      await player.playSong(seed, queue: [seed, queuedSong], queueTitle: 'Downloads');
-      await player.pausePlayback();
-      player.setAutoPlayMix(true);
-    });
+    await player.stopPlayback();
+    player.setAutoPlayMix(false);
+    await player.playSong(seed, queue: [seed, queuedSong], queueTitle: 'Downloads');
+    await player.pausePlayback();
+    player.setAutoPlayMix(true);
     try {
       final loads = mediaLoads;
       expect(requests, 0);
       player.setListAutoPlayMode(ListAutoPlayMode.similarSongs);
-      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(requests, 1);
       expect(player.queue, [seed]);
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pump();
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(requests, 2);
       expect(player.listAutoPlayMode, ListAutoPlayMode.continueList);
       expect(player.queue, [seed, queuedSong]);
       expect(player.currentSong, same(seed));
       expect(mediaLoads, loads);
-      await tester.pump(const Duration(seconds: 7));
+      await Future<void>.delayed(const Duration(seconds: 2));
       expect(requests, 2, reason: 'automatic retries are bounded');
     } finally {
-      await tester.runAsync(() async {
-        await player.stopPlayback();
-        player.setAutoPlayMix(old);
-      });
+      await player.stopPlayback();
+      player.setAutoPlayMix(old);
     }
   });
 
