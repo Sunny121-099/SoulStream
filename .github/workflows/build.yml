@@ -1,6 +1,9 @@
-name: Migration v327 signed review (manual only)
+name: Migration v327 signed review (isolated)
 
 on:
+  push:
+    branches: ['migration/app-327-review']
+    paths: ['.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -14,8 +17,8 @@ permissions:
 
 jobs:
   candidate:
-    # A review-only build; cannot execute from main, another repository or a push.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/migration/app-327-review' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && inputs.version == '327'
+    # A review-only build; one exact opt-in push or explicit manual dispatch.
+    if: (github.event_name == 'workflow_dispatch' && inputs.version == '327' || github.event_name == 'push' && github.event.head_commit.message == 'Start isolated migration v327 signed review') && github.ref == 'refs/heads/migration/app-327-review' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -52,7 +55,7 @@ jobs:
           python -m unittest -v test_song_recognition
       - name: Build signed production candidate (no publication)
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '327' }}
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
@@ -111,7 +114,7 @@ jobs:
           git hash-object assets/update/soulstream-pearl-white.webp > verified/PosterBlob.txt
       - name: Verify in-place upgrade from stable v1.0.326
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || '327' }}
           SOULSTREAM_TRACK_LINKS_HOST: craftedbysunny.github.io
         run: |
           set -euxo pipefail
