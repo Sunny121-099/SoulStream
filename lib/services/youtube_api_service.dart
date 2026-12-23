@@ -92,17 +92,20 @@ typedef YouTubePlaylist = ({
 
 class YouTubeSearchResult {
   final List<YouTubeVideoItem> _items;
-  /// Only the intentional Song Search screen reads this unfiltered view.
-  /// Every internal recommendation/catalog search continues using [items].
-  List<YouTubeVideoItem> get explicitItems => List.unmodifiable(_items);
+  final List<YouTubeVideoItem>? _explicitSearchItems;
+  /// Only intentional Song Search reads these unfiltered candidates, including
+  /// music top-card rows. Automatic search keeps the original parser.
+  List<YouTubeVideoItem> get explicitItems =>
+      List.unmodifiable(_explicitSearchItems ?? _items);
   List<YouTubeVideoItem> get items =>
       _items.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
   final String? error;
 
   const YouTubeSearchResult({
     List<YouTubeVideoItem> items = const [],
+    List<YouTubeVideoItem>? explicitSearchItems,
     this.error,
-  }) : _items = items;
+  }) : _items = items, _explicitSearchItems = explicitSearchItems;
 }
 
 class YouTubeHomeShelf {
@@ -642,8 +645,17 @@ class YouTubeApiService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is Map && data['contents'] is Map) {
-          return YouTubeSearchResult(
-              items: parseCatalogTracks(data['contents'], includeBlockedForExplicitSearch: true));
+          final rows = parseCatalogTracks(data['contents'],
+              includeBlockedForExplicitSearch: true);
+          final explicit = <String, YouTubeVideoItem>{
+            // Cards are a real song result, but may be outside the list rows.
+            for (final card in parseExplicitTopSongCards(data['contents']))
+              card.videoId: card,
+            // Prefer normal row metadata for a duplicate ID.
+            for (final row in rows) row.videoId: row,
+          };
+          return YouTubeSearchResult(items: rows,
+              explicitSearchItems: explicit.values.toList(growable: false));
         }
       }
     } catch (_) {
@@ -800,6 +812,76 @@ class YouTubeApiService {
               ));
     }
     return playlists.values.take(24).toList(growable: false);
+  }
+
+  /// Song searches can return the best music result in a musicCardShelfRenderer
+  /// instead of a responsive-list row. Keep this view explicit-only; require an
+  /// actual ATV watch endpoint and artist credit, never fabricate IDs
+  /// or broaden the music-only catalog to arbitrary video cards.
+  static List<YouTubeVideoItem> parseExplicitTopSongCards(Object? contents) {
+    final items = <String, YouTubeVideoItem>{};
+    final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+    for (final row in _renderers(contents, 'musicCardShelfRenderer')) {
+      if (row['musicItemRendererDisplayPolicy'] ==
+          'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') continue;
+
+      dynamic read(Object? value, List<Object> path) {
+        for (final key in path) {
+          if (value is Map) {
+            value = value[key];
+          } else if (value is List && key is int && key < value.length) {
+            value = value[key];
+          } else {
+            return null;
+          }
+        }
+        return value;
+      }
+
+      final endpoints = <Object?>[
+        read(row, ['onTap', 'watchEndpoint']),
+        read(row, ['navigationEndpoint', 'watchEndpoint']),
+        read(row, ['title', 'runs', 0, 'navigationEndpoint', 'watchEndpoint']),
+        for (final button in _renderers(row['buttons'], 'buttonRenderer'))
+          read(button, ['command', 'watchEndpoint']),
+        for (final button in _renderers(row['buttons'], 'musicPlayButtonRenderer'))
+          read(button, ['playNavigationEndpoint', 'watchEndpoint']),
+      ];
+      final watch = endpoints.whereType<Map>().where((endpoint) {
+        final id = endpoint['videoId'];
+        return id is String && validId.hasMatch(id) &&
+            read(endpoint, ['watchEndpointMusicSupportedConfigs',
+                'watchEndpointMusicConfig', 'musicVideoType']) ==
+                'MUSIC_VIDEO_TYPE_ATV';
+      }).firstOrNull;
+      if (watch == null) continue;
+      final id = watch['videoId'] as String;
+      final title = _firstRun(row['title']).trim();
+      final runs = read(row, ['subtitle', 'runs']);
+      final credits = _browseCredits(runs);
+      if (title.isEmpty || credits.artist.isEmpty) continue;
+      final thumbs = read(row, ['thumbnail', 'musicThumbnailRenderer',
+          'thumbnail', 'thumbnails']);
+      final image = thumbs is List && thumbs.isNotEmpty
+          ? read(thumbs.last, ['url']) : null;
+      var duration = Duration.zero;
+      if (runs is List) {
+        for (final run in runs.whereType<Map>()) {
+          final value = run['text'];
+          if (value is! String) continue;
+          final parsed = _parseTrackDuration(value);
+          if (parsed > Duration.zero) duration = parsed;
+        }
+      }
+      items.putIfAbsent(id, () => YouTubeVideoItem(
+        videoId: id, title: title, channelTitle: credits.artist,
+        thumbnailUrl: image is String ? image : '', duration: duration,
+        album: credits.album, albumId: credits.albumId,
+        artistId: credits.artistId,
+        catalogAiDisclosed: AiCatalogPolicy.recordDisclosure(id, row),
+      ));
+    }
+    return items.values.toList(growable: false);
   }
 
   static List<YouTubeVideoItem> parseCatalogTracks(Object? contents,

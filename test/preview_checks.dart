@@ -172,6 +172,67 @@ void previewChecks() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Last Christmas exact recording wins and repeated search stays stable', (tester) async {
+    final api = _Catalog();
+    const query = 'Last Christmas';
+    const official = YouTubeVideoItem(videoId: 'GJvGf_ifiKw',
+        title: query, channelTitle: 'Wham!', thumbnailUrl: '',
+        album: query, artistId: 'UC_wham_fixture', albumId: 'MPRE_original');
+    const ai = YouTubeVideoItem(videoId: 'AIcover0011',
+        title: 'Last Christmas (AI cover)', channelTitle: 'Synthetic versions',
+        thumbnailUrl: '');
+    const provisional = YouTubeVideoItem(videoId: 'suggest0001',
+        title: 'Provisional cover', channelTitle: 'Suggestion', thumbnailUrl: '');
+    await tester.pumpWidget(MaterialApp(home: YouTubeScreen(api: api)));
+    await tester.tap(find.byTooltip('Expand search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.enterText(find.byType(TextField), query);
+    await tester.pump(const Duration(milliseconds: 300));
+    final first = api.songs[query]!;
+    final oldArtist = api.artists[query]!;
+    api.suggestions[query]!.complete(const YouTubeSuggestionsResult(
+        tracks: [provisional]));
+    await tester.pump();
+    // Provisional song suggestions must not appear while real songs are pending.
+    expect(find.text('Provisional cover'), findsNothing);
+    first.complete(const YouTubeSearchResult(items: [ai]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Last Christmas (AI cover)'), findsOneWidget);
+
+    // Use the on-screen submit control rather than awaiting an IME platform
+    // message whose handler can own an intentionally unresolved request.
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pump();
+    final second = api.songs[query]!;
+    expect(second, isNot(same(first)));
+    expect(find.text('Last Christmas (AI cover)'), findsOneWidget);
+    second.complete(const YouTubeSearchResult(items: [ai, official, official]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Wham!'), findsOneWidget);
+    expect(find.text('Last Christmas (AI cover)'), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const ValueKey('GJvGf_ifiKw'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('AIcover0011'))).dy));
+
+    oldArtist.complete(const [CatalogEntry(kind: CatalogKind.artist, name: 'Stale artist')]);
+    api.artists[query]!.complete(const [
+      CatalogEntry(kind: CatalogKind.artist, name: 'Current artist'),
+    ]);
+    await tester.pump();
+    expect(find.text('Stale artist'), findsNothing);
+    expect(find.text('Wham!'), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(const ValueKey('GJvGf_ifiKw'))).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('AIcover0011'))).dy));
+    // Case/whitespace-only edits preserve the visible result.
+    await tester.enterText(find.byType(TextField), ' Last CHRISTMAS ');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Wham!'), findsOneWidget);
+    expect(api.songs.length, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Scrub holds its own value and seeks only on release', (tester) async {
     final seeks = <double>[];
     double? preview;
