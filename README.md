@@ -41,6 +41,11 @@ Your soundtrack changes with you. Find familiar favorites and new music through 
 ## See SoulStream in action
 
 <div align="center">
+<a href="assets/readme/posters/soulstream-ui-showcase.png"><img src="assets/readme/posters/soulstream-ui-showcase.png" width="100%" alt="SoulStream feature showcase: Now Playing, Lyrics, Explore and SoulMate" /></a><br />
+<sub>Promotional feature showcase. Actual in-app screenshots below.</sub>
+</div>
+
+<div align="center">
 <table>
 <tr>
 <td align="center" width="50%"><a href="assets/readme/screens/home-preview.webp"><img src="assets/readme/screens/home-preview.webp" alt="SoulStream Home with a nighttime weather scene and Quick Picks" width="230" /></a><br /><strong>Home</strong><br /><sub>Your music, your moment.</sub></td>
