@@ -23,8 +23,8 @@ class PlayerCover extends StatelessWidget {
             key: ObjectKey(song),
             image: provider,
             fit: BoxFit.cover,
-            frameBuilder: (_, child, frame, __) =>
-                frame == null ? placeholder : child,
+            gaplessPlayback: true,
+            // The resolver publishes only successfully decoded frames.
             errorBuilder: (_, __, ___) => placeholder,
           );
         },

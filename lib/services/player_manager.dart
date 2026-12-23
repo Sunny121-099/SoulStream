@@ -3178,6 +3178,10 @@ class PlayerManager extends ChangeNotifier {
       videoId: song.youtubeVideoId,
       rankByRecording: true,
       refresh: refresh,
+      retryTransient: true,
+      shouldRetry: () => identical(_currentSong, song) &&
+          (WidgetsBinding.instance.lifecycleState == null ||
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed),
     );
     if (request != _lyricsRequest || !identical(_currentSong, song)) return;
     _lyrics = fetched;

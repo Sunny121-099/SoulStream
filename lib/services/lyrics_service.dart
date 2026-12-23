@@ -258,6 +258,7 @@ class LyricsService {
   static int _revision = 0;
   int _request = 0;
   http.Client? _active;
+  int? _transientFailureRequest;
 
   static void clearCache() {
     _revision++;
@@ -279,8 +280,41 @@ class LyricsService {
     LyricsProvider? only,
     bool refresh = false,
     bool rankByRecording = false,
+    bool retryTransient = false,
+    bool Function()? shouldRetry,
+  }) async {
+    final expectedRequest = _request + 1;
+    final revision = _revision;
+    Future<LyricsResult> attempt(bool fresh) => _fetchLyricsOnce(
+      title: title, artist: artist, album: album, duration: duration,
+      videoId: videoId, only: only, refresh: fresh,
+      rankByRecording: rankByRecording,
+    );
+    final first = await attempt(refresh);
+    if (!retryTransient || !first.isEmpty ||
+        _request != expectedRequest || _revision != revision ||
+        _transientFailureRequest != expectedRequest ||
+        !(shouldRetry?.call() ?? true)) return first;
+    // Only one delayed retry for transient transport/server errors; no
+    // retry for a normal no-lyrics response or rate-limited provider.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (_request != expectedRequest || _revision != revision ||
+        !(shouldRetry?.call() ?? true)) return first;
+    return attempt(true);
+  }
+
+  Future<LyricsResult> _fetchLyricsOnce({
+    required String title,
+    required String artist,
+    required String album,
+    required Duration duration,
+    required String videoId,
+    required LyricsProvider? only,
+    required bool refresh,
+    required bool rankByRecording,
   }) async {
     cancel();
+    _transientFailureRequest = null;
     final track = (
       title: title.trim(),
       artist: artist.trim(),
@@ -330,8 +364,9 @@ class LyricsService {
             confidence: exactVideo ? LyricsMatch.recording : result.match);
         if (id == _request && revision == _revision) available.add(attributed);
         return attributed;
-      } catch (_) {
-        // A missing track, malformed document or unavailable mirror is a miss.
+      } catch (error) {
+        sources.noteTransportFailure(error);
+        // A missing or malformed document is still a miss.
         return const LyricsResult();
       }
     }
@@ -396,7 +431,12 @@ class LyricsService {
       return remember(best);
     } finally {
       if (client == null) local.close();
-      if (_request == id) _active = null;
+      if (_request == id) {
+        _active = null;
+        if (revision == _revision && sources.hadTransientFailure && !sources.rateLimited) {
+          _transientFailureRequest = id;
+        }
+      }
     }
   }
 

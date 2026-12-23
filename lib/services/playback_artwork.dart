@@ -62,6 +62,12 @@ class PlaybackArtwork extends ChangeNotifier {
       } catch (_) { return null; }
     })();
     _catalogRequests[id] = request;
+    // A failed lookup must not poison later visits to the recording.
+    unawaited(request.then((url) {
+      if (url == null && identical(_catalogRequests[id], request)) {
+        _catalogRequests.remove(id);
+      }
+    }));
     return request;
   }
 
@@ -94,19 +100,22 @@ class PlaybackArtwork extends ChangeNotifier {
     final ticket = ++_revision;
     _retry?.cancel();
     _cancelResolves();
-    _priority = -1;
+    final retain = song != null && identical(song, _song) && _image != null;
+    if (!retain) {
+      _priority = -1;
+      _image = null;
+      _resolvedUrl = null;
+    }
     _song = song;
     _preferMusicCatalog = preferMusicCatalog;
-    _image = null;
     _exhausted = false;
-    _resolvedUrl = null;
     notifyListeners();
     if (song == null || song.isAsset) return;
     unawaited(_initialArtwork(song, ticket));
   }
 
   Future<void> _initialArtwork(Song song, int ticket) async {
-    if (!_preferMusicCatalog || !_needsCatalogArtwork(song)) {
+    if (!_needsCatalogArtwork(song)) {
       await _attempt(song, ticket, song.imageUrl, 0);
       return;
     }

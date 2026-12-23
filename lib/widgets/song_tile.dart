@@ -68,7 +68,7 @@ class ArtworkThumb extends StatelessWidget {
     final cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 512);
     final networkArtwork = song.imageUrl.startsWith('http')
-        ? Image(image: songCoverImage(song.imageUrl,
+        ? Image(key: ObjectKey(song), image: songCoverImage(song.imageUrl,
               cacheWidth: cachePx, cacheHeight: cachePx),
             width: size, height: size,
             gaplessPlayback: true,
@@ -78,12 +78,15 @@ class ArtworkThumb extends StatelessWidget {
       borderRadius: BorderRadius.circular(borderRadius),
       child: song.localCoverUri.isEmpty ? networkArtwork
           : FutureBuilder(
+              key: ObjectKey(song),
               future: DownloadService().artworkFor(song.localCoverUri),
               builder: (context, snapshot) {
                 final cover = snapshot.data;
                 return cover == null ? networkArtwork
-                    : Image.memory(cover, width: size, height: size,
-                        cacheWidth: cachePx, cacheHeight: cachePx,
+                    : Image(key: ObjectKey(song), width: size, height: size,
+                        image: ResizeImage(MemoryImage(cover),
+                            width: cachePx, height: cachePx,
+                            policy: ResizeImagePolicy.fit),
                         gaplessPlayback: true,
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => networkArtwork);

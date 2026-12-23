@@ -25,6 +25,8 @@ import '../services/audio_sources.dart';
 import '../services/download_service.dart';
 import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
+import '../services/lyrics_display_options.dart';
+import '../services/lyrics_meaning.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
 import '../services/song_share_link.dart';
@@ -709,11 +711,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         playerManager,
         DownloadService(),
         LyricsAppearance.instance,
+        LyricsDisplayOptions.instance,
+        LyricsMeaningService.instance,
         AppPreferences.instance,
         AppHaptics(),
       ]),
       builder: (context, _) {
         final song = playerManager.currentSong;
+        final currentLyrics = playerManager.lyrics;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !identical(playerManager.lyrics, currentLyrics)) return;
+          LyricsMeaningService.instance.use(currentLyrics,
+              LyricsDisplayOptions.instance.englishMeaning);
+        });
         final colors = playerManager.artworkColors;
         if (widget.embedded) {
           if (song == null) return const SizedBox.shrink();
@@ -982,6 +992,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           Expanded(child: _queueMode ? _queue(playerManager, queueAccent, loopIcon) : _buildLyricsView(playerManager)),
                           if (!_queueMode && !song.isLiveRadio && !song.isAsset)
                             LyricsCredit(playerManager.lyrics, showStyle: true),
+                          if (!_queueMode && !song.isLiveRadio && !song.isAsset &&
+                              LyricsDisplayOptions.instance.englishMeaning)
+                            _meaningStatus(playerManager.lyrics),
                         ] else ...[
                           Expanded(
                             child: edgeToEdgeCover
@@ -1070,11 +1083,18 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ValueListenableBuilder<Duration>(
                     valueListenable: playerManager.positionListenable,
                     builder: (_, position, __) {
+                      final lyrics = playerManager.lyrics;
+                      final index = LyricsService.activeLineIndex(lyrics.syncedLines, position);
+                      final options = LyricsDisplayOptions.instance;
                       return InlineLyricPreview(
                         key: ObjectKey(song),
                         lyrics: playerManager.lyrics,
                         position: position,
                         hinglish: AppPreferences.instance.hinglishLyrics,
+                        fontScale: options.fontScale,
+                        englishMeaning: options.englishMeaning && index >= 0
+                            ? LyricsMeaningService.instance.meaningFor(lyrics, lyrics.syncedLines[index].text)
+                            : null,
                         waveActive: isPlaying && !playerManager.isBuffering,
                         onTap: () => _panel(false),
                       );
@@ -1363,7 +1383,21 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  Widget _meaningStatus(LyricsResult lyrics) {
+    final service = LyricsMeaningService.instance;
+    final status = service.statusFor(lyrics);
+    if (status == LyricsMeaningStatus.loading) {
+      return const Text('Preparing English meaning…', style: TextStyle(color: Colors.white70, fontSize: 12));
+    }
+    if (status == LyricsMeaningStatus.unavailable && service.supported) {
+      return TextButton(onPressed: () => service.retry(lyrics), child: const Text('English meaning unavailable • Retry'));
+    }
+    return const SizedBox.shrink();
+  }
+
   Widget _buildLyricsView(PlayerManager playerManager) {
+    final options = LyricsDisplayOptions.instance;
+    final meanings = LyricsMeaningService.instance;
     final appearance = LyricsAppearance.instance.value;
     if (playerManager.isLoadingLyrics) {
       return const Center(
@@ -1443,6 +1477,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                     LyricsStyle.spotlight => active ? 30.0 : 22.0,
                     _ => active ? 28.0 : 22.0,
                   };
+                  final meaning = options.englishMeaning
+                      ? meanings.meaningFor(lyrics, source.text) : null;
+                  Widget withMeaning(Widget text) => meaning == null ? text : Column(
+                    crossAxisAlignment: karaoke ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                    children: [
+                      text,
+                      Text(meaning, style: TextStyle(fontSize: 14 * options.fontScale,
+                          color: Colors.white70, fontWeight: FontWeight.w400)),
+                      const LyricsMeaningAttribution(),
+                    ],
+                  );
                   return GestureDetector(
                     key: active && !stacked ? _activeLyricKey : ValueKey(index),
                     onTap: () => playerManager.seek(line.timestamp),
@@ -1463,13 +1508,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                         duration: duration,
                         style: TextStyle(
                           color: active ? highlight : Colors.white.withValues(alpha: fade),
-                          fontSize: size,
+                          fontSize: size * options.fontScale,
                           fontWeight: minimal
                               ? (active ? FontWeight.w600 : FontWeight.w400)
                               : (active || flow ? FontWeight.bold : FontWeight.w500),
                           height: stacked ? 1.2 : 1.35,
                         ),
-                        child: active && !spotlight
+                        child: withMeaning(active && !spotlight
                             ? TimedLyricText(
                                 line: line,
                                 position: position,
@@ -1486,7 +1531,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     ),
                                     child: Text(line.text),
                                   )
-                                : Text(line.text, textAlign: karaoke ? TextAlign.center : null),
+                                : Text(line.text, textAlign: karaoke ? TextAlign.center : null)),
                       ),
                     ),
                   );
@@ -1516,6 +1561,25 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
     }
 
+    if (options.englishMeaning && meanings.statusFor(lyrics) == LyricsMeaningStatus.ready) {
+      return SingleChildScrollView(
+        key: const ValueKey('lyrics_plain'),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final line in lyrics.plainLyrics.split('\n')) ...[
+              Text(AppPreferences.instance.hinglishLyrics ? HinglishLyrics.text(line) : line,
+                  style: TextStyle(color: Colors.white, fontSize: 16 * options.fontScale)),
+              if (meanings.meaningFor(lyrics, line) case final String meaning) ...[
+                Text(meaning, style: TextStyle(color: Colors.white70, fontSize: 13 * options.fontScale)),
+                const LyricsMeaningAttribution(),
+              ],
+            ],
+          ],
+        ),
+      );
+    }
     return SingleChildScrollView(
       key: const ValueKey('lyrics_plain'),
       padding: const EdgeInsets.all(16),
@@ -1525,11 +1589,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         textAlign: appearance == LyricsStyle.karaoke ? TextAlign.center : null,
         style: TextStyle(
           color: Colors.white.withValues(alpha: 0.85),
-          fontSize: switch (appearance) {
-            LyricsStyle.bitChord || LyricsStyle.flow || LyricsStyle.karaoke => 23,
-            LyricsStyle.minimal => 15,
-            _ => 16,
-          },
+          fontSize: (switch (appearance) {
+            LyricsStyle.bitChord || LyricsStyle.flow || LyricsStyle.karaoke => 23.0,
+            LyricsStyle.minimal => 15.0,
+            _ => 16.0,
+          }) * options.fontScale,
           fontWeight: appearance == LyricsStyle.bitChord ? FontWeight.w700 : null,
           height: 1.6,
         ),

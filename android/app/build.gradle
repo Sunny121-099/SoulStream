@@ -117,4 +117,7 @@ flutter {
 dependencies {
     // Match the pinned just_audio Android renderer.
     implementation "androidx.media3:media3-exoplayer:1.4.1"
+    // On-device, user-opt-in translation; no remote lyric requests.
+    implementation "com.google.mlkit:language-id:17.0.6"
+    implementation "com.google.mlkit:translate:17.0.3"
 }

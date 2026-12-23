@@ -48,6 +48,7 @@ import kotlin.math.log10
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.soulstream.app/local_audio"
+    private var lyricsTranslationBridge: LyricsTranslationBridge? = null
     private val soulmateToneHandler = Handler(Looper.getMainLooper())
     private var soulmateTone: Ringtone? = null
 
@@ -209,6 +210,8 @@ class MainActivity : AudioServiceActivity() {
     private var verifiedBitPerfectEncoding: String? = null
 
     override fun onDestroy() {
+        lyricsTranslationBridge?.dispose()
+        lyricsTranslationBridge = null
         stopSoulmateTone()
         sharedTrackChannel?.setMethodCallHandler(null)
         sharedTrackChannel = null
@@ -277,6 +280,8 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 
         super.configureFlutterEngine(flutterEngine)
+        lyricsTranslationBridge?.dispose()
+        lyricsTranslationBridge = LyricsTranslationBridge(flutterEngine.dartExecutor.binaryMessenger)
         sharedTrackChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, "com.soulstream.app/shared_track"
         ).also { channel ->
