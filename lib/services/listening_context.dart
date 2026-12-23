@@ -628,7 +628,7 @@ class ListeningContext extends ChangeNotifier {
     }
     final session = _activitySession;
     final startedAt = DateTime.now();
-    final canContinue = () => enabled && (stillRelevant?.call() ?? true);
+    bool canContinue() => enabled && (stillRelevant?.call() ?? true);
     int? statusCode;
     Map<String, dynamic>? reply;
     Duration? retryAfter;
@@ -712,17 +712,17 @@ class ListeningContext extends ChangeNotifier {
             outcome == SoulAiOutcome.network ||
             const {500, 502, 503, 504}.contains(statusCode);
         final shortRateLimit = statusCode == 429 &&
-            retryAfter != null && retryAfter! <= const Duration(seconds: 3);
+            retryAfter != null && retryAfter <= const Duration(seconds: 3);
         // Honor Retry-After (including HTTP-date/unknown formats conservatively:
         // never retry early). Do not keep the composer waiting on long limits.
         if (action != 'chat' || attempt != 0 || !canContinue() ||
             !(transient || shortRateLimit) ||
             (delayHeader != null && (retryAfter == null ||
-                retryAfter! > const Duration(seconds: 3)))) {
+                retryAfter > const Duration(seconds: 3)))) {
           break;
         }
-        final delay = retryAfter != null && retryAfter! > const Duration(milliseconds: 700)
-            ? retryAfter! : const Duration(milliseconds: 700);
+        final delay = retryAfter != null && retryAfter > const Duration(milliseconds: 700)
+            ? retryAfter : const Duration(milliseconds: 700);
         await _retryDelay(delay);
       }
       return null;
