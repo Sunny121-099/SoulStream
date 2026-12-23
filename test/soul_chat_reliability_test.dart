@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -39,7 +40,19 @@ class _TestListening extends ListeningContext {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  // PlayerManager's existing Android-only listeners do not exist in a widget
+  // test runtime. Simulate a subscribed stream, not a platform failure.
+  setUp(() {
+    for (final channel in ['com.soulstream.app/call_mode', 'com.soulstream.app/audio_route']) {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(MethodChannel(channel), (_) async => null);
+    }
+  });
+  tearDown(() {
+    for (final channel in ['com.soulstream.app/call_mode', 'com.soulstream.app/audio_route']) {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(MethodChannel(channel), null);
+    }
+  });
 
   ListeningContext makeContext({Future<void> Function(Duration)? delay}) {
     SharedPreferences.setMockInitialValues({'listening_context_enabled': true});
