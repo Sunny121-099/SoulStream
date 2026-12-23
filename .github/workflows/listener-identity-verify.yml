@@ -1,0 +1,26 @@
+name: Listener identity isolated source verification
+on:
+  push:
+    branches: ['verify/listener-identity-v327']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/listener-identity-v327'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - name: Verify actual account UI and identity behavior
+        run: |
+          flutter test --no-pub test/soulmate_name_preferences_test.dart test/soulmate_name_sheet_widget_test.dart test/connected_settings_footer_test.dart test/settings_footer_test.dart test/soulmate_session_test.dart
+      - name: Verify remaining deterministic tests
+        run: |
+          mapfile -t files < <(find test -name '*_test.dart' ! -name 'youtube_stream_test.dart' | sort)
+          timeout 900 flutter test --no-pub "${files[@]}"
