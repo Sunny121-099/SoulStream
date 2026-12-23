@@ -14,6 +14,7 @@ import 'services/soulstream_media_handler.dart';
 import 'services/youtube_music_auth.dart';
 import 'services/app_logo_service.dart';
 import 'services/app_preferences.dart';
+import 'services/soul_color_mode.dart';
 import 'services/lyrics_service.dart';
 import 'services/disliked_tracks.dart';
 
@@ -39,6 +40,7 @@ Future<void> main() async {
   await UsageTracker().init();
   await AppLogoService.init();
   await AppPreferences.instance.init();
+  await SoulColorPreference.instance.init();
   await LyricsSourcesConfig.instance.init();
   await DislikedTracks.instance.ready;
   final soulmate = await SoulmateTestConfig.load();

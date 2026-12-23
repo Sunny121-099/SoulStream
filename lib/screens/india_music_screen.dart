@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/song.dart';
@@ -1357,7 +1358,7 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.tab(context),
       body: ListenableBuilder(
         listenable: WeatherAtmosphere.instance,
         builder: (context, _) {
@@ -2211,7 +2212,7 @@ class _IndiaExploreScreenState extends State<IndiaExploreScreen> {
     ];
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.tab(context),
       body: SafeArea(
         bottom: false,
         child: SoulRefreshWrapper(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 import '../models/song.dart';
 import '../models/weather_mood.dart';
 import '../services/download_service.dart';
@@ -145,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       body: SafeArea(
         child: SoulRefreshWrapper(
           storySubject: 'weather tunes',

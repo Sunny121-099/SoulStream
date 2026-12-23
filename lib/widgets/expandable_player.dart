@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 
 import '../models/song.dart';
 import '../screens/player_screen.dart';
@@ -174,18 +175,18 @@ class _ExpandableMusicPlayerState extends State<ExpandableMusicPlayer> {
 
             final miniTopColor = Color.alphaBlend(
               colors.primary.withValues(alpha: 0.28),
-              const Color(0xDE1B1316),
+              SoulPalette.tone(context, const Color(0xDE1B1316), const Color(0xF01F253D)),
             );
             final miniBottomColor = Color.alphaBlend(
               colors.primary.withValues(alpha: 0.14),
-              const Color(0xE8130D10),
+              SoulPalette.tone(context, const Color(0xE8130D10), const Color(0xF015192D)),
             );
             final fullTopTint =
-                Color.lerp(colors.primary, const Color(0xFF0A090C), 0.54)!;
+                Color.lerp(colors.primary, SoulPalette.tone(context, const Color(0xFF0A090C), SoulPalette.elevated), 0.54)!;
             final fullMidTint =
-                Color.lerp(colors.secondary, const Color(0xFF070709), 0.72)!;
+                Color.lerp(colors.secondary, SoulPalette.tone(context, const Color(0xFF070709), SoulPalette.background), 0.72)!;
             final fullBottomTint =
-                Color.lerp(colors.primary, Colors.black, 0.86)!;
+                Color.lerp(colors.primary, SoulPalette.page(context), 0.86)!;
 
             final heroArtWidget = RepaintBoundary(
               child: _MorphingArtwork(song: song),

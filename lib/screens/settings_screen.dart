@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/app_haptics.dart';
 import '../services/app_logo_service.dart';
 import '../services/app_preferences.dart';
+import '../services/soul_color_mode.dart';
 import '../services/lyrics_service.dart';
 import '../services/audio_sources.dart';
 import '../services/navidrome_audio_source.dart';
@@ -158,9 +159,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final q = _query.trim().toLowerCase();
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.tab(context),
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         title: Text(
           'Settings',
           style: Theme.of(context).textTheme.displaySmall?.copyWith(
@@ -1792,6 +1793,8 @@ class _AppearanceSettingsPage extends StatelessWidget {
         LyricsSourcesConfig.instance, prefs,
       ]),
       childrenBuilder: (context) => [
+        _settingsCard([const SoulColorModeTile()]),
+        const SizedBox(height: 14),
         _settingsCard([
           SwitchListTile(
             secondary: const Icon(Icons.layers_outlined, color: Colors.white),
@@ -2514,9 +2517,9 @@ class _SettingsSubPageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         title: Text(
           title,
           style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -2581,7 +2584,7 @@ ThemeData _settingsSwitchTheme(BuildContext context) {
           states.contains(WidgetState.disabled)
               ? const Color(0xFF393940)
               : enabledSelected(states)
-                  ? const Color(0xFF246AF5)
+                  ? SoulPalette.tone(context, const Color(0xFF246AF5), const Color(0xFF5751BC))
                   : const Color(0xFF55565F)),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       trackOutlineWidth: const WidgetStatePropertyAll(0),
@@ -2622,7 +2625,7 @@ Widget _settingsCard(List<Widget> controls) {
         );
       }
       return Material(
-        color: const Color(0xFF141418),
+        color: SoulPalette.tone(context, const Color(0xFF141418), SoulPalette.surface),
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(color: Colors.white.withValues(alpha:
