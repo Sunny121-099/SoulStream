@@ -358,7 +358,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
 
   bool _playerExpanded = false;
   final _automaticUpdatePrompt = AutomaticAppUpdatePrompt();
-  late final _updateScheduler = ForegroundUpdateScheduler(
+  late final ForegroundUpdateScheduler _updateScheduler = ForegroundUpdateScheduler(
     enabled: _automaticUpdatePrompt.enabled,
     attempt: () => _automaticUpdatePrompt.attempt(
       context,
