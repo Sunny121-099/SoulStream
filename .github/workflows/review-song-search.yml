@@ -1,0 +1,28 @@
+name: Search ranking regression checks (isolated review only)
+on:
+  push:
+    branches: [ci/song-search-v327-verify]
+    paths:
+      - '.github/workflows/review-song-search.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/ci/song-search-v327-verify' && github.event.head_commit.message == 'Verify isolated song search review (no APK)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Verify search ranking and existing automatic catalog policy
+        run: flutter test --no-pub test/explicit_song_search_test.dart test/catalog_player_test.dart test/music_request_order_test.dart test/ai_catalog_policy_regression_test.dart test/soulstream_test.dart
+      - name: Verify actual UI search, race and repeat
+        run: |
+          flutter test --no-pub test/player_and_transitions_test.dart --plain-name 'Last Christmas exact recording wins and repeated search stays stable'
+          flutter test --no-pub test/player_and_transitions_test.dart --plain-name 'Expansion focuses, songs win the race and collapse keeps results'
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos
