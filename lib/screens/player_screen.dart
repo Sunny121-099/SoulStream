@@ -27,6 +27,7 @@ import '../services/hinglish_lyrics.dart';
 import '../services/lyrics_appearance.dart';
 import '../services/lyrics_service.dart';
 import '../services/player_manager.dart';
+import '../services/list_autoplay_session.dart';
 import '../services/song_share_link.dart';
 import '../widgets/design_effects.dart';
 import '../widgets/song_tile.dart';
@@ -410,7 +411,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final queue = player.queue;
     final first = (player.currentIndex + 1).clamp(0, queue.length).toInt();
     final hasUpcoming = first < queue.length;
-    final autoPlayAvailable = player.currentSong?.isYouTubeMusic == true;
+    final autoPlayAvailable = player.autoPlayAvailable;
     void change(VoidCallback callback) {
       AppHaptics().tabTap();
       callback();
@@ -440,6 +441,32 @@ class _PlayerScreenState extends State<PlayerScreen>
             )),
           ],
         ]),
+        if (autoPlayAvailable && player.autoPlayMix && player.hasListAutoPlayContext) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (mode, label) in const [
+                (ListAutoPlayMode.continueList, 'Continue this list'),
+                (ListAutoPlayMode.similarSongs, 'Play similar songs'),
+              ])
+                ChoiceChip(
+                  label: Text(label, style: TextStyle(
+                    color: player.listAutoPlayMode == mode ? Colors.black : Colors.white,
+                    fontSize: 12,
+                  )),
+                  selectedColor: accent,
+                  backgroundColor: accent.withValues(alpha: .17),
+                  side: BorderSide(color: accent.withValues(alpha: .40)),
+                  checkmarkColor: Colors.black,
+                  selected: player.listAutoPlayMode == mode,
+                  onSelected: (selected) {
+                    if (selected) change(() => player.setListAutoPlayMode(mode));
+                  },
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: Column(
@@ -450,16 +477,20 @@ class _PlayerScreenState extends State<PlayerScreen>
                   fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white)),
               Text(hasUpcoming
                   ? (player.upcomingIsAutoPlay ? 'From AutoPlay' : player.queueTitle)
-                  :
-                  player.isFindingAutoPlay && autoPlayAvailable && player.autoPlayMix
-                      ? 'Finding similar songs…' : 'Queue is empty',
+                  : player.hasUpcomingSongs
+                      ? 'Shuffle will continue'
+                      : player.isFindingAutoPlay && autoPlayAvailable && player.autoPlayMix
+                          ? 'Finding similar songs…'
+                          : autoPlayAvailable && player.autoPlayMix
+                              ? 'No related songs available'
+                              : 'Queue is empty',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: accent.withValues(alpha: .82))),
             ],
           )),
-          if (!hasUpcoming && autoPlayAvailable &&
+          if (!hasUpcoming && !player.hasUpcomingSongs && autoPlayAvailable &&
               player.autoPlayMix && !player.isFindingAutoPlay)
-            TextButton(onPressed: player.retryAutoPlay, child: const Text('Try again')),
+            TextButton(onPressed: player.retryAutoPlay, child: const Text('Find songs')),
           IconButton(
             tooltip: 'Close queue', icon: const Icon(Icons.close_rounded),
             color: accent, onPressed: () => _panel(true),

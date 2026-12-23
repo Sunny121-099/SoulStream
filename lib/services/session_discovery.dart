@@ -215,8 +215,9 @@ class ShuffleCycle {
     int index, {
     required Set<Song> automatic,
     Set<Song> pinned = const {},
+    bool allowRepeat = true,
   }) {
-    if (queue.length < 2) return queue.isEmpty ? -1 : 0;
+    if (queue.length < 2) return queue.isEmpty || !allowRepeat ? -1 : 0;
     final current = queue[index];
     _visited.add(current);
     for (var i = index + 1; i < queue.length; i++) {
@@ -258,6 +259,7 @@ class ShuffleCycle {
         }
         return winner;
       }
+      if (!allowRepeat) return -1;
       _visited.clear();
       _visited.add(current);
     }
