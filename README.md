@@ -1,165 +1,109 @@
 <div align="center">
 
-<br/>
-
-<img src="assets/soulstream_logo.svg" alt="SoulStream app icon" width="160" />
+<img src="assets/soulstream_logo.svg" width="96" alt="SoulStream logo" />
 
 # SoulStream
 
-### Music discovery shaped by how you listen
-- **Persistent Playback Memory** — remembers your last played track and playback position across sessions.
-- **Enhanced Mini-Player & Slider** — sleek shadow lighting and layered mountain wave ribbons for precise scrubbing.
+### Music that feels like you.
 
-<br/>
+Discover something new, sing along to your favorites, and listen together. A personal music experience for Android, crafted by Sunny.
 
-[![Build APK](https://img.shields.io/github/actions/workflow/status/Sunny121-099/SoulStream/build.yml?branch=main&style=for-the-badge&label=Build&labelColor=0d1117)](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/Sunny121-099/SoulStream?include_prereleases&style=for-the-badge&labelColor=0d1117)](https://github.com/Sunny121-099/SoulStream/releases)
-[![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B?style=for-the-badge&logo=flutter&labelColor=0d1117)](https://flutter.dev)
-[![Platform](https://img.shields.io/badge/Android-SDK%2036-3DDC84?style=for-the-badge&logo=android&labelColor=0d1117)](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml)
+<a href="https://github.com/Sunny121-099/SoulStream/releases/latest"><img src="https://img.shields.io/badge/GET_SOULSTREAM-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download Android APK" /></a>
+<a href="https://sunny121-099.github.io/SoulStream/"><img src="https://img.shields.io/badge/EXPLORE-THE_WEBSITE-4768C7?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=151A2B" alt="Explore the website" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/issues/new"><img src="https://img.shields.io/badge/REPORT-A_BUG-E76F51?style=for-the-badge&logo=github&logoColor=white&labelColor=211914" alt="Report a bug" /></a>
 
-<br/>
+<a href="https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sunny121-099/SoulStream/build.yml?style=for-the-badge&label=Build&labelColor=151A22" alt="Android build status" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/github/v/release/Sunny121-099/SoulStream?style=for-the-badge&label=Release&color=E35D6A&labelColor=151A22" alt="Latest stable release" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/github/downloads/Sunny121-099/SoulStream/total?style=for-the-badge&label=Downloads&color=E8B35F&labelColor=151A22" alt="Release downloads" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/stargazers"><img src="https://img.shields.io/github/stars/Sunny121-099/SoulStream?style=for-the-badge&color=E8B35F&labelColor=151A22&logo=github" alt="Star SoulStream on GitHub" /></a>
 
-[**The listening experience**](#the-listening-experience) · [**Features**](#features) · [**Download**](#download) · [**Development**](#development) · [**Web Preview**](https://sunny121-099.github.io/SoulStream/)
+<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white&labelColor=151A22" alt="Android platform" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream"><img src="https://img.shields.io/badge/Compile_SDK-36-70C4AC?style=flat-square&labelColor=151A22" alt="Android compile SDK 36" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream"><img src="https://img.shields.io/badge/Target_SDK-35-70C4AC?style=flat-square&labelColor=151A22" alt="Android target SDK 35" /></a>
+<a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.47.9-54C5F8?style=flat-square&logo=flutter&logoColor=white&labelColor=151A22" alt="Flutter 3.47.9" /></a>
+<a href="https://dart.dev"><img src="https://img.shields.io/badge/Language-Dart-54C5F8?style=flat-square&logo=dart&logoColor=white&labelColor=151A22" alt="Dart" /></a>
+<a href="#license--disclaimer"><img src="https://img.shields.io/badge/License-Details-9D8AE8?style=flat-square&labelColor=151A22" alt="License details" /></a>
+
+<br />
+
+<img src="assets/readme/posters/soulstream-v4.webp" width="100%" alt="SoulStream promotional poster featuring lyrics, personal mixes, and a weather-aware home" />
+
+<br />
+
+[**Discover**](#made-for-your-moment) · [**Screenshots**](#see-soulstream-in-action) · [**Features**](#features) · [**Download**](#download) · [**Credits**](#credits)
 
 </div>
 
-> [!IMPORTANT]
-> **SoulStream** is an independent open-source Flutter client. It is not affiliated with, endorsed by, or connected to YouTube or Google LLC in any way.
+## Made for your moment
 
----
+Your soundtrack changes with you. Find familiar favorites and new music through Quick Picks, personalized Soul mixes, and optional time- and weather-aware discovery.
 
-## The listening experience
-
-I built SoulStream to make music discovery feel personal. The app starts with what you already enjoy. When you connect YouTube Music, SoulStream can use recent listening history to find artists you return to. Plays and favorites in SoulStream can also inform recommendations.
-
-Turn on **Auto Moods** on Home or in Account to let the time of day and your audio output shape the order of those picks. **Include weather** adds local conditions and approximate elevation. If you're spending time in the hills, SoulStream can favor acoustic or folk tracks from artists you already enjoy. Weather and terrain use approximate location through [Open-Meteo](https://open-meteo.com/).
-
-When an Auto Moods server is configured, it sends Gemini a short list of candidate tracks, preferred artists and broad listening context. Location coordinates and account tokens stay out of this request. SoulStream validates the ranking against the YouTube Music candidates and falls back to local ranking when the server is unavailable. Turning Auto Moods off stops ranking and location lookups. [Backend setup](backend/README.md)
-
-**Review an issue report** shows playback, download and Home failure counts for the current app session. You can ask Gemini to summarize the counts, review the result and open a prefilled GitHub issue for submission.
-
----
+## See SoulStream in action
 
 <div align="center">
-
-<h1><a id="features"></a>Features</h1>
-
 <table>
-  <tr>
-    <td width="50%" valign="top">
-
-#### Discovery & Streaming
-- **YouTube Music Shelves** — personalized `Listen again`, `Trending for you`, `Forgotten favorites`, `Song mixes`, and `Quick picks` shelves.
-- **Live Search, Voice & Humming Search** — instant query suggestions and live song results as you type with auto-focus keyboard popup, plus built-in microphone & humming audio recording search.
-- **Explore Moods & Regional Genres** — curated mood tiles and Indian regional language playlists.
-- **Auto Song Mix Queue** — automatically builds an **Up Next** song mix when you start any track.
-
-#### Accounts & Sync
-- **In-App YouTube Music Sign-In** — sign in inside the embedded WebView flow without extra OAuth project setup.
-- **Spotify Integration** — full Spotify account connect & authorization with playlist browsing and track import.
-- **Two-Way Library Sync** — syncs your **Liked** songs and **Playlists** between SoulStream and your YouTube Music account.
-- **ListenBrainz Scrobbling** — optional user-token listen submission right from **Library**.
-- **Offline Downloads** — save available tracks on Android and play them from **Library → Downloads**.
-- **In-App Auto Updater** — direct GitHub releases update checker with background download manager and progress tracking.
-
-    </td>
-    <td width="50%" valign="top">
-
-#### Design & Motion
-- **OLED × Liquid Glass UI** — pitch-black `#000000` canvas with a frosted icon-only navigation capsule, clean greeting header (soul logo streamlined), and floating pill mini-player.
-- **Iconic Soul Headphones Emblem** — custom reactive vector mascot logo (`soulstream_logo.dart` & SVG) with dynamic expressions (`listening`, `gathering`, `excited`, `rainy`, `sunny`, `cold`).
-- **Smooth 3D Tab Deck & Swipe Navigation** — fluid horizontal swipe gestures across bottom tabs with 3D multi-plane dimensional portal peek transitions.
-- **Full-Bleed Edge-to-Edge Player** — full-bleed cover art fading seamlessly into artwork-extracted palette gradients, with swipe-down-to-close gesture support.
-- **120Hz High-Refresh Motion** — requests the highest native display refresh rate on supported Android devices with smooth spring animations.
-- **Adjustable Haptic Engine** — customizable vibration strength (`Off`, `Soft`, `Sweet`, `Strong`) with live tap-to-preview, tab taps, and sweet heart/transport pulses.
-- **Customizable App Icons** — choose between 4 tactile-matte app icon themes (`Obsidian Coral`, `Obsidian Amber`, `Obsidian Mint`, `Bold Coral`) in **Account / Settings** under **APP ICON**, dynamically updating both the in-app logo and the Android home-screen launcher icon.
-- 
-#### Lyrics & Playback Controls
-- **Audio Quality Selector** — quick streaming bitrate adjustment directly in Now Playing (`Low <120kbps`, `High 120kbps`, `Lossless`).
-- **Comprehensive Track Info** — detailed music metadata sheet displaying artists, album, source transport, audio codec, bitrate, sample rate, track ID, playback speed, crossfade, and lyric sync status.
-- **Word-Synced Lyrics** — live line and syllable/word highlighting powered by **LyricsPlus** with **LRCLIB** fallback.
-- **Background Playback** — foreground `audio_service` notification and lockscreen transport controls.
-- **Playback Tweaks** — `0.5×–2.0×` speed, `0–8s` crossfade, skip silence, Data Saver, sleep timer / stop-after-track, and Android system equalizer integration.
-
-    </td>
-  </tr>
+<tr>
+<td align="center" width="50%"><a href="assets/readme/screens/home-preview.webp"><img src="assets/readme/screens/home-preview.webp" alt="SoulStream Home with a nighttime weather scene and Quick Picks" width="230" /></a><br /><strong>Home</strong><br /><sub>Your music, your moment.</sub></td>
+<td align="center" width="50%"><a href="assets/readme/screens/soul-preview.webp"><img src="assets/readme/screens/soul-preview.webp" alt="Soul tab showing a late-night mix and track suggestions" width="230" /></a><br /><strong>Soul</strong><br /><sub>Discover mixes shaped by your listening.</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="assets/readme/screens/lyrics-preview.webp"><img src="assets/readme/screens/lyrics-preview.webp" alt="Now Playing with synchronized lyrics and player controls" width="230" /></a><br /><strong>Now Playing</strong><br /><sub>Feel every word.</sub></td>
+<td align="center"><a href="assets/readme/screens/soulmate-preview.webp"><img src="assets/readme/screens/soulmate-preview.webp" alt="Soulmate listening session screen" width="230" /></a><br /><strong>Soulmate</strong><br /><sub>Music sounds better together.</sub></td>
+</tr>
 </table>
-
+<sub>Actual app screenshots. Appearance and available content may vary by version, device and settings.</sub>
 </div>
 
----
+## Features
+
+| Discover | Listen |
+| :--- | :--- |
+| **Personalized Home & Soul** — Quick Picks, listening-based mixes, mood and regional discovery, and optional weather-aware suggestions. | **Immersive player** — artwork-inspired colors, waveform-style progress, background playback and lock-screen controls. |
+| **Search & explore** — browse songs, artists and albums, and shape recommendations with likes, dislikes and content preferences. | **Lyrics** — synchronized highlighting where available, customizable styling and optional Hinglish display. |
+| **Smart AutoPlay & Shuffle** — discover related tracks while respecting your queue and preferences. | **Playback control** — equalizer, volume, speed, crossfade, sleep timer and Data Saver, depending on device support. |
+| **Soulmate** — share a small listening room by code, with synchronized playback controls when available. | **Audio quality** — choose listening and download quality, see codec and bitrate details, and upgrade when a suitable version is available. |
+| **Accounts & sharing** — optional YouTube Music and Spotify connections, library features and song links. | **Offline listening** — play local music and available downloads, including saved lyrics where supported. |
+
+<sub>Music availability, lyrics, audio quality, account features and shared listening depend on the track, connected services and device.</sub>
+
+<details>
+<summary><strong>Explore more SoulStream artwork</strong></summary>
+<br />
+<div align="center">
+<a href="assets/readme/posters/soulstream-v2.webp"><img src="assets/readme/posters/soulstream-v2.webp" width="100%" alt="SoulStream bold blue promotional poster" /></a>
+<br /><br />
+<a href="assets/readme/posters/soulstream-v3.webp"><img src="assets/readme/posters/soulstream-v3.webp" width="100%" alt="SoulStream alternate cinematic promotional poster" /></a>
+</div>
+</details>
+
+## Download
 
 <div align="center">
 
-<h1><a id="download"></a>Download</h1>
-
-Grab the latest Android APK from [**GitHub Releases**](https://github.com/Sunny121-099/SoulStream/releases) or download the latest CI build artifact (`SoulStream-Android`) from [**GitHub Actions**](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml).
-
-<br/>
-
-[![Download Android APK](https://img.shields.io/badge/Download_APK-GitHub_Releases-161B22?style=for-the-badge&logo=android&logoColor=3DDC84)](https://github.com/Sunny121-099/SoulStream/releases)
-[![Latest CI Build](https://img.shields.io/badge/Latest_Artifact-GitHub_Actions-161B22?style=for-the-badge&logo=githubactions&logoColor=2088FF)](https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml)
-
-<sub>Enable <i>Install unknown apps</i> when sideloading the APK on Android.</sub>
+<a href="https://github.com/Sunny121-099/SoulStream/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD_LATEST-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download latest Android APK" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/badge/VIEW-RELEASE_NOTES-4768C7?style=for-the-badge&logo=github&logoColor=white&labelColor=151A2B" alt="View release notes" /></a>
 
 </div>
 
----
+Open the latest release, download `app-release.apk` from Assets, and install it on Android. See the release notes for version-specific changes and requirements.
 
-<h2><a id="development"></a>Local Development & Structure</h2>
+## Credits
 
-### Optional lossless audio
+**Crafted by [Sunny Das](https://github.com/Sunny121-099).**
 
-YouTube Music supplies search and recommendations. In **Settings → Audio Sources**, enter the server URL for the [SpotiFLAC multi-source add-on](https://github.com/Pavan-Kotian/bitchord-spotiflac-addon) and, optionally, a separate [TIDAL HiFi API](https://github.com/binimum/hifi-api) server. Follow each tool's setup instructions and use accounts and content you are authorized to access. SoulStream ships with both server fields empty. Configured servers receive the song title and artist when looking for a match. For the web preview, the server and media host must allow the browser request. Localhost HTTP is supported for development.
+Thanks to the open-source community, Flutter, Open-Meteo and the lyrics providers: lrc.red, BiniLyrics, BetterLyrics, BetterLyrics Portato, LyricsPlus, Unison, LRCLIB, Genius, KuGou, YouTube captions and YouTube Music. Provider attribution is available in the app.
 
-**High** streaming tries Qobuz and TIDAL via the add-on, then the separate TIDAL endpoint, then YouTube Music. **Low** streaming chooses a lower available YouTube Music bitrate. New streaming choices apply the next time a track loads. The player's **Track info** shows the source and any quality details it reports.
+## License & disclaimer
 
-On Android, open a track’s three-dot menu in search or a playlist, or tap **Download** in Now Playing. **High** prefers FLAC, ALAC, or WAV when a configured source offers that format. **Low** prefers smaller audio files. SoulStream can also save directly available YouTube Music audio or the AAC audio from a complete, unencrypted playlist when a direct file is unavailable. Find your tracks and cover art in **Library → Downloads** or **My Files → Downloads → SoulStream** on Android 10 and later. In Library, tap **Share** to share the audio with its available cover art and details. The web preview supports streaming.
+The project's existing license statement is **MIT License**. Third-party components and content remain subject to their respective licenses and terms.
 
-```bash
-git clone https://github.com/Sunny121-099/SoulStream.git
-cd SoulStream
-flutter pub get
-flutter test
-flutter run
-```
-
-```text
-SoulStream/
-├── assets/
-│   ├── audio/                           # Bundled Offline Vibe Pack (.wav)
-│   └── soulstream_logo.svg              # Vector app emblem
-├── android/app/src/main/kotlin/...      # MediaStore audio, Equalizer, 120Hz & cookie bridge
-├── lib/
-│   ├── app.dart                         # OLED theme, floating glass dock & root navigation
-│   ├── main.dart                        # AudioService & app startup initialization
-│   ├── models/                          # Song, UserPlaylist & weather models
-│   ├── screens/                         # Home, Explore, Library, Account, Search, Player & WebView Sign-In
-│   ├── services/                        # PlayerManager, YouTube catalog/sync, Lyrics, Haptics & Downloads
-│   └── widgets/                         # MiniPlayer pill, SweetHeartButton, TrackSlider & SongTile
-├── docs/                                # Companion GitHub Pages site
-└── test/                                # Unit & widget tests
-```
-
----
+SoulStream is an independent, third-party Flutter music client for personal and educational use. It is not affiliated with or endorsed by YouTube, Google, Spotify or other music services. SoulStream does not host copyrighted music. Use only content and connected services you are authorized to access.
 
 <div align="center">
 
-<h1><a id="disclaimer"></a>Disclaimer</h1>
+**Made for music lovers. Crafted by Sunny.**
 
-SoulStream is an independent third-party Flutter audio client created for personal and educational use.
-
-* **No Media Hosting:** SoulStream does not host, upload, or distribute copyrighted audio files. It streams or reads from user-selected local files, open APIs, and user-authenticated web sessions.
-* **User Responsibility:** You are responsible for ensuring your usage complies with local copyright laws and the terms of any connected third-party services.
-
-</div>
-
----
-
-<div align="center">
-
-<h3>License</h3>
-
-Distributed under the **MIT License**.
+<a href="https://github.com/Sunny121-099"><img src="https://img.shields.io/badge/MEET_THE_DEVELOPER-SUNNY-7C5DD1?style=for-the-badge&logo=github&logoColor=white&labelColor=211A30" alt="Meet the developer" /></a>
+<a href="https://github.com/Sunny121-099/SoulStream/issues/new"><img src="https://img.shields.io/badge/HELP_IMPROVE-SOULSTREAM-E35D6A?style=for-the-badge&logo=github&logoColor=white&labelColor=2B1820" alt="Help improve SoulStream" /></a>
 
 </div>
