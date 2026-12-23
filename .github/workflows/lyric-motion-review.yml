@@ -1,0 +1,38 @@
+name: Verify isolated lyric motion
+on:
+  push:
+    branches: [verify/lyric-motion-v328]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/lyric-motion-v328'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Verify source and selector regressions
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos lib/widgets/motion_lyric_text.dart lib/services/lyrics_appearance.dart test/lyric_motion_test.dart
+          flutter test --no-pub test/lyric_motion_test.dart test/player_lyrics_style_test.dart
+      - name: Render actual Flutter samples
+        run: |
+          flutter test --no-pub --dart-define=MOTION_RENDER_EVIDENCE=true test/lyric_motion_test.dart --plain-name='Render actual widget reference panel'
+          ls -l motion-evidence | head -10
+          for mode in kinetic cinematicFlow; do
+            ffmpeg -hide_banner -loglevel error -framerate 30 -i "motion-evidence/${mode}_%03d.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "motion-evidence/${mode}.mp4"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rendered-flutter-lyric-motion
+          path: |
+            motion-evidence/*.mp4
+            motion-evidence/kinetic_005.png
+            motion-evidence/kinetic_020.png
+            motion-evidence/cinematicFlow_005.png
+            motion-evidence/cinematicFlow_020.png
+          if-no-files-found: error
