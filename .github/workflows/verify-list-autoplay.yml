@@ -1,0 +1,23 @@
+name: Verify list AutoPlay only
+on:
+  push:
+    branches: ['verify/autoplay-list-328']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/autoplay-list-328'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: flutter pub get
+      - name: Analyze list mode changes
+        run: flutter analyze --no-fatal-infos lib/services/list_autoplay_session.dart lib/services/player_manager.dart lib/services/session_discovery.dart lib/screens/player_screen.dart test/list_autoplay_session_test.dart test/player_and_transitions_test.dart
+      - name: List mode, radio budget, and discovery unit tests
+        run: timeout 240 flutter test --no-pub test/list_autoplay_session_test.dart test/session_discovery_test.dart test/queue_player_style_test.dart
+      - name: Full player and transition widget harness
+        run: timeout 600 flutter test --no-pub test/player_and_transitions_test.dart
