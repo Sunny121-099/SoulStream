@@ -110,7 +110,7 @@ class _MotionLyricTextState extends State<MotionLyricText>
     if (widget.playing &&
         !widget.reduceMotion &&
         !_platformReduced &&
-        TickerMode.of(context) &&
+        TickerMode.valuesOf(context).enabled &&
         frame.hasEnd) {
       _bridge.forward();
     }
