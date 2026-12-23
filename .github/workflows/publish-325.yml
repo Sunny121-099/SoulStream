@@ -1,0 +1,76 @@
+name: Publish verified SoulStream v1.0.325
+
+on:
+  push:
+    branches: ['release/publish-325']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: github.repository == 'Sunny121-099/SoulStream' && github.ref == 'refs/heads/release/publish-325'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_SHA: 0e0ae0881060823065dd90d914bb630e3a917a78
+      VERIFIED_RUN: '51262932534'
+      VERIFIED_ARTIFACT: '17632704775'
+      TAG: v1.0.325
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact tested source and artifact
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$VERIFIED_SHA"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .head_sha)" = "$VERIFIED_SHA"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN --jq .conclusion)" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .name)" = official-signed-candidate
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .workflow_run.id)" = "$VERIFIED_RUN"
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$VERIFIED_ARTIFACT --jq .digest)" = 'sha256:70895665a8e9a27aa06ede5b4b8a040fe12504c922c9d07ecc9b607509a0536b'
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Release already exists; stopping to avoid overwrite'; exit 1; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-signed-candidate
+          run-id: 51262932534
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Independently validate APK and release poster
+        run: |
+          set -euo pipefail
+          sha256sum -c verified/APK-SHA256.txt
+          test -s verified/Home.png
+          grep -F 'sunny121-099.github.io: verified' verified/AppLinks.txt
+          grep -E 'topResumedActivity|mResumedActivity' verified/LinkActivity.txt | grep -F 'com.soulstream.app/'
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs verified/app-release.apk > /tmp/publish-signature.txt
+          cert=$(awk '/certificate SHA-256 digest:/ { print tolower($NF) }' /tmp/publish-signature.txt | sort -u)
+          test "$cert" = '960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4'
+          "$(dirname "$signer")/aapt" dump badging verified/app-release.apk | grep -F "package: name='com.soulstream.app' versionCode='325' versionName='1.0.325'"
+          echo '379d6d41638c8ad0c548137bb0653213f3682ca4b611cf3b7a89eb976a068367  release-assets/SoulStream-GitHub-Poster-V4.png' | sha256sum -c -
+      - name: Publish the verified official release
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/main --jq .object.sha)" = "$VERIFIED_SHA"
+          cat > release-notes.md <<'NOTES'
+          # SoulStream v1.0.325
+          
+          ![SoulStream — official release poster](https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.325/SoulStream-GitHub-Poster-V4.png)
+          
+          **Music that feels like you.**
+          
+          - Refreshed personalized Home and Soul discovery, smart AutoPlay and shuffle.
+          - Smoother Now Playing, synchronized lyrics and optional Hinglish display.
+          - SoulMate listening rooms with synchronized controls and editable remembered participant names.
+          - Improved download, offline playback, and audio-quality controls. Upgrade Quality now also considers suitable higher-quality AAC/Opus and compatible lossless sources, when safe and available.
+          - Branded song links that open SoulStream on verified Android devices.
+          - General reliability, settings and playback refinements.
+          
+          **Download:** choose `app-release.apk` below. This is the official Android package. An in-place update from v1.0.302 was verified with the same signing certificate. Android 13 launch, offline Home and actual shared-link opening passed automated checks. Availability of lyrics, shared listening and higher-quality audio depends on the track, device and connected services. The experimental artwork retry was deferred; live song recognition and remote analytics are not activated in this release.
+          
+          Crafted by Sunny.
+          NOTES
+          gh release create "$TAG" verified/app-release.apk release-assets/SoulStream-GitHub-Poster-V4.png --target "$VERIFIED_SHA" --title 'SoulStream v1.0.325' --notes-file release-notes.md --latest
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets
