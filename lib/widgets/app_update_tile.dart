@@ -207,6 +207,26 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       }
     } on AppReleaseUnavailable catch (failure) {
       if (mounted) setState(() => _checkError = failure.message);
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => _checkError = _installed == null
+            ? 'Couldn’t read the installed version.'
+            : 'GitHub took too long to respond. Check again.');
+      }
+    } on StateError catch (failure) {
+      if (mounted) {
+        setState(() => _checkError = _installed == null
+            ? 'Couldn’t read the installed version.'
+            : switch (failure.message) {
+                'Could not verify release repository' =>
+                  'Couldn’t verify the official GitHub repository. Check again.',
+                'Release page unavailable' =>
+                  'The GitHub release page is unavailable. Check again.',
+                'Unexpected GitHub release page' =>
+                  'The release page could not be verified. Check again.',
+                _ => 'Couldn’t check GitHub. Try again.',
+              });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _checkError = _installed == null
@@ -223,7 +243,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     // Do not count an update that finished fetching after its dialog closed.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _update?.version != update.version ||
-          ModalRoute.of(context)?.isCurrent != true) return;
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
       unawaited(AppUpdateTile._rememberShownVersion(update.version));
     });
   }
