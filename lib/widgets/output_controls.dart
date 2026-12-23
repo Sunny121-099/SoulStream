@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/player_manager.dart';
+import '../services/app_haptics.dart';
 
 const playerChannel = MethodChannel('com.soulstream.app/local_audio');
 const _volumeChannel = EventChannel('com.soulstream.app/media_volume');
@@ -29,6 +30,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   int? _sent;
   bool _visible = false;
   Timer? _poll;
+  Timer? _volumeHapticCooldown;
   StreamSubscription<dynamic>? _volumeSubscription;
 
   @override
@@ -40,6 +42,7 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
   @override
   void dispose() {
     _poll?.cancel();
+    _volumeHapticCooldown?.cancel();
     _cancelVolumeSubscription();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -75,6 +78,8 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
     request++;
     dragging = false;
     _sent = null;
+    _volumeHapticCooldown?.cancel();
+    _volumeHapticCooldown = null;
     _cancelVolumeSubscription();
   }
   void _cancelVolumeSubscription() {
@@ -158,7 +163,19 @@ class _OutputControlsState extends State<OutputControls> with WidgetsBindingObse
                   _sent = level.round();
                 },
                 onChanged: fixed ? null : (v) {
+                  final changedStep = level.round() != v.round();
                   setState(() => level = v);
+                  // Pulse only for an interactive full-player slider crossing
+                  // a real device-volume step. Hardware events and passive
+                  // slider animation never enter this callback.
+                  if (!widget.sheet && changedStep &&
+                      _volumeHapticCooldown == null) {
+                    AppHaptics().volumeStep();
+                    _volumeHapticCooldown = Timer(
+                      const Duration(milliseconds: 80),
+                      () => _volumeHapticCooldown = null,
+                    );
+                  }
                   if (!dragging || _sent != v.round()) {
                     _sent = v.round();
                     unawaited(update(_sent));

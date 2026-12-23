@@ -20,7 +20,7 @@ import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../services/youtube_history_sync.dart';
-import '../services/spotify_oauth.dart' show spotifyListenerName;
+import '../services/listener_identity.dart';
 import '../services/listening_context.dart';
 import '../widgets/app_update_tile.dart';
 import '../widgets/analytics_consent_card.dart';
@@ -81,6 +81,54 @@ class SettingsFooter extends StatelessWidget {
   }
 }
 
+/// Resolve from the same account source as Soulmate, including a cold-start
+/// native Spotify connection. Never show the room-only alias or device model.
+class ConnectedSettingsFooter extends StatefulWidget {
+  const ConnectedSettingsFooter({super.key});
+
+  @override
+  State<ConnectedSettingsFooter> createState() => _ConnectedSettingsFooterState();
+}
+
+class _ConnectedSettingsFooterState extends State<ConnectedSettingsFooter> {
+  String _name = 'you';
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = ListenerIdentity.immediateName ?? 'you';
+    ListenerIdentity.changes.addListener(_refresh);
+    _refresh();
+  }
+
+  void _refresh() {
+    final generation = ++_generation;
+    // Immediately remove an obsolete account label; a late response from
+    // that session cannot replace the next account's label.
+    final immediate = ListenerIdentity.immediateName ?? 'you';
+    if (mounted && immediate != _name) setState(() => _name = immediate);
+    unawaited(_resolve(generation));
+  }
+
+  Future<void> _resolve(int generation) async {
+    final identity = await ListenerIdentity.current();
+    if (!mounted || generation != _generation) return;
+    final name = identity.name ?? 'you';
+    if (name != _name) setState(() => _name = name);
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    ListenerIdentity.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsFooter(name: _name);
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -126,7 +174,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         listenable: Listenable.merge([
           player,
           ytmAuth,
-          spotifyListenerName,
           haptics,
           audioSources,
           cache,
@@ -230,7 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 28),
               const SoulStreamAboutFooter(),
               const SizedBox(height: 6),
-              SettingsFooter(name: ytmAuth.listenerName != 'you' ? ytmAuth.listenerName : spotifyListenerName.value),
+              const ConnectedSettingsFooter(),
             ],
           );
         },

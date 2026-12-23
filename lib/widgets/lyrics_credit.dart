@@ -110,28 +110,52 @@ class LyricsCredit extends StatelessWidget {
       ],
     ];
     if (showStyle) {
-      return SizedBox(
-        width: double.infinity,
-        child: Wrap(
-          alignment: WrapAlignment.end,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ...attribution,
-            IconButton(
-              onPressed: () => _chooseScript(context),
-              tooltip: 'Lyrics script',
-              color: Colors.white70,
-              icon: const Icon(Icons.translate_rounded, size: 19),
-            ),
-            TextButton.icon(
-              onPressed: () => _chooseStyle(context),
-              icon: const Icon(Icons.text_fields_rounded, size: 18),
-              label: const Text('Lyrics Style', style: TextStyle(fontSize: 13)),
-              style: TextButton.styleFrom(foregroundColor: Colors.white),
-            ),
-          ],
+      final controls = <Widget>[
+        IconButton(
+          onPressed: () => _chooseScript(context),
+          tooltip: 'Lyrics script',
+          color: Colors.white70,
+          icon: const Icon(Icons.translate_rounded, size: 19),
         ),
-      );
+        TextButton.icon(
+          onPressed: () => _chooseStyle(context),
+          icon: const Icon(Icons.text_fields_rounded, size: 18),
+          label: const Text('Lyrics Style', style: TextStyle(fontSize: 13)),
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+        ),
+      ];
+      if (attribution.isEmpty) {
+        return SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: controls,
+          ),
+        );
+      }
+      // Keep required attribution in the leading corner, independently of
+      // the style/script controls opposite it. Both groups retain their
+      // original links and hit targets. At extreme accessibility sizes the
+      // controls may wrap rather than overlap the attribution.
+      return LayoutBuilder(builder: (context, constraints) {
+        final creditWidth = constraints.maxWidth * .42;
+        return Row(children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: creditWidth),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [for (final link in attribution) Flexible(child: link)],
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: controls,
+          )),
+        ]);
+      });
     }
     return Row(
       mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,

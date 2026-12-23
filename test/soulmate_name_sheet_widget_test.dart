@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/screens/soulmate_screen.dart';
+import 'package:soulstream/screens/settings_screen.dart';
 
 // This is intentionally a separate test isolate from the plain account
 // tests. Auth and SharedPreferences cache futures; creating them in another
@@ -16,6 +17,7 @@ void main() {
       'ytm_auth_cookie': 'SAPISID=fixture-youtube',
       'ytm_account_name': 'Sunny Das',
       'spotify_sp_dc_token': 'fixture-spotify',
+      'soulmate_custom_name_account': 'Galaxy S23',
     });
     const channel = MethodChannel('com.soulstream.app/local_audio');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -23,7 +25,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getSoulmatePhoneModel') {
         modelCalls++;
-        return 'SM-A325F';
+        return 'SM-S911B';
       }
       throw PlatformException(code: 'unexpected');
     });
@@ -33,6 +35,7 @@ void main() {
     var completed = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
       builder: (context) => Column(children: [
+        const ConnectedSettingsFooter(),
         TextButton(child: const Text('Generate'), onPressed: () async {
           chosen = await showSoulmateNameSheet(context, hosting: true);
           completed++;
@@ -56,6 +59,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 450));
     }
 
+    await awaitState(() => find.bySemanticsLabel('Crafted for Sunny by Sunny ♡').evaluate().isNotEmpty,
+        'real account footer uses connected profile');
     await tester.tap(find.text('Generate'));
     await awaitState(() => input.evaluate().isNotEmpty, 'Generate name sheet opened');
     expect(tester.widget<TextField>(input).controller!.text, 'Sunny');
@@ -93,6 +98,8 @@ void main() {
     await awaitState(() => completed == 3 && input.evaluate().isEmpty,
         'Join explicit confirmation returned');
     expect(chosen, (name: 'Sunny custom', capacity: 2));
-    expect(modelCalls, 0, reason: 'valid YTM label wins without device fallback');
+    expect(modelCalls, 1, reason: 'device model is read only to reject the legacy saved fallback');
+    expect(find.bySemanticsLabel('Crafted for Sunny by Sunny ♡'), findsOneWidget,
+        reason: 'explicit room alias does not change developer credit');
   });
 }

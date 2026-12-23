@@ -84,17 +84,24 @@ class _SpotifyWebViewSignInScreenState
     } catch (_) {}
   }
 
-  function extractProfileAndPlaylists(data) {
+  function extractProfileAndPlaylists(data, reqUrl) {
     if (!data || typeof data !== 'object') return;
     var changed = false;
 
     try {
-      var profileName =
-        (data.data && data.data.me && data.data.me.profile && data.data.me.profile.name) ||
-        (data.me && data.me.profile && data.me.profile.name) ||
-        data.display_name ||
-        data.username ||
-        null;
+      // Promote a name only from the explicit current-account shape on
+      // Spotify's own profile response, never an arbitrary playlist/user item.
+      var endpoint = new URL(reqUrl || '', location.href);
+      var profileName = null;
+      if (endpoint.protocol === 'https:' &&
+          endpoint.hostname === 'api-partner.spotify.com') {
+        profileName =
+          (data.data && data.data.me && data.data.me.profile && data.data.me.profile.name) ||
+          (data.me && data.me.profile && data.me.profile.name) || null;
+      } else if (endpoint.protocol === 'https:' &&
+          endpoint.hostname === 'api.spotify.com' && endpoint.pathname === '/v1/me') {
+        profileName = data.display_name || null;
+      }
       if (typeof profileName === 'string' && profileName.trim().length > 0) {
         var trimmed = profileName.trim();
         if (window.__soulstreamProfileName !== trimmed) {
@@ -246,6 +253,7 @@ class _SpotifyWebViewSignInScreenState
           reqUrl.indexOf('/api/token') !== -1 ||
           reqUrl.indexOf('/get_access_token') !== -1 ||
           reqUrl.indexOf('api-partner.spotify.com') !== -1 ||
+          reqUrl.indexOf('https://api.spotify.com/v1/me') !== -1 ||
           reqUrl.indexOf('open.spotify.com') !== -1
         ) {
           promise.then(function(response) {
@@ -259,7 +267,7 @@ class _SpotifyWebViewSignInScreenState
                       window.__soulstreamClientToken
                     );
                   }
-                  extractProfileAndPlaylists(data);
+                  extractProfileAndPlaylists(data, reqUrl);
                 }).catch(function() {});
               }
             } catch (_) {}
@@ -295,6 +303,7 @@ class _SpotifyWebViewSignInScreenState
   bool _done = false;
   bool _tokenCaptured = false;
   bool _onOpenSpotify = false;
+  Future<void> _captureQueue = Future.value();
 
   @override
   void initState() {
@@ -351,7 +360,16 @@ class _SpotifyWebViewSignInScreenState
     }
   }
 
-  Future<void> _handleTokenMessage(JavaScriptMessage message) async {
+  Future<void> _handleTokenMessage(JavaScriptMessage message) {
+    // Cookie, bearer and user-profile messages can arrive simultaneously.
+    // Serialize their persistence so the profile is never attached to a
+    // different or only partially stored session.
+    final next = _captureQueue.then((_) => _captureTokenMessage(message));
+    _captureQueue = next;
+    return next;
+  }
+
+  Future<void> _captureTokenMessage(JavaScriptMessage message) async {
     if (_done || !_onOpenSpotify) {
       return;
     }
@@ -399,11 +417,12 @@ class _SpotifyWebViewSignInScreenState
         }
       }
 
-      if (hasProfile) {
-        await SpotifyCookieService.saveCapturedProfile(profileName);
-      }
-      if (_tokenCaptured && hasProfile) {
-        _completeSignIn();
+      if (hasProfile && token.isNotEmpty && _onOpenSpotify && !_done) {
+        final cookie = await SpotifyCookieService.extractFromWebView(clearToken: false);
+        if (!_onOpenSpotify || _done) return;
+        final verified = await SpotifyCookieService.saveCapturedProfile(profileName,
+          capturedCookie: cookie, capturedToken: token);
+        if (_tokenCaptured && verified) _completeSignIn();
       }
     } catch (_) {}
   }

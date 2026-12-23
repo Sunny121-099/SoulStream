@@ -139,6 +139,9 @@ void main() {
     final button=find.widgetWithText(TextButton,'lrc.red');
     expect(button,findsOneWidget);
     final hitSize=tester.getSize(button);
+    expect(tester.getRect(button).right,
+        lessThan(tester.getRect(find.text('Primary line')).left),
+        reason:'required source belongs at the left corner, opposite the lyric');
     expect(hitSize.width,greaterThan(0));
     expect(hitSize.height, inInclusiveRange(24.0, 32.0),
         reason:'the original compact credit must not reserve a 48px row');
@@ -217,6 +220,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Short line'), findsOneWidget);
     expect(tester.getCenter(credit).dy, closeTo(tester.getCenter(find.text('Short line')).dy, 1));
+    expect(tester.getRect(credit).right, lessThan(tester.getRect(find.text('Short line')).left));
     expect(tester.takeException(), isNull);
   });
 

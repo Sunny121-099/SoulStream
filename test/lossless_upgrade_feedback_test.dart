@@ -27,17 +27,22 @@ Widget _host(ManualQualityUpgrade quality, LosslessUpgradeFeedback feedback,
     children: [
       const Text('130 kbps'),
       const Text('Lyrics remain in place'),
-      TextButton(onPressed: () => showModalBottomSheet<void>(context: screen,
+      TextButton(onPressed: () async {
+        feedback.clear();
+        await showModalBottomSheet<void>(context: screen,
         builder: (_) => LosslessUpgradeMenuTile(
           quality: quality,
+          feedback: feedback,
           onTap: () {
             final track = current.value;
-            feedback.request(screen, quality: quality,
+            feedback.request(quality: quality,
               currentChanges: current,
               isCurrent: () => current.value == track,
               run: run);
           },
-        )), child: const Text('Song options')),
+        ));
+        if (screen.mounted) feedback.clear();
+      }, child: const Text('Song options')),
     ],
   ))));
 
@@ -48,6 +53,8 @@ ResolvedAudio _candidate(String codec, int bitrate) => (
 Future<void> _menuTap(WidgetTester tester) async {
   await tester.tap(find.text('Song options'));
   await tester.pumpAndSettle();
+  expect(tester.widget<ListTile>(find.byKey(_menu)).subtitle, isNull);
+  expect(find.text('This song only · Saved quality stays unchanged'), findsNothing);
   await tester.tap(find.byKey(_menu));
   await tester.pump();
 }
@@ -106,16 +113,18 @@ void main() {
     await tester.pumpWidget(_host(quality,feedback,current,run));
     await _menuTap(tester);
     expect(quality.busy,isTrue);
-    expect(find.byKey(_notice),findsOneWidget);
+    expect(find.descendant(of: find.byKey(_menu), matching: find.byKey(_notice)),
+        findsOneWidget);
     unawaited(candidates!.close());
     await tester.pump();
     expect(higher.preparing,isTrue);
-    expect(find.textContaining('Higher quality not safely available'),findsNothing);
+    expect(find.textContaining('Higher quality unavailable'),findsNothing);
     failed=true;
     await tester.pump(const Duration(milliseconds:500));
     await tester.pump();
     expect(quality.busy,isFalse);
-    expect(find.textContaining('Higher quality not safely available'),findsOneWidget);
+    expect(find.descendant(of: find.byKey(_menu), matching:
+        find.text('Higher quality unavailable · Current quality kept')),findsOneWidget);
     expect(find.text('130 kbps',skipOffstage:false),findsOneWidget);
     expect(find.text('Lyrics remain in place',skipOffstage:false),findsOneWidget);
     await tester.pump(const Duration(seconds:1));
@@ -179,7 +188,9 @@ void main() {
       final label='${format.$1} · ${format.$3 ~/ 1000} kbps';
       expect(quality.activeLabel,label);
       expect(find.text('Upgraded to $label'),findsOneWidget);
-      expect(find.descendant(of:find.byKey(_menu),matching:find.text(label)),findsOneWidget);
+      expect(find.descendant(of:find.byKey(_menu),
+        matching:find.text('Upgrade quality')),findsOneWidget);
+      expect(find.descendant(of:find.byKey(_menu),matching:find.byKey(_notice)),findsOneWidget);
       expect(tester.widget<ListTile>(find.byKey(_menu)).onTap,isNull);
       expect(calls,isNot(contains('cancelHigherLossy')));
       await tester.pump(const Duration(seconds:3));
@@ -219,7 +230,7 @@ void main() {
     await tester.pump();
     expect(attempts,[0,1]);
     expect(quality.activeLabel,isNull);
-    expect(find.textContaining('Higher quality not safely available'),findsNothing);
+    expect(find.textContaining('Higher quality unavailable'),findsNothing);
     await tester.pump(const Duration(milliseconds:500));
     await tester.pump();
     expect(quality.activeLabel,'AAC · 151 kbps');
@@ -315,6 +326,41 @@ void main() {
     expect(quality.busy,isFalse);
     expect(find.byKey(_notice),findsNothing);
     _dispose(quality,lossless,higher,feedback,current);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Repeated taps and dismissing the menu never leave a stale notice', (tester) async {
+    final current = _CurrentTrack();
+    final feedback = LosslessUpgradeFeedback();
+    final lossless = LosslessUpgrade();
+    final higher = HigherLossyUpgrade();
+    final quality = ManualQualityUpgrade(lossless, higher);
+    final pending = Completer<QualityUpgradeResult>();
+    var attempts = 0;
+    await tester.pumpWidget(_host(quality, feedback, current, () {
+      attempts++;
+      return pending.future;
+    }));
+    await _menuTap(tester);
+    expect(find.descendant(of: find.byKey(_menu), matching: find.byKey(_notice)),
+        findsOneWidget);
+    expect(tester.widget<ListTile>(find.byKey(_menu)).onTap, isNull);
+    await tester.tap(find.byKey(_menu));
+    await tester.pump();
+    expect(attempts, 1);
+
+    // Pop the same route a user dismisses. No overlay notice remains
+    // outside the menu, even when its original task finishes later.
+    Navigator.of(tester.element(find.byKey(_menu))).pop();
+    await tester.pumpAndSettle();
+    pending.complete(QualityUpgradeResult.unavailable);
+    await tester.pump();
+    expect(find.byKey(_notice), findsNothing);
+    await tester.tap(find.text('Song options'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(find.byKey(_menu)).subtitle, isNull);
+    expect(find.byKey(_notice), findsNothing);
+    _dispose(quality, lossless, higher, feedback, current);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

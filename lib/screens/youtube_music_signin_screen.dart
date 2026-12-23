@@ -76,18 +76,18 @@ class _YouTubeMusicSignInScreenState extends State<YouTubeMusicSignInScreen> {
         var givenName = '';
         // The authenticated cookie can arrive before the account header
         // finishes rendering. Give its own profile menu a short chance to load.
-        for (var attempt = 0; attempt < 9 && mounted; attempt++) {
+        for (var attempt = 0; attempt < 12 && mounted; attempt++) {
           try {
             final profile = await _controller.runJavaScriptReturningResult(r"""
               (() => {
                 if (location.hostname !== 'music.youtube.com') return '{}';
                 const avatar = document.querySelector(
                   'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar ytmusic-settings-button-renderer, ytmusic-nav-bar #avatar');
-                const header = document.querySelector('ytmusic-account-header-renderer');
+                const header = document.querySelector(
+                  'ytmusic-active-account-header-renderer, yt-active-account-header-renderer, ytmusic-account-header-renderer');
                 const given = avatar?.getAttribute('data-given-name') ||
                   header?.querySelector('[itemprop="givenName"]')?.textContent || '';
-                const display = header?.querySelector('#account-name')?.textContent ||
-                  avatar?.querySelector('img[alt]')?.alt || avatar?.getAttribute('alt') || '';
+                const display = header?.querySelector('#account-name, [itemprop="name"]')?.textContent || '';
                 return JSON.stringify({given, display});
               })()
             """);
@@ -103,7 +103,7 @@ class _YouTubeMusicSignInScreenState extends State<YouTubeMusicSignInScreen> {
               await _controller.runJavaScript(r"""
                 (() => {
                   if (location.hostname === 'music.youtube.com' &&
-                      !document.querySelector('ytmusic-account-header-renderer')) {
+                      !document.querySelector('ytmusic-active-account-header-renderer, yt-active-account-header-renderer, ytmusic-account-header-renderer')) {
                     document.querySelector('ytmusic-nav-bar #avatar-btn')?.click();
                   }
                 })()
@@ -113,6 +113,17 @@ class _YouTubeMusicSignInScreenState extends State<YouTubeMusicSignInScreen> {
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
         if (!mounted) return;
+        // Avoid binding a profile observed before/after a WebView account
+        // switch to the wrong cookie. Missing metadata is recovered later
+        // from the currently authenticated account, without opening login.
+        final fresh = await auth.readAndroidWebViewCookies();
+        if (!mounted) return;
+        if (YouTubeMusicAuth.extractSapisid(fresh) != null &&
+            YouTubeMusicAuth.extractSapisid(fresh) != YouTubeMusicAuth.extractSapisid(cookie)) {
+          cookie = fresh;
+          accountName = '';
+          givenName = '';
+        }
         await auth.saveSession(cookie: cookie, accountName: accountName, givenName: givenName);
         if (mounted) Navigator.of(context).pop(true);
         return;

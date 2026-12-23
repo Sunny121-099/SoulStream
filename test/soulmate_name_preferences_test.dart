@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:soulstream/services/soulmate_name_preferences.dart';
+import 'package:soulstream/services/listener_identity.dart';
 import 'package:soulstream/services/spotify_cookie_service.dart';
 import 'package:soulstream/services/youtube_music_auth.dart';
 
@@ -17,9 +18,28 @@ void main() {
   final auth = YouTubeMusicAuth();
   late int modelCalls;
   late int networkCalls;
+  late int youtubeCalls;
 
-  http.Client spotifyClient({String? profile='Spotify Alice', bool fail=false}) =>
-      MockClient((req) async {
+  Map<String, Object?> activeAccount(String name) => {
+    'actions': [{'openPopupAction': {'popup': {'multiPageMenuRenderer': {
+      'header': {'activeAccountHeaderRenderer': {
+        'accountName': {'runs': [{'text': name}]},
+        'channelHandle': {'runs': [{'text': '@not-a-name'}]},
+      }},
+    }}}}],
+  };
+
+  http.Client spotifyClient({String? profile='Spotify Alice', bool fail=false,
+      String? youtubeProfile}) => MockClient((req) async {
+        if (req.url.host == 'music.youtube.com') {
+          youtubeCalls++;
+          expect(req.url.path, '/youtubei/v1/account/account_menu');
+          expect(req.method, 'POST');
+          expect(req.headers['cookie'], startsWith('SAPISID=fixture-'));
+          expect(req.headers['authorization'], startsWith('SAPISIDHASH '));
+          return youtubeProfile == null ? http.Response('', 403)
+              : http.Response(jsonEncode(activeAccount(youtubeProfile)), 200);
+        }
         networkCalls++;
         if (req.url.host == 'open.spotify.com' && req.url.path == '/get_access_token') {
           expect(req.headers['cookie'], startsWith('sp_dc=fixture-'));
@@ -40,6 +60,7 @@ void main() {
   setUp(() async {
     modelCalls=0;
     networkCalls=0;
+    youtubeCalls=0;
     SharedPreferences.setMockInitialValues({});
     await auth.signOut();
     // setUp runs before the widget's fake clock; complete the singleton
@@ -72,6 +93,7 @@ void main() {
       () => spotifyClient());
     expect(result,(signedIn:true,name:'Sunny'));
     expect(networkCalls,0);
+    expect(youtubeCalls,0);
     expect(modelCalls,0);
   });
 
@@ -143,7 +165,8 @@ void main() {
   test('Missing or invalid names use model for signed-in and guest; then Listener', () async {
     expect(await SoulmateNamePreferences.current(),(signedIn:false,name:'Galaxy A32'));
     await auth.saveSession(cookie:'SAPISID=fixture-youtube',accountName:'unknown');
-    expect(await SoulmateNamePreferences.current(),(signedIn:true,name:'Galaxy A32'));
+    expect(await http.runWithClient(SoulmateNamePreferences.current,
+      () => spotifyClient()),(signedIn:true,name:'Galaxy A32'));
     await SpotifyCookieService.saveSpDc('fixture-spotify');
     final invalid=await http.runWithClient(SoulmateNamePreferences.current,
       () => spotifyClient(profile:'Spotify account'));
@@ -170,6 +193,82 @@ void main() {
     expect(networkCalls,0);
     expect(modelCalls,0);
   });
+
+  test('Both connected, missing legacy metadata: recover active YTM name, not model', () async {
+    await auth.saveSession(cookie:'SAPISID=fixture-youtube');
+    await SpotifyCookieService.saveSpDc('fixture-spotify');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('soulmate_custom_name_account', 'Galaxy A32');
+    final result = await http.runWithClient(SoulmateNamePreferences.current,
+        () => spotifyClient(youtubeProfile: 'Sunny Das', profile: 'Spotify Alice'));
+    expect(result, (signedIn:true,name:'Sunny'));
+    expect(auth.listenerName, 'Sunny');
+    expect(prefs.getString('ytm_given_name'), 'Sunny');
+    expect(youtubeCalls, 1);
+    expect(await ListenerIdentity.current(), (signedIn:true,name:'Sunny'));
+    expect(youtubeCalls, 1, reason:'verified metadata is reused locally');
+    expect(modelCalls, 1, reason:'only used to recognize stale legacy fallback');
+  });
+
+  test('Genuinely explicit model-like alias is honored; old unmarked default is not', () async {
+    await auth.saveSession(cookie:'SAPISID=fixture-youtube', accountName:'Sunny Das');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('soulmate_custom_name_account','Galaxy A32');
+    expect(await SoulmateNamePreferences.current(), (signedIn:true,name:'Sunny'));
+    await SoulmateNamePreferences.rememberEdit(signedIn:true, initialName:'Sunny',
+        chosenName:'Galaxy A32');
+    expect(await SoulmateNamePreferences.current(), (signedIn:true,name:'Galaxy A32'));
+    expect(await ListenerIdentity.current(), (signedIn:true,name:'Sunny'),
+        reason:'local room alias must never affect the identity footer');
+    await auth.signOut();
+    expect(await ListenerIdentity.current(), (signedIn:false,name:null));
+  });
+
+  test('Current-session WebView self profile is verified even when profile API unavailable', () async {
+    await SpotifyCookieService.saveSpDc('fixture-spotify');
+    await SpotifyCookieService.saveAccessToken('fixture-bound-token',
+        capturedCookie:'fixture-spotify');
+    expect(await SpotifyCookieService.saveCapturedProfile('Alice Das',
+        capturedCookie:'fixture-spotify', capturedToken:'fixture-bound-token'), isTrue);
+    expect(await SpotifyCookieService.saveCapturedProfile('Former Name',
+        capturedCookie:'fixture-other', capturedToken:'fixture-bound-token'), isFalse);
+    expect(await http.runWithClient(ListenerIdentity.current,
+        () => spotifyClient(fail:true)), (signedIn:true,name:'Alice'));
+    expect(networkCalls, 0);
+    await SpotifyCookieService.disconnect();
+    expect(await ListenerIdentity.current(), (signedIn:false,name:null));
+  });
+
+  test('Late YTM account response cannot cross current session revision', () async {
+    await auth.saveSession(cookie:'SAPISID=fixture-youtube');
+    final entered = Completer<void>();
+    final delayed = Completer<http.Response>();
+    final recovery = http.runWithClient(auth.refreshListenerName,
+        () => MockClient((req) async {
+      expect(req.url.host, 'music.youtube.com');
+      entered.complete();
+      return delayed.future;
+    }));
+    await entered.future;
+    await auth.saveSession(cookie:'SAPISID=fixture-second', accountName:'New Name');
+    delayed.complete(http.Response(jsonEncode(activeAccount('Former Name')), 200));
+    expect(await recovery, isNull);
+    expect(auth.listenerName,'New');
+    expect(await ListenerIdentity.current(),(signedIn:true,name:'New'));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('ytm_given_name'), isNull);
+    await auth.signOut();
+    expect(await ListenerIdentity.current(), (signedIn:false,name:null));
+  });
+
+  test('YTM active account parser rejects emails, generic or unrelated labels', () {
+    expect(YouTubeMusicAuth.activeProfileFirstName(activeAccount('Sunny Das')), 'Sunny');
+    for (final raw in ['private@example.test', 'Google User', 'Listener','You']) {
+      expect(YouTubeMusicAuth.activeProfileFirstName(activeAccount(raw)), isNull);
+    }
+    expect(YouTubeMusicAuth.activeProfileFirstName({'accountName':'Fake Name'}), isNull);
+  });
+
 
 
 }
