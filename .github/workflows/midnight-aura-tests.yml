@@ -1,0 +1,25 @@
+name: Midnight Aura rendered verification
+on:
+  push:
+    branches: [verify/midnight-aura-v328]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Analyze optional palette changes
+        run: flutter analyze --no-fatal-infos lib/services/soul_color_mode.dart lib/main.dart lib/app.dart lib/screens/settings_screen.dart lib/screens/india_music_screen.dart lib/screens/youtube_screen.dart lib/screens/library_screen.dart lib/screens/home_screen.dart lib/widgets/expandable_player.dart test/soul_color_mode_test.dart
+      - name: Test preference, contrast and rendered UI
+        run: flutter test --reporter expanded --dart-define=RENDER_THEME_PREVIEW=true test/soul_color_mode_test.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midnight-aura-render
+          path: build/theme-preview/midnight-aura.png
+          if-no-files-found: error
