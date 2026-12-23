@@ -115,7 +115,7 @@ class PlaybackArtwork extends ChangeNotifier {
   }
 
   Future<void> _initialArtwork(Song song, int ticket) async {
-    if (!_needsCatalogArtwork(song)) {
+    if (!_preferMusicCatalog || !_needsCatalogArtwork(song)) {
       await _attempt(song, ticket, song.imageUrl, 0);
       return;
     }
