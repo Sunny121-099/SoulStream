@@ -1,0 +1,35 @@
+name: Isolated startup updater verification
+
+on:
+  push:
+    branches: [verify/startup-updater-328]
+
+permissions:
+  contents: read
+
+jobs:
+  updater-tests:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/startup-updater-328'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Flutter dependencies
+        run: flutter pub get
+      - name: Analyze changed Flutter files
+        run: |
+          flutter analyze --no-fatal-infos lib/app.dart lib/services/app_update.dart lib/services/foreground_update_scheduler.dart lib/widgets/app_update_tile.dart test/app_update_test.dart test/app_update_tile_test.dart test/foreground_update_prompt_test.dart
+      - name: Update scheduler, manual popup, and release identity tests
+        run: |
+          timeout 300 flutter test --no-pub test/foreground_update_prompt_test.dart test/app_update_test.dart test/app_update_tile_test.dart test/app_update_release_notes_test.dart test/analytics_consent_test.dart
+          javac --release 8 -d "$RUNNER_TEMP/update-probe" android/app/src/main/java/com/soulstream/app/AppUpdateUrlPolicy.java android/checks/AppUpdatePolicyProbe.java
+          java -cp "$RUNNER_TEMP/update-probe" AppUpdatePolicyProbe
+      - name: Preview cannot enable production startup updater
+        run: timeout 180 flutter test --no-pub --dart-define=SOULSTREAM_PREVIEW=true test/foreground_update_prompt_test.dart
