@@ -29,6 +29,22 @@ class _TestCover extends ImageProvider<_TestCover> {
   }
 }
 
+Future<void> _settleArtwork(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.pump();
+  }
+}
+
+Future<void> _waitCatalogRetry(WidgetTester tester, bool Function() ready,
+    {required int delayMs}) async {
+  await _settleArtwork(tester);
+  for (var elapsed = 0; elapsed < delayMs + 250 && !ready(); elapsed += 50) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await _settleArtwork(tester);
+  expect(ready(), isTrue, reason: 'Expected a bounded catalog retry');
+}
+
 void main() {
   const song = Song(
       id: 'one',
@@ -237,12 +253,13 @@ void main() {
   testWidgets('Missing catalog metadata retries, sharp exact cover replaces frame',
       (tester) async {
     var lookups = 0;
+    final pending = Completer<String?>();
     final urls = <String>[];
     final providers = <_TestCover>[];
     final artwork = PlaybackArtwork(
-      catalogArtwork: (id) async {
+      catalogArtwork: (id) {
         expect(id, roomSong.youtubeVideoId);
-        return ++lookups == 1 ? null : exact;
+        return ++lookups == 1 ? pending.future : Future.value(exact);
       },
       network: (url) {
         urls.add(url);
@@ -253,15 +270,17 @@ void main() {
     addTearDown(artwork.dispose);
     artwork.select(roomSong, preferMusicCatalog: true);
     providers.first.loaded(width: 480, height: 360);
-    await tester.pump();
+    await _settleArtwork(tester);
     expect(artwork.resolvedUrl, roomSong.imageUrl);
+    pending.complete(null);
+    await _settleArtwork(tester);
     await tester.pump(const Duration(milliseconds: 1499));
     expect(lookups, 1);
-    await tester.pump(const Duration(milliseconds: 1));
+    await _waitCatalogRetry(tester, () => urls.length == 2, delayMs: 1);
     expect(lookups, 2);
     expect(urls, [roomSong.imageUrl, exact]);
     providers.last.loaded(width: 640, height: 640);
-    await tester.pump();
+    await _settleArtwork(tester);
     expect(artwork.resolvedUrl, exact);
     await tester.pump(const Duration(seconds: 30));
     expect(lookups, 2);
@@ -286,15 +305,17 @@ void main() {
     );
     addTearDown(artwork.dispose);
     artwork.select(roomSong, preferMusicCatalog: true);
-    await tester.pump();
+    await _settleArtwork(tester);
     providers.first.loaded(width: 480, height: 360);
-    providers.last.loaded(width: 120, height: 120);
-    await tester.pump();
+    await _settleArtwork(tester);
     expect(artwork.resolvedUrl, roomSong.imageUrl);
-    await tester.pump(const Duration(milliseconds: 1500));
+    providers.last.loaded(width: 120, height: 120);
+    await _settleArtwork(tester);
+    expect(artwork.resolvedUrl, roomSong.imageUrl);
+    await _waitCatalogRetry(tester, () => urls.length == 3, delayMs: 1500);
     expect(urls, [roomSong.imageUrl, exact, sharper]);
     providers.last.loaded(width: 640, height: 640);
-    await tester.pump();
+    await _settleArtwork(tester);
     expect(artwork.resolvedUrl, sharper);
     await tester.pump(const Duration(seconds: 30));
     expect(lookups, 2);
@@ -317,15 +338,18 @@ void main() {
     );
     addTearDown(artwork.dispose);
     artwork.select(roomSong, preferMusicCatalog: true);
-    await tester.pump();
+    await _settleArtwork(tester);
     providers.last.loaded(width: 120, height: 120);
-    await tester.pump();
+    await _settleArtwork(tester);
     final small = providers.last;
     expect(artwork.forSong(roomSong), same(small));
     for (final delay in [1500, 4000]) {
-      await tester.pump(Duration(milliseconds: delay));
+      final priorCount = providers.length;
+      await _waitCatalogRetry(tester, () => providers.length == priorCount + 1,
+          delayMs: delay);
+      expect(providers.last, isNot(same(small)));
       providers.last.loaded(width: 120, height: 120);
-      await tester.pump();
+      await _settleArtwork(tester);
       expect(artwork.forSong(roomSong), same(small));
     }
     expect(lookups, 3);
