@@ -136,6 +136,16 @@ class LyricsMeaningService extends ChangeNotifier {
     if (ticket == _revision) notifyListeners();
   }
 
+  void invalidateTrack() {
+    ++_revision;
+    if (_status == LyricsMeaningStatus.loading) _cancel();
+    _result = null;
+    _meanings = const {};
+    _status = LyricsMeaningStatus.idle;
+    // Retain the bounded cache only while the option remains enabled.
+    notifyListeners();
+  }
+
   void retry(LyricsResult result) {
     if (!identical(_result, result) || !_enabled ||
         _status == LyricsMeaningStatus.loading) return;

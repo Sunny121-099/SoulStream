@@ -23,6 +23,7 @@ import 'diagnostics.dart';
 import 'download_service.dart';
 import 'download_lyrics_store.dart';
 import 'lyrics_service.dart';
+import 'lyrics_meaning.dart';
 import 'music_request_order.dart';
 import 'playback_cache.dart';
 import 'playback_artwork.dart';
@@ -2629,6 +2630,7 @@ class PlayerManager extends ChangeNotifier {
     if (retryAttempt == 0 && !reuseCurrent) {
       _recordedCurrentTrack = false;
       _lyrics = const LyricsResult();
+      LyricsMeaningService.instance.invalidateTrack();
       // With all providers disabled, only a saved offline lyric can be loaded.
       // Do not show an indefinite spinner while independently opening audio.
       _isLoadingLyrics = !song.isAsset && !song.isLiveRadio &&
@@ -3370,6 +3372,7 @@ class PlayerManager extends ChangeNotifier {
       _lyricsRequest++;
       _lyricsService.cancel();
       _lyrics = const LyricsResult();
+      LyricsMeaningService.instance.invalidateTrack();
       _isLoadingLyrics = false;
       _currentSong = null;
       artwork.select(null);
