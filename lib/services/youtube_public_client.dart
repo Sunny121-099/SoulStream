@@ -22,15 +22,17 @@ Future<http.Response> searchYouTubeMusic(String query,
           : 'EgWKAQIIAWoMEA4QChADEAQQCRAF',
     });
 
-Future<http.Response> browseYouTubeMusic(String browseId, {String? params}) =>
+Future<http.Response> browseYouTubeMusic(String browseId,
+        {String? params, Map<String, String>? sessionHeaders}) =>
     _catalogRequest('browse', {
       'browseId': browseId,
       if (params != null) 'params': params,
-    });
+    }, sessionHeaders: sessionHeaders);
 
 Future<http.Response> postYouTubeMusic(
-        String endpoint, Map<String, Object?> fields) =>
-    _catalogRequest(endpoint, fields);
+        String endpoint, Map<String, Object?> fields,
+        {Map<String, String>? sessionHeaders}) =>
+    _catalogRequest(endpoint, fields, sessionHeaders: sessionHeaders);
 
 Future<http.Response> getYouTubeMusicSearchSuggestions(String input) =>
     _catalogRequest('music/get_search_suggestions', {'input': input});
@@ -46,8 +48,9 @@ Future<http.Response> browseTimedLyrics(String browseId) =>
     _catalogRequest('browse', {'browseId': browseId}, timedLyrics: true);
 
 Future<http.Response> _catalogRequest(
-    String endpoint, Map<String, Object?> fields, {bool timedLyrics = false}) async {
-  final catalogHeaders = await youtubeMusicCatalogHeaders();
+    String endpoint, Map<String, Object?> fields,
+    {bool timedLyrics = false, Map<String, String>? sessionHeaders}) async {
+  final catalogHeaders = sessionHeaders ?? await youtubeMusicCatalogHeaders();
   final date = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final response = await http
       .post(

@@ -16,6 +16,8 @@ import '../services/local_audio_service.dart';
 import '../services/player_manager.dart';
 import '../services/scrobble_service.dart';
 import '../services/usage_tracker.dart';
+import '../services/listening_insights.dart';
+import 'listening_dashboard_screen.dart';
 import '../services/youtube_api_service.dart';
 import '../services/youtube_music_auth.dart';
 import '../widgets/design_effects.dart';
@@ -44,6 +46,8 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   final ScrobbleService _scrobbleService = ScrobbleService();
   final PageController _cardController = PageController(viewportFraction: 0.88);
+  ListeningSnapshot? _cardStats;
+  int _cardPlays = -1, _cardMinutes = -1, _cardHistoryLength = -1;
 
   @override
   void dispose() {
@@ -233,7 +237,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 subtitle: Text(
                   auth.isSignedIn
-                      ? 'Library sync and likes are active'
+                      ? (auth.likedSongsImportEnabled ? 'Account liked songs enabled' : 'Connected; liked songs import is optional')
                       : 'Sign in to sync your liked songs & playlists',
                   style: const TextStyle(color: Colors.white54, fontSize: 12),
                 ),
@@ -713,34 +717,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     required PlayerManager playerManager,
     required UsageTracker usage,
   }) {
-    final pool = <Song>[
-      ...playerManager.mostPlayedLovedSongs,
-      ...playerManager.history,
-      ...playerManager.favorites,
-    ];
-    final topSong = pool.isNotEmpty ? pool.first : null;
-
-    final artistCounts = <String, int>{};
-    for (final song in pool) {
-      final artist = song.artist.trim();
-      if (artist.isEmpty) continue;
-      artistCounts[artist] =
-          (artistCounts[artist] ?? 0) + (playerManager.playCountFor(song) + 1);
+    Map<Song, int> knownCounts() => {
+      for (final song in playerManager.history)
+        if (playerManager.playCountFor(song) > 0) song: playerManager.playCountFor(song),
+    };
+    // Avoid rebuilding the historical rank ledger every second while Home's
+    // usage ticker updates. Play starts, elapsed minutes and cleared history
+    // all invalidate this display snapshot.
+    if (_cardStats == null || _cardPlays != usage.totalPlays ||
+        _cardMinutes != usage.totalListeningMinutes ||
+        _cardHistoryLength != playerManager.history.length) {
+      _cardPlays = usage.totalPlays;
+      _cardMinutes = usage.totalListeningMinutes;
+      _cardHistoryLength = playerManager.history.length;
+      _cardStats = ListeningSnapshot.build(usage.listeningDetails,
+          ListeningRange.allTime, DateTime.now(), knownAllTimePlayCounts: knownCounts());
     }
-    final topArtistEntry = artistCounts.entries.isEmpty
-        ? null
-        : artistCounts.entries
-            .reduce((a, b) => a.value >= b.value ? a : b);
-
-    final topArtistName = topArtistEntry?.key ?? 'Discovering';
-    final topArtistPlays = topArtistEntry == null
-        ? usage.totalPlays
-        : topArtistEntry.value;
-
-    final topAlbumName = topSong != null && topSong.album.trim().isNotEmpty
-        ? topSong.album
-        : (topSong?.title ?? 'No album yet');
-    final topAlbumSub = topSong?.artist ?? 'Play tracks to build your card';
+    final stats = _cardStats!;
+    final topSong = stats.songs.firstOrNull;
+    final topArtist = stats.artists.firstOrNull;
+    final topAlbum = stats.albums.firstOrNull;
+    void open(ListeningMetric metric) {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ListeningDashboardScreen(initialMetric: metric,
+          usage: usage, knownPlayCounts: knownCounts),
+      ));
+    }
 
     return [
       _ExperienceStatCard(
@@ -751,35 +753,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
         bottomSubtitle:
             '${usage.totalPlays} ${usage.totalPlays == 1 ? 'play' : 'plays'} • All time',
         memberSince: usage.memberSinceLabel,
-        onTap: () => _openHistorySheet(context, playerManager),
+        onTap: () => open(ListeningMetric.time),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_song'),
         gradientColors: const [Color(0xFF362D2A), Color(0xFF1A191E)],
-        headline: topSong?.title ?? 'No top song yet',
+        headline: topSong?.name ?? 'No top song yet',
         subtitle: 'TOP SONG',
-        bottomSubtitle: topSong?.artist ?? 'Tap any song to begin',
+        bottomSubtitle: topSong == null ? 'Listen to begin' : '${topSong.plays} plays • ${topSong.subtitle}',
         memberSince: usage.memberSinceLabel,
-        onTap: () => _openHistorySheet(context, playerManager),
+        onTap: () => open(ListeningMetric.songs),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_artist'),
         gradientColors: const [Color(0xFF1D393B), Color(0xFF151F23)],
-        headline: topArtistName,
+        headline: topArtist?.name ?? 'Discovering',
         subtitle: 'TOP ARTIST',
-        bottomSubtitle:
-            '${usage.totalListeningMinutes} min • $topArtistPlays ${topArtistPlays == 1 ? 'play' : 'plays'}',
+        bottomSubtitle: topArtist == null ? 'Listen to begin' : '${topArtist.plays} recorded plays',
         memberSince: usage.memberSinceLabel,
-        onTap: () => _openHistorySheet(context, playerManager),
+        onTap: () => open(ListeningMetric.artists),
       ),
       _ExperienceStatCard(
         key: const Key('exp_card_album'),
         gradientColors: const [Color(0xFF373135), Color(0xFF1B191F)],
-        headline: topAlbumName,
+        headline: topAlbum?.name ?? 'No album yet',
         subtitle: 'TOP ALBUM',
-        bottomSubtitle: topAlbumSub,
+        bottomSubtitle: topAlbum == null ? 'Albums with recorded plays' : '${topAlbum.plays} plays • ${topAlbum.subtitle}',
         memberSince: usage.memberSinceLabel,
-        onTap: () => _openHistorySheet(context, playerManager),
+        onTap: () => open(ListeningMetric.albums),
       ),
     ];
   }
@@ -1068,6 +1069,7 @@ class _LikedSongsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final playerManager = PlayerManager();
+    final auth = YouTubeMusicAuth();
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -1075,26 +1077,106 @@ class _LikedSongsScreen extends StatelessWidget {
         backgroundColor: Colors.black,
       ),
       body: ListenableBuilder(
-        listenable: playerManager,
+        listenable: Listenable.merge([playerManager, auth]),
         builder: (context, _) {
           final songs = playerManager.favorites
               .where((song) => song.isYouTubeMusic || song.isLocalDevice)
               .toList(growable: false);
-          if (songs.isEmpty) {
-            return const Center(
-              child: Text(
-                'Heart tracks you love to save them here!',
-                style: TextStyle(color: Colors.white60),
-              ),
-            );
+          final enabled = auth.likedSongsImportEnabled;
+          final loading = playerManager.isSyncingYouTubeLikes;
+          Future<void> changeConsent(bool value) async {
+            try {
+              await auth.setLikedSongsImportEnabled(value);
+              if (value) await playerManager.syncYouTubeLikes();
+            } catch (_) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Could not save Liked Songs permission.'),
+                ));
+              }
+            }
           }
-          return ListView.builder(
-            itemCount: songs.length,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
-            itemBuilder: (context, index) => SongTile(
-              song: songs[index],
-              playerManager: playerManager,
-              showPlayingIndicator: false,
+          return RefreshIndicator(
+            onRefresh: () async {
+              if (auth.likedSongsImportEnabled) await playerManager.syncYouTubeLikes();
+            },
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              itemCount: songs.length + 1,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 160),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (auth.isSignedIn)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF15151C),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            children: [
+                              SwitchListTile(
+                                key: const Key('ytm_liked_songs_consent'),
+                                title: const Text('Show YouTube Music likes',
+                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                                subtitle: const Text(
+                                    'Read liked songs from this account and show them alongside device favorites. Turning off removes the account view only.',
+                                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                value: enabled,
+                                onChanged: changeConsent,
+                              ),
+                              if (enabled)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                                  child: Row(children: [
+                                    Expanded(
+                                      child: Text(
+                                        loading ? 'Reading your account likes…'
+                                          : playerManager.youtubeLikesError ??
+                                              (playerManager.hasSyncedYouTubeLikes
+                                                ? 'Account likes refreshed'
+                                                : 'Waiting for account likes'),
+                                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Refresh account liked songs',
+                                      onPressed: loading ? null : playerManager.syncYouTubeLikes,
+                                      icon: loading
+                                          ? const SizedBox.square(
+                                              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                          : const Icon(Icons.refresh_rounded, color: Colors.white),
+                                    ),
+                                  ]),
+                                ),
+                            ],
+                          ),
+                        ),
+                      Text('${songs.length} visible favorites',
+                          style: const TextStyle(color: Colors.white70)),
+                      if (songs.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 36),
+                          child: Center(child: Text(
+                            'Heart tracks you love to save them here!',
+                            style: TextStyle(color: Colors.white60),
+                          )),
+                        ),
+                    ],
+                  );
+                }
+                final song = songs[index - 1];
+                return SongTile(
+                  song: song,
+                  playerManager: playerManager,
+                  showPlayingIndicator: false,
+                  onPlay: () => playerManager.playSong(song,
+                      queue: songs, queueTitle: 'Liked Songs'),
+                );
+              },
             ),
           );
         },
@@ -1190,6 +1272,8 @@ class _LocalMusicScreenState extends State<LocalMusicScreen> {
               song: result.songs[index],
               playerManager: _player,
               showPlayingIndicator: false,
+              onPlay: () => _player.playSong(result.songs[index],
+                  queue: result.songs, queueTitle: 'Local Music'),
             ),
           );
         },
@@ -1223,10 +1307,10 @@ class PlaylistDetailScreen extends StatelessWidget {
             .where((song) => song.isYouTubeMusic || song.isLocalDevice)
             .toList();
 
-        void play(Song song, {bool wholePlaylist = false}) {
+        void play(Song song) {
           Navigator.pop(context);
           playerManager.playSong(song,
-              queue: wholePlaylist ? tracks : null, queueTitle: pl.name,
+              queue: tracks, queueTitle: pl.name,
               origin: PlaybackOrigin(OriginType.playlist, pl.id));
         }
         final wideCover = prefs.fullScreenPageArtwork;
@@ -1262,7 +1346,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                       return ListTile(
                         leading: const Icon(Icons.play_arrow_rounded),
                         title: const Text('Play all'),
-                        onTap: () => play(tracks.first, wholePlaylist: true),
+                        onTap: () => play(tracks.first),
                       );
                     }
                     final song = tracks[row - offset - 1];
