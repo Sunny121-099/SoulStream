@@ -8,18 +8,18 @@
 
 Discover something new, sing along to your favorites, and listen together. A personal music experience for Android, crafted by Sunny.
 
-<a href="https://github.com/Sunny121-099/SoulStream/releases/latest"><img src="https://img.shields.io/badge/GET_SOULSTREAM-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download Android APK" /></a>
-<a href="https://sunny121-099.github.io/SoulStream/"><img src="https://img.shields.io/badge/EXPLORE-THE_WEBSITE-4768C7?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=151A2B" alt="Explore the website" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/issues/new"><img src="https://img.shields.io/badge/REPORT-A_BUG-E76F51?style=for-the-badge&logo=github&logoColor=white&labelColor=211914" alt="Report a bug" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases/latest"><img src="https://img.shields.io/badge/GET_SOULSTREAM-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download Android APK" /></a>
+<a href="https://craftedbysunny.github.io/SoulStream/"><img src="https://img.shields.io/badge/EXPLORE-THE_WEBSITE-4768C7?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=151A2B" alt="Explore the website" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/issues/new"><img src="https://img.shields.io/badge/REPORT-A_BUG-E76F51?style=for-the-badge&logo=github&logoColor=white&labelColor=211914" alt="Report a bug" /></a>
 
-<a href="https://github.com/Sunny121-099/SoulStream/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sunny121-099/SoulStream/build.yml?style=for-the-badge&label=Build&labelColor=151A22" alt="Android build status" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/github/v/release/Sunny121-099/SoulStream?style=for-the-badge&label=Release&color=E35D6A&labelColor=151A22" alt="Latest stable release" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/github/downloads/Sunny121-099/SoulStream/total?style=for-the-badge&label=Downloads&color=E8B35F&labelColor=151A22" alt="Release downloads" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/stargazers"><img src="https://img.shields.io/github/stars/Sunny121-099/SoulStream?style=for-the-badge&color=E8B35F&labelColor=151A22&logo=github" alt="Star SoulStream on GitHub" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/craftedbysunny/SoulStream/build.yml?style=for-the-badge&label=Build&labelColor=151A22" alt="Android build status" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases"><img src="https://img.shields.io/github/v/release/craftedbysunny/SoulStream?style=for-the-badge&label=Release&color=E35D6A&labelColor=151A22" alt="Latest stable release" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases"><img src="https://img.shields.io/github/downloads/craftedbysunny/SoulStream/total?style=for-the-badge&label=Downloads&color=E8B35F&labelColor=151A22" alt="Release downloads" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/stargazers"><img src="https://img.shields.io/github/stars/craftedbysunny/SoulStream?style=for-the-badge&color=E8B35F&labelColor=151A22&logo=github" alt="Star SoulStream on GitHub" /></a>
 
-<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white&labelColor=151A22" alt="Android platform" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream"><img src="https://img.shields.io/badge/Compile_SDK-36-70C4AC?style=flat-square&labelColor=151A22" alt="Android compile SDK 36" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream"><img src="https://img.shields.io/badge/Target_SDK-35-70C4AC?style=flat-square&labelColor=151A22" alt="Android target SDK 35" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases"><img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white&labelColor=151A22" alt="Android platform" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream"><img src="https://img.shields.io/badge/Compile_SDK-36-70C4AC?style=flat-square&labelColor=151A22" alt="Android compile SDK 36" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream"><img src="https://img.shields.io/badge/Target_SDK-35-70C4AC?style=flat-square&labelColor=151A22" alt="Android target SDK 35" /></a>
 <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.47.9-54C5F8?style=flat-square&logo=flutter&logoColor=white&labelColor=151A22" alt="Flutter 3.47.9" /></a>
 <a href="https://dart.dev"><img src="https://img.shields.io/badge/Language-Dart-54C5F8?style=flat-square&logo=dart&logoColor=white&labelColor=151A22" alt="Dart" /></a>
 <a href="#license--disclaimer"><img src="https://img.shields.io/badge/License-Details-9D8AE8?style=flat-square&labelColor=151A22" alt="License details" /></a>
@@ -74,8 +74,8 @@ Your soundtrack changes with you. Find familiar favorites and new music through 
 
 <div align="center">
 
-<a href="https://github.com/Sunny121-099/SoulStream/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD_LATEST-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download latest Android APK" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/releases"><img src="https://img.shields.io/badge/VIEW-RELEASE_NOTES-4768C7?style=for-the-badge&logo=github&logoColor=white&labelColor=151A2B" alt="View release notes" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD_LATEST-ANDROID_APK-2F9E72?style=for-the-badge&logo=android&logoColor=white&labelColor=141B1B" alt="Download latest Android APK" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/releases"><img src="https://img.shields.io/badge/VIEW-RELEASE_NOTES-4768C7?style=for-the-badge&logo=github&logoColor=white&labelColor=151A2B" alt="View release notes" /></a>
 
 </div>
 
@@ -83,7 +83,7 @@ Open the latest release, download `app-release.apk` from Assets, and install it 
 
 ## Credits
 
-**Crafted by [Sunny Das](https://github.com/Sunny121-099).**
+**Crafted by [Sunny Das](https://github.com/craftedbysunny).**
 
 Thanks to the open-source community, Flutter, Open-Meteo and the lyrics providers: lrc.red, BiniLyrics, BetterLyrics, BetterLyrics Portato, LyricsPlus, Unison, LRCLIB, Genius, KuGou, YouTube captions and YouTube Music. Provider attribution is available in the app.
 
@@ -97,7 +97,7 @@ SoulStream is an independent, third-party Flutter music client for personal and 
 
 **Made for music lovers. Crafted by Sunny.**
 
-<a href="https://github.com/Sunny121-099"><img src="https://img.shields.io/badge/MEET_THE_DEVELOPER-SUNNY-7C5DD1?style=for-the-badge&logo=github&logoColor=white&labelColor=211A30" alt="Meet the developer" /></a>
-<a href="https://github.com/Sunny121-099/SoulStream/issues/new"><img src="https://img.shields.io/badge/HELP_IMPROVE-SOULSTREAM-E35D6A?style=for-the-badge&logo=github&logoColor=white&labelColor=2B1820" alt="Help improve SoulStream" /></a>
+<a href="https://github.com/craftedbysunny"><img src="https://img.shields.io/badge/MEET_THE_DEVELOPER-SUNNY-7C5DD1?style=for-the-badge&logo=github&logoColor=white&labelColor=211A30" alt="Meet the developer" /></a>
+<a href="https://github.com/craftedbysunny/SoulStream/issues/new"><img src="https://img.shields.io/badge/HELP_IMPROVE-SOULSTREAM-E35D6A?style=for-the-badge&logo=github&logoColor=white&labelColor=2B1820" alt="Help improve SoulStream" /></a>
 
 </div>
