@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +46,7 @@ class _FixtureState extends State<_Fixture> {
     checkRelease: widget.check,
     installedVersion: () async => '1.0.326',
   );
-  late final _scheduler = ForegroundUpdateScheduler(
+  late final ForegroundUpdateScheduler _scheduler = ForegroundUpdateScheduler(
     enabled: _prompt.enabled,
     now: widget.clock,
     attempt: () => _prompt.attempt(
@@ -272,6 +273,16 @@ void main() {
     expect(find.text('GitHub Latest: 1.0.331'), findsOneWidget);
     await dismiss(tester);
     await unmount(tester);
+  });
+
+  test('preview define excludes the production updater entry on Android', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      expect(AppUpdateTile.available,
+          !const bool.fromEnvironment('SOULSTREAM_PREVIEW'));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('disabled updater (preview fixture) schedules no checks or native calls',
