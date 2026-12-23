@@ -1,0 +1,34 @@
+name: Seasonal logic review tests
+
+on:
+  push:
+    branches: ['review/seasonal-logic-v327']
+    paths:
+      - '.github/workflows/seasonal-logic-review.yml'
+      - 'lib/services/seasonal_*.dart'
+      - 'lib/services/app_preferences.dart'
+      - 'lib/widgets/seasonal_special_shelf.dart'
+      - 'lib/screens/india_music_screen.dart'
+      - 'test/seasonal_*_test.dart'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/seasonal-logic-v327' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Resolve and inspect source
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos lib/services/seasonal_experience.dart lib/services/seasonal_discovery.dart lib/widgets/seasonal_special_shelf.dart lib/services/app_preferences.dart lib/screens/india_music_screen.dart test/seasonal_experience_test.dart test/seasonal_discovery_test.dart
+      - name: Verify seasonal calendar, catalog rules, and entry controls
+        run: |
+          flutter test --no-pub test/seasonal_experience_test.dart test/seasonal_discovery_test.dart
+          flutter test --no-pub test/home_recommendations_test.dart test/original_recordings_test.dart
