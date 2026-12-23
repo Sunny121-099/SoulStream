@@ -9,7 +9,7 @@ class _LyricsSources {
   static const empty = LyricsResult();
   static const contact = String.fromEnvironment('SOULSTREAM_LYRICS_CONTACT',
       defaultValue: 'kaboj72125@celebgp.com');
-  static const project = 'https://github.com/Sunny121-099/SoulStream';
+  static const project = 'https://github.com/craftedbysunny/SoulStream';
   static const unison = 'unison.betterlyrics.org';
   static const red = 'lrc.red';
   static const bini = 'lyrics-api.binimum.org';
