@@ -171,6 +171,9 @@ void main() {
   });
 
   Future<void> settle(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -194,6 +197,7 @@ void main() {
     ));
     await settle(tester);
     final input = tester.widget<TextField>(find.byType(TextField));
+    expect(input.enabled, isTrue);
     final scheme = Theme.of(tester.element(find.byType(TextField))).colorScheme;
     expect(input.style?.color, scheme.onSurface);
     expect(input.decoration?.fillColor, scheme.surfaceContainer);
@@ -219,7 +223,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await settle(tester);
-    final restored = await SoulChatStore().load();
+    final restored = (await tester.runAsync(() => SoulChatStore().load()))!;
     expect(restored.conversations.length, 2);
     expect(restored.conversations.where((c) => c.id == 'legacy').single.turns.length, 2);
   });
@@ -239,6 +243,7 @@ void main() {
     ));
     await settle(tester);
     final input = tester.widget<TextField>(find.byType(TextField));
+    expect(input.enabled, isTrue);
     final scheme = Theme.of(tester.element(find.byType(TextField))).colorScheme;
     expect(input.style?.color, scheme.onSurface);
     await tester.enterText(find.byType(TextField), 'I had a difficult day');
@@ -262,6 +267,7 @@ void main() {
     await context.ready;
     await tester.pumpWidget(MaterialApp(home: SoulChatScreen(listening: context)));
     await settle(tester);
+    expect(find.text('Earlier chat 19'), findsOneWidget);
     final controller = tester.widget<ListView>(find.byType(ListView)).controller!;
     expect(controller.offset, 0);
     controller.jumpTo(400);

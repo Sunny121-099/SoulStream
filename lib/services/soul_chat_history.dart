@@ -98,10 +98,11 @@ class SoulChatStore {
   static const legacyKey = 'soul_chat_history';
   // Serialize writes, even if the user switches chats before an earlier
   // preferences write resolves. Capture each immutable JSON snapshot first.
-  static Future<void> _writeTail = Future.value();
+  static Future<void>? _writeTail;
 
   Future<SoulChatArchive> load() async {
-    await _writeTail;
+    final pending = _writeTail;
+    if (pending != null) await pending;
     final prefs = await SharedPreferences.getInstance();
     final current = prefs.getString(archiveKey);
     if (current != null) {
@@ -147,13 +148,17 @@ class SoulChatStore {
       'conversations': archive.conversations.map((chat) => chat.toJson()).toList(),
       'selected': archive.selectedId,
     });
-    final write = _writeTail.then((_) async {
+    final write = (_writeTail ?? Future<void>.value()).then((_) async {
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(archiveKey, snapshot)) {
         throw StateError('Soul chat archive not saved');
       }
     });
-    _writeTail = write.catchError((Object _) {});
+    final tail = write.catchError((Object _) {});
+    _writeTail = tail;
+    tail.then((_) {
+      if (identical(_writeTail, tail)) _writeTail = null;
+    });
     return write;
   }
 }
