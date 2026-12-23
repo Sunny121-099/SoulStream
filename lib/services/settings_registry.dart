@@ -561,6 +561,20 @@ class SettingsRegistry {
       ],
     ),
     SettingsControlEntry(
+      id: 'downloads_save_to_storage_device',
+      title: 'Save to your storage device',
+      subtitle: 'Save new downloads to public storage or keep them in SoulStream',
+      category: SettingsCategory.downloads,
+      synonyms: <String>[
+        'download location',
+        'public storage',
+        'device storage',
+        'app only',
+        'export downloads',
+        'local music',
+      ],
+    ),
+    SettingsControlEntry(
       id: 'downloads_wifi_only',
       title: 'Download over Wi-Fi only',
       subtitle: 'Block downloads when connected on mobile data',

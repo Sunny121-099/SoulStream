@@ -2,13 +2,13 @@ name: Official signed candidate
 
 on:
   push:
-    branches: ['release/review-325']
+    branches: ['release/review-326']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Numeric version above 302, e.g. 325'
+        description: 'Numeric version above 325, e.g. 326'
         required: true
-        default: '325'
+        default: '326'
         type: string
 
 permissions:
@@ -41,6 +41,10 @@ jobs:
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.ContinuityProbe
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.LosslessHeaderProbe
           node --test test/song_share_web_test.mjs
+          javac --release 8 -d "$RUNNER_TEMP/update-probe" android/app/src/main/java/com/soulstream/app/AppUpdateUrlPolicy.java android/checks/AppUpdatePolicyProbe.java
+          java -cp "$RUNNER_TEMP/update-probe" AppUpdatePolicyProbe
+          flutter test --no-pub --dart-define=SOULSTREAM_TRACK_LINKS_READY=true --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io test/song_share_link_test.dart test/shared_song_screen_test.dart
+          flutter test --no-pub test/analytics_consent_test.dart test/app_update_tile_test.dart test/app_update_release_notes_test.dart test/download_service_test.dart test/soulmate_name_sheet_widget_test.dart test/soulmate_name_preferences_test.dart
       - name: Verify recognition backend contracts
         working-directory: backend
         run: |
@@ -48,7 +52,7 @@ jobs:
           python -m unittest -v test_song_recognition
       - name: Build signed production candidate (no publication)
         env:
-          VERSION: ${{ inputs.version || '325' }}
+          VERSION: ${{ inputs.version || '326' }}
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
@@ -59,9 +63,18 @@ jobs:
           HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
           AUTO_MOODS_URL: ${{ vars.SOULSTREAM_AUTO_MOODS_URL || 'https://soulstream-auto-moods-api.onrender.com' }}
           SOULSTREAM_OFFICIAL_RELEASE: 'true'
+          SOULSTREAM_TRACK_LINKS_HOST: ${{ vars.SOULSTREAM_TRACK_LINKS_HOST || 'sunny121-099.github.io' }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]{3,6}$ ]] && (( VERSION > 302 ))
+          [[ "$VERSION" =~ ^[0-9]{3,6}$ ]] && (( VERSION > 325 ))
+          case "${GITHUB_REPOSITORY_OWNER,,}" in
+            sunny121-099) expected_host=sunny121-099.github.io ;;
+            craftedbysunny) expected_host=craftedbysunny.github.io ;;
+            *) echo "::error::Unexpected production repository owner"; exit 1 ;;
+          esac
+          [[ "$SOULSTREAM_TRACK_LINKS_HOST" == "$expected_host" ]] || {
+            echo "::error::Configure the verified owner-specific track links host after migration"; exit 1;
+          }
           for key in SOULSTREAM_ANDROID_KEYSTORE SOULSTREAM_ANDROID_KEYSTORE_PASSWORD SOULSTREAM_ANDROID_KEY_ALIAS SOULSTREAM_ANDROID_KEY_PASSWORD FIREBASE_CONFIG; do
             [[ -n "${!key:-}" ]] || { echo "::error::Missing required production secret: $key"; exit 1; }
           done
@@ -84,7 +97,7 @@ jobs:
           if len(clients)!=1: raise SystemExit('Missing exact production Firebase package')
           client=clients[0]; key=client['api_key'][0]['current_key']; app=client['client_info']['mobilesdk_app_id']; sender=p['project_number']
           if not key or not re.fullmatch(r'1:'+re.escape(sender)+r':android:[a-f0-9]+',app): raise SystemExit('Invalid production Firebase client')
-          d={'SOULSTREAM_OFFICIAL_SOULMATE':'true','SOULSTREAM_SOULMATE_API_KEY':key,'SOULSTREAM_SOULMATE_APP_ID':app,'SOULSTREAM_SOULMATE_PROJECT_ID':project,'SOULSTREAM_SOULMATE_SENDER_ID':sender,'SOULSTREAM_SOULMATE_DATABASE_URL':url,'SOULSTREAM_TRACK_LINKS_READY':'true','SOULSTREAM_VOLUME_KEYS_PROTOTYPE':'true','SOULSTREAM_SPOTIFY_CLIENT_ID':os.environ.get('SPOTIFY_CLIENT_ID',''),'SOULSTREAM_AUTO_MOODS_URL':os.environ.get('AUTO_MOODS_URL',''),'SOULSTREAM_SPOTIFLAC_URL':os.environ.get('SPOTIFLAC_URL',''),'SOULSTREAM_HIFI_URL':os.environ.get('HIFI_URL','')}
+          d={'SOULSTREAM_OFFICIAL_SOULMATE':'true','SOULSTREAM_SOULMATE_API_KEY':key,'SOULSTREAM_SOULMATE_APP_ID':app,'SOULSTREAM_SOULMATE_PROJECT_ID':project,'SOULSTREAM_SOULMATE_SENDER_ID':sender,'SOULSTREAM_SOULMATE_DATABASE_URL':url,'SOULSTREAM_TRACK_LINKS_READY':'true','SOULSTREAM_TRACK_LINKS_HOST':os.environ['SOULSTREAM_TRACK_LINKS_HOST'],'SOULSTREAM_VOLUME_KEYS_PROTOTYPE':'true','SOULSTREAM_SPOTIFY_CLIENT_ID':os.environ.get('SPOTIFY_CLIENT_ID',''),'SOULSTREAM_AUTO_MOODS_URL':os.environ.get('AUTO_MOODS_URL',''),'SOULSTREAM_SPOTIFLAC_URL':os.environ.get('SPOTIFLAC_URL',''),'SOULSTREAM_HIFI_URL':os.environ.get('HIFI_URL','')}
           with open(os.environ['DEFINES_FILE'],'w') as f: json.dump(d,f)
           PY
           unset FIREBASE_CONFIG SOULSTREAM_ANDROID_KEYSTORE
@@ -99,21 +112,25 @@ jobs:
           grep -F "package: name='com.soulstream.app' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/Package.txt
           cp "$apk" verified/app-release.apk
           sha256sum verified/app-release.apk > verified/APK-SHA256.txt
+          git rev-parse HEAD > verified/SourceCommit.txt
+          git hash-object assets/readme/posters/soulstream-pearl-white.png | grep -Fx 7695512e802bab7f4fadde2c80d64b8b84f4ac0a
+          git hash-object assets/update/soulstream-pearl-white.webp > verified/PosterBlob.txt
       - uses: actions/upload-artifact@v4
         with:
           name: internal-signed-production-candidate
           path: verified/
           retention-days: 3
-      - name: Verify in-place upgrade from stable v1.0.302
+      - name: Verify in-place upgrade from stable v1.0.325
         env:
-          VERSION: ${{ inputs.version || '325' }}
+          VERSION: ${{ inputs.version || '326' }}
+          SOULSTREAM_TRACK_LINKS_HOST: ${{ vars.SOULSTREAM_TRACK_LINKS_HOST || 'sunny121-099.github.io' }}
         run: |
           set -euxo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/official-avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk
-          echo 'a7d9e3449060245a5b6cd3bc234f431f0119a18a132fc3cfb4acd4decee3b478  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" "https://github.com/${GITHUB_REPOSITORY_OWNER}/SoulStream/releases/download/v1.0.325/app-release.apk"
+          echo '0a4f136695b3b02017394a8ec892e45cb8470bdf96d9db32231edaa2b7fd7ae0  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
           image='system-images;android-33;google_apis;x86_64'
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/swift "$ANDROID_HOME/ndk"
           timeout 300 sdkmanager --install emulator "$image" >/dev/null
@@ -162,17 +179,26 @@ jobs:
                 coords=$(python3 - <<'PYCONSENT'
           import re, xml.etree.ElementTree as ET
           tree=ET.parse('verified/Home.xml')
-          hits={}
-          for n in tree.iter('node'):
-              for key in ('text','content-desc'):
-                  label=n.get(key,'').strip().replace('’',"'")
-                  if label in ('Allow',"Don't allow"):
-                      nums=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
-                      if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:
-                          hits[label]=((nums[0]+nums[2])//2,(nums[1]+nums[3])//2)
-          if 'Allow' not in hits or "Don't allow" not in hits:
-              raise SystemExit('Both explicit consent options must be present')
-          print(*hits["Don't allow"])
+          nodes=list(tree.iter('node'))
+          labels=[n.get(k,'').strip() for n in nodes for k in ('text','content-desc')]
+          for expected in ('Allow optional usage & diagnostics',
+                           'Prefer display name in future private bug reports',
+                           'Save choices', 'Not now'):
+              if not any(expected in label for label in labels):
+                  raise SystemExit('Missing optional consent control: '+expected)
+          # Android accessibility may expose checkbox state on a merged
+          # node; if exposed, it must be unchecked for this fresh install.
+          for n in nodes:
+              if n.get('checkable') == 'true' and n.get('checked') == 'true':
+                  raise SystemExit('Unconsented install unexpectedly selected')
+          for n in nodes:
+              if any(n.get(k,'').strip() == 'Not now' for k in ('text','content-desc')):
+                  nums=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+                  if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:
+                      print((nums[0]+nums[2])//2,(nums[1]+nums[3])//2)
+                      break
+          else:
+              raise SystemExit('Not now control not visibly tappable')
           PYCONSENT
                 )
                 read -r x y <<< "$coords"
@@ -197,7 +223,12 @@ jobs:
           timeout 10 adb shell screencap -p /sdcard/soulstream-smoke.png
           timeout 10 adb pull /sdcard/soulstream-smoke.png verified/Home.png
           # Independently validate production HTTPS asset-link binding and Android resolver.
-          curl --fail --location --retry 2 --max-time 30 'https://sunny121-099.github.io/.well-known/assetlinks.json' > verified/AssetLinks.json
+          # Association files and landing pages must exist on this exact
+          # selected host, never a redirect to a different domain.
+          status=$(curl --silent --show-error --retry 2 --max-time 30 --output verified/AssetLinks.json --write-out '%{http_code}' "https://$SOULSTREAM_TRACK_LINKS_HOST/.well-known/assetlinks.json")
+          [[ "$status" == 200 ]]
+          status=$(curl --silent --show-error --head --retry 2 --max-time 30 --output /dev/null --write-out '%{http_code}' "https://$SOULSTREAM_TRACK_LINKS_HOST/SoulStream/song/")
+          [[ "$status" == 200 ]]
           python - <<'PYLINK'
           import json
           records=json.load(open('verified/AssetLinks.json'))
@@ -214,12 +245,12 @@ jobs:
           for i in {1..20}; do
             kill -0 "$pid"
             timeout 10 adb shell pm get-app-links com.soulstream.app > verified/AppLinks.txt
-            if grep -Eqi 'sunny121-099.github.io: verified' verified/AppLinks.txt; then verified_link=true; break; fi
+            if grep -Fqi "$SOULSTREAM_TRACK_LINKS_HOST: verified" verified/AppLinks.txt; then verified_link=true; break; fi
             sleep 5
           done
           cat verified/AppLinks.txt
           test "$verified_link" = true
-          test_url='https://sunny121-099.github.io/SoulStream/song/?v=abcdefghijk'
+          test_url="https://$SOULSTREAM_TRACK_LINKS_HOST/SoulStream/song/?v=abcdefghijk"
           # ResolverActivity from the unfiltered package-manager query is not an app launch.
           # Record both the full candidates and the actual default-only resolution;
           # the real implicit ACTION_VIEW launch below remains the mandatory gate.

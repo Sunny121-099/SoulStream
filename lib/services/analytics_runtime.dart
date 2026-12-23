@@ -132,6 +132,7 @@ class AnalyticsRuntime with WidgetsBindingObserver {
         androidSdk: sdk is int ? sdk : -1,
         appVersion: versionString,
       );
+      _events.setSessionDevice(_deviceInfo!);
       _deviceFrames = AnalyticsFrameSample();
       _skipFirstTimingBatch = true;
       SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);

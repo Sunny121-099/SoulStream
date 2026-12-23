@@ -611,6 +611,21 @@ class _DownloadsSettingsPage extends StatelessWidget {
         _settingsCard([
           const AudioQualityTile(forDownloads: true),
           SwitchListTile(
+            secondary: const Icon(Icons.sd_storage_rounded, color: Colors.white),
+            title: const Text('Save to your storage device',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text(
+              'On: new downloads appear in Downloads/SoulStream on Android 10+ when available. '
+              'Off: keep new downloads in SoulStream only. Existing downloads stay where they are.',
+              style: TextStyle(color: Colors.white54),
+            ),
+            value: downloads.saveToStorageDevice,
+            onChanged: downloads.storageChoiceSaving
+                ? null
+                : (v) => _runToggleAction(
+                    context, () => downloads.setSaveToStorageDevice(v)),
+          ),
+          SwitchListTile(
             secondary: const Icon(Icons.wifi_rounded, color: Colors.white),
             title: const Text('Download over Wi-Fi only',
                 style: TextStyle(fontWeight: FontWeight.w600)),

@@ -352,7 +352,7 @@ class _SpotifyWebViewSignInScreenState
   }
 
   Future<void> _handleTokenMessage(JavaScriptMessage message) async {
-    if (_done) {
+    if (_done || !_onOpenSpotify) {
       return;
     }
     try {
@@ -363,10 +363,6 @@ class _SpotifyWebViewSignInScreenState
 
       final profileName = (decoded['profileName'] as String?)?.trim();
       final hasProfile = profileName != null && profileName.isNotEmpty;
-      if (hasProfile) {
-        await SpotifyCookieService.saveCapturedProfile(profileName);
-      }
-
       final rawPlaylists = decoded['playlists'];
       if (rawPlaylists is List) {
         final playlists = rawPlaylists
@@ -388,11 +384,12 @@ class _SpotifyWebViewSignInScreenState
 
         if (!_tokenCaptured) {
           _tokenCaptured = true;
-          await SpotifyCookieService.extractFromWebView(clearToken: false);
+          final capturedCookie = await SpotifyCookieService.extractFromWebView(clearToken: false);
           await SpotifyCookieService.saveAccessToken(
             token,
             expiryMs: expiryMs,
             clientToken: clientToken,
+            capturedCookie: capturedCookie,
           );
           _finishTimer?.cancel();
           _finishTimer = Timer(
@@ -402,6 +399,9 @@ class _SpotifyWebViewSignInScreenState
         }
       }
 
+      if (hasProfile) {
+        await SpotifyCookieService.saveCapturedProfile(profileName);
+      }
       if (_tokenCaptured && hasProfile) {
         _completeSignIn();
       }

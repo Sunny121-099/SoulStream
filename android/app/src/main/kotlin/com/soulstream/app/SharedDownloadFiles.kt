@@ -80,9 +80,20 @@ internal class SharedDownloadFiles(private val activity: Activity) {
     }
 
     fun recoverCover(audio: String, artwork: String, fallback: String): String? {
-        if (Build.VERSION.SDK_INT < 29) return null
+        if (audio.startsWith("content://")) {
+            if (Build.VERSION.SDK_INT < 29) return null
+            downloadUri(audio)
+        } else {
+            // A private download can retain offline art without publishing
+            // the audio. Accept only existing files in our download roots.
+            val file = File(audio).canonicalFile
+            val roots = listOfNotNull(activity.filesDir,
+                activity.getExternalFilesDir(Environment.DIRECTORY_MUSIC))
+                .map { File(it, "SoulStreamDownloads").canonicalFile }
+            require(audio.startsWith("/") && file.isFile &&
+                roots.any { file.parentFile == it })
+        }
         val cover = readCover(artwork) ?: readCover(fallback) ?: return null
-        downloadUri(audio)
         return writeCover(cover)
     }
 

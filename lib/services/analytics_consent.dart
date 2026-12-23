@@ -17,12 +17,19 @@ class AnalyticsConsent extends ChangeNotifier {
       ? 'analytics_firebase_consent_v2'
       : 'analytics_usage_performance_consent_v1';
 
+  // This is a local preference for a future user-submitted private bug report.
+  // It is NEVER a Google Analytics consent or authorization to send a name.
+  static const reportNameStorageKey = 'private_bug_report_name_preference_v1';
+
   final Future<SharedPreferences> Function() _preferences;
   late final Future<void> ready;
   SharedPreferences? _prefs;
   bool? _decision;
   bool _loaded = false;
   bool _busy = false;
+  bool? _reportNameDecision;
+  bool _reportNameBusy = false;
+  String? _reportNameError;
   String? _error;
 
   bool? get decision => _decision;
@@ -30,11 +37,20 @@ class AnalyticsConsent extends ChangeNotifier {
   bool get loaded => _loaded;
   bool get busy => _busy;
   String? get error => _error;
+  bool get reportNameEnabled =>
+      _loaded && _reportNameDecision == true && !_reportNameBusy;
+  bool get reportNameBusy => _reportNameBusy;
+  String? get reportNameError => _reportNameError;
 
   Future<void> _load() async {
     try {
       _prefs = await _preferences();
       _decision = _prefs?.getBool(storageKey);
+      try {
+        _reportNameDecision = _prefs?.getBool(reportNameStorageKey);
+      } catch (_) {
+        _reportNameDecision = null;
+      }
     } catch (_) {
       // Fail closed if preferences cannot be read.
       _decision = null;
@@ -51,6 +67,41 @@ class AnalyticsConsent extends ChangeNotifier {
   /// Clears only the on-device consent choice, not a server-side account or
   /// historical analytics. Collection is disabled until a new affirmative opt-in.
   Future<void> resetChoice() => _save(null);
+
+  /// Does not read an account, attach a name, authorize a report, or send data.
+  /// Any future private report still requires an explicit submission confirmation.
+  Future<void> setReportNameDecision(bool allow) => _saveReportName(allow);
+
+  Future<void> resetReportNameChoice() => _saveReportName(null);
+
+  Future<void> _saveReportName(bool? choice) async {
+    await ready;
+    if (_reportNameBusy) return;
+    _reportNameBusy = true;
+    _reportNameError = null;
+    if (choice != true) _reportNameDecision = choice;
+    notifyListeners();
+    try {
+      final prefs = _prefs ??= await _preferences();
+      final saved = choice == null
+          ? await prefs.remove(reportNameStorageKey)
+          : await prefs.setBool(reportNameStorageKey, choice);
+      if (!saved) throw StateError('Report preference not saved');
+      _reportNameDecision = choice;
+    } catch (_) {
+      _reportNameDecision = false;
+      var cleared = false;
+      try {
+        cleared = await _prefs?.remove(reportNameStorageKey) ?? false;
+      } catch (_) {}
+      _reportNameError = cleared
+          ? 'Could not save this choice. Name attachment preference is off.'
+          : 'Could not save this choice. Name attachment preference is off for this session. Try again before restarting.';
+    } finally {
+      _reportNameBusy = false;
+      notifyListeners();
+    }
+  }
 
   Future<void> _save(bool? choice) async {
     await ready;

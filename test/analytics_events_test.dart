@@ -55,7 +55,7 @@ void main() {
       'operation': 'playback', 'latency_bucket': '250ms_1s', 'outcome': 'success',
     });
     expect(byName['device_performance'], {
-      'brand': 'samsung', 'model': 'SM-A325F', 'android_sdk': 33,
+      'brand': 'samsung', 'model': 'SM-A325F', 'model_family': 'Galaxy A32', 'android_sdk': 33,
       'app_version': '1.0.305+30305', 'startup_bucket': '250ms_1s',
       'missed_frame_bucket': '5_14',
     });
@@ -85,7 +85,7 @@ void main() {
     analytics.deviceHealth(device, slowFramePercent: sample.slowFramePercent);
     await dispatch();
     expect(sink.events.first.fields, {
-      'brand': 'samsung', 'model': 'SM-A325F', 'android_sdk': 33,
+      'brand': 'samsung', 'model': 'SM-A325F', 'model_family': 'Galaxy A32', 'android_sdk': 33,
       'app_version': '1.0.305+30305',
     });
     expect(sink.events.last.fields['slow_frame_bucket'], '5_14');
@@ -118,7 +118,7 @@ void main() {
       startup: Duration.zero, missedFramePercent: -1);
     await dispatch();
     expect(sink.events.single.fields, {
-      'brand': 'samsung', 'model': 'other', 'app_version': 'unknown',
+      'brand': 'samsung', 'model': 'other', 'model_family': 'other', 'app_version': 'unknown',
       'startup_bucket': 'under_250ms', 'missed_frame_bucket': 'unknown',
     });
   });
@@ -147,6 +147,77 @@ void main() {
     allowed = false;
     await dispatch();
     expect(sink.events, isEmpty);
+  });
+
+  test('diagnostic events carry only the current consented device family', () async {
+    final sink = FakeAnalyticsSink();
+    final analytics = AnalyticsEvents(consentGranted: () => true, sink: sink);
+    final device = AnalyticsDeviceInfo.platform(
+      brand: AnalyticsDeviceBrand.samsung, modelNumber: ' sm-s911b ',
+      androidSdk: 34, appVersion: '1.0.325');
+    analytics.setSessionDevice(device); // No session yet.
+    analytics.sessionStart(firstConsentedOpen: false, daysSinceFirstConsentedOpen: 1);
+    analytics.operation(AnalyticsOperation.playback, Duration.zero, success: true);
+    analytics.setSessionDevice(device);
+    analytics.feature(AnalyticsFeature.home, AnalyticsAction.open);
+    analytics.feature(AnalyticsFeature.downloads, AnalyticsAction.error,
+        failure: AnalyticsFailure.timeout);
+    analytics.operation(AnalyticsOperation.search, const Duration(seconds: 3),
+        success: false, failure: AnalyticsFailure.offline);
+    analytics.bufferEpisode(const Duration(seconds: 2), recovered: true);
+    analytics.crash(fatal: false);
+    analytics.appError(AnalyticsErrorKind.framework);
+    analytics.sessionEnd(Duration.zero);
+    analytics.sessionStart(firstConsentedOpen: false, daysSinceFirstConsentedOpen: 1);
+    analytics.bufferEpisode(Duration.zero, recovered: false);
+    await dispatch();
+    expect(sink.events.where((event) => event.fields.containsKey('model_family'))
+        .map((event) => event.name), [
+      'feature_activity', 'operation_timing', 'buffer_episode', 'crash_summary',
+      'app_error_summary',
+    ]);
+    for (final event in sink.events.where((event) => event.fields.containsKey('model_family'))) {
+      expect(event.fields['model_family'], 'Galaxy S23');
+      expect(event.fields['model'], 'SM-S911B');
+      expect(event.fields['android_sdk'], 34);
+      expect(event.fields['app_version'], '1.0.325');
+    }
+    expect(sink.events.last.fields.containsKey('model'), isFalse);
+  });
+
+  test('model family mapping is bounded and manufacturer must agree', () {
+    AnalyticsDeviceInfo device(AnalyticsDeviceBrand brand, String model) =>
+        AnalyticsDeviceInfo.platform(brand: brand, modelNumber: model,
+            androidSdk: 34, appVersion: '1.0.325');
+    expect(device(AnalyticsDeviceBrand.samsung, 'SM-S916U1').modelFamily, 'Galaxy S23+');
+    expect(device(AnalyticsDeviceBrand.samsung, 'SM-S918B').modelFamily, 'Galaxy S23 Ultra');
+    expect(device(AnalyticsDeviceBrand.samsung, 'SM-A326B').modelFamily, 'Galaxy A32 5G');
+    expect(device(AnalyticsDeviceBrand.google, 'Pixel 8a').modelFamily, 'Pixel 8a');
+    for (final model in ['SM-S911B-private', 'Sunny phone', '123456789012345']) {
+      final unknown = device(AnalyticsDeviceBrand.samsung, model);
+      expect(unknown.model, 'other');
+      expect(unknown.modelFamily, 'other');
+    }
+    expect(device(AnalyticsDeviceBrand.google, 'SM-S911B').modelFamily, 'other');
+  });
+
+  test('revocation discards model and queued diagnostics before next session', () async {
+    final sink = FakeAnalyticsSink();
+    var allowed = true;
+    final analytics = AnalyticsEvents(consentGranted: () => allowed, sink: sink);
+    analytics.sessionStart(firstConsentedOpen: true, daysSinceFirstConsentedOpen: 0);
+    analytics.setSessionDevice(AnalyticsDeviceInfo.platform(
+      brand: AnalyticsDeviceBrand.samsung, modelNumber: 'SM-S911B',
+      androidSdk: 34, appVersion: '1.0.325'));
+    analytics.operation(AnalyticsOperation.playback, Duration.zero, success: true);
+    allowed = false;
+    analytics.reset();
+    allowed = true;
+    analytics.sessionStart(firstConsentedOpen: true, daysSinceFirstConsentedOpen: 0);
+    analytics.operation(AnalyticsOperation.playback, Duration.zero, success: true);
+    await dispatch();
+    expect(sink.events.where((event) => event.name == 'operation_timing').length, 1);
+    expect(sink.events.every((event) => !event.fields.containsKey('model_family')), isTrue);
   });
 
   test('throwing sink or consent provider cannot fail the playback caller', () async {

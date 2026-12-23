@@ -370,7 +370,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       case 'Don’t recommend this song' || 'Recommend this song again':
         await toggleDislikeRecording(context, song);
       case 'Share':
-        final text = SongShareLink.shareText(song);
+        final text = await SongShareLink.shareTextForDelivery(song);
         try {
           await playerChannel.invokeMethod<void>('shareTrack', {'text': text});
         } on MissingPluginException {

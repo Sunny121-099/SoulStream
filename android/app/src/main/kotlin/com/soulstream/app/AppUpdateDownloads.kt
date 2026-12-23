@@ -3,9 +3,12 @@ package com.soulstream.app
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
 import java.net.URL
+import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 internal class AppUpdateDownloads(private val activity: Activity) {
@@ -16,19 +19,16 @@ internal class AppUpdateDownloads(private val activity: Activity) {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName
 
     companion object {
-        private val allowedUrl = Regex(
-            """https://github\.com/Sunny121-099/SoulStream/releases/download/v\d+\.\d+\.\d+/app-release\.apk"""
-        )
-        private val downloadHosts = setOf(
-            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"
-        )
+        // Keep the official signing identity across a username change.
+        private const val officialSigner =
+            "960df3587579ff93c857cf1b6f67af0026682a3f883f5fba0c8b0a64b6896fb4"
         private const val maxBytes = 300L * 1024 * 1024
         @Volatile private var transfer: Map<String, Any>? = null
     }
 
     @Synchronized
     fun start(url: String) {
-        require(allowedUrl.matches(url))
+        val tag = requireNotNull(AppUpdateUrlPolicy.stableTag(url))
         if (transfer?.get("state") == "downloading") return
         val version = installedVersion
         if (status()["state"] == "ready" && prefs.getString("url", null) == url) return
@@ -38,7 +38,6 @@ internal class AppUpdateDownloads(private val activity: Activity) {
             prefs.edit().remove("id").apply()
         }
 
-        val packageManager = app.packageManager
         val destination = apk
         val preferences = prefs
         transfer = mapOf("state" to "downloading")
@@ -46,9 +45,8 @@ internal class AppUpdateDownloads(private val activity: Activity) {
             val partial = File(destination.parentFile, ".staged.apk")
             try {
                 destination.parentFile?.mkdirs()
-                download(URL(url), partial)
-                val archive = packageManager.getPackageArchiveInfo(partial.absolutePath, 0)
-                require(archive?.packageName == "com.soulstream.app")
+                download(URL(url), partial, tag)
+                require(verifiedArchive(partial, tag))
                 require(partial.renameTo(destination))
                 preferences.edit().putString("url", url)
                     .putString("installedVersion", version).apply()
@@ -61,11 +59,28 @@ internal class AppUpdateDownloads(private val activity: Activity) {
         }.start()
     }
 
-    private fun download(initialUrl: URL, file: File) {
+    private fun verifiedArchive(file: File, tag: String): Boolean {
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28)
+            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        @Suppress("DEPRECATION")
+        val archive = app.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return false
+        if (archive.packageName != "com.soulstream.app" ||
+            archive.versionName != tag.removePrefix("v")) return false
+        @Suppress("DEPRECATION")
+        val signers = if (Build.VERSION.SDK_INT >= 28)
+            archive.signingInfo?.apkContentsSigners else archive.signatures
+        val signer = signers?.singleOrNull() ?: return false
+        return MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) } == officialSigner
+    }
+
+    private fun download(initialUrl: URL, file: File, tag: String) {
+        require(tag == AppUpdateUrlPolicy.stableTag(initialUrl.toExternalForm()))
         var url = initialUrl
         repeat(5) {
-            require(url.protocol == "https" && url.host in downloadHosts &&
-                (url.port == -1 || url.port == 443) && url.userInfo == null)
+            require(AppUpdateUrlPolicy.allowed(url, tag))
             val connection = url.openConnection() as HttpsURLConnection
             try {
                 connection.connectTimeout = 15_000
@@ -74,7 +89,9 @@ internal class AppUpdateDownloads(private val activity: Activity) {
                 connection.setRequestProperty("User-Agent", "SoulStream")
                 val response = connection.responseCode
                 if (response in 301..303 || response == 307 || response == 308) {
-                    url = URL(url, connection.getHeaderField("Location") ?: error("Missing redirect"))
+                    val target = URL(url, connection.getHeaderField("Location") ?: error("Missing redirect"))
+                    require(AppUpdateUrlPolicy.allowedRedirect(url, target, tag))
+                    url = target
                     return@repeat
                 }
                 require(response == 200)
@@ -112,7 +129,7 @@ internal class AppUpdateDownloads(private val activity: Activity) {
     fun status(): Map<String, Any> {
         transfer?.let { return it }
         val url = prefs.getString("url", null)
-        if (url != null && allowedUrl.matches(url) &&
+        if (url != null && AppUpdateUrlPolicy.stableTag(url) != null &&
             prefs.getString("installedVersion", null) == installedVersion && apk.isFile) {
             return mapOf("state" to "ready", "url" to url)
         }
@@ -121,6 +138,9 @@ internal class AppUpdateDownloads(private val activity: Activity) {
 
     fun install() {
         require(status()["state"] == "ready")
+        val tag = requireNotNull(AppUpdateUrlPolicy.stableTag(
+            requireNotNull(prefs.getString("url", null))))
+        require(verifiedArchive(apk, tag))
         val uri = FileProvider.getUriForFile(activity, "${app.packageName}.updates", apk)
         activity.startActivity(
             Intent(Intent.ACTION_VIEW)

@@ -76,7 +76,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https"
-                    android:host="sunny121-099.github.io"
+                    android:host="${soulstreamShareHost}"
                     android:path="${soulstreamSharePath}" />
             </intent-filter>
         </activity>

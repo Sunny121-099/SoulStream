@@ -45,6 +45,9 @@ class DownloadService extends ChangeNotifier {
     if (supported) _ready = _load();
   }
 
+  @visibleForTesting
+  DownloadService.forTesting() : this._internal();
+
   Future<void> _ready = Future.value();
   Future<void> get ready => _ready;
 
@@ -53,10 +56,16 @@ class DownloadService extends ChangeNotifier {
   static const String _downloadsPref = 'downloaded_songs_v1';
   static const String _wifiOnlyPref = 'download_wifi_only_v1';
   static const String _downloadLikedPref = 'download_liked_songs_v1';
+  static const String _saveToStoragePref = 'download_save_to_storage_device_v1';
   bool _wifiOnly = false;
   bool _downloadLiked = false;
+  bool _saveToStorageDevice = false;
+  bool _storageChoiceSaving = false;
+  int _storageChoiceRevision = 0;
   bool get wifiOnly => _wifiOnly;
   bool get downloadLiked => _downloadLiked;
+  bool get saveToStorageDevice => _saveToStorageDevice;
+  bool get storageChoiceSaving => _storageChoiceSaving;
 
   final Map<String, Song> _downloads = {};
   final Map<String, String> _downloadIdsByVideo = {};
@@ -66,6 +75,9 @@ class DownloadService extends ChangeNotifier {
   final Map<String, int> _downloadRate = {};
   final Set<String> _saving = {};
   final Set<String> _awaitingQuality = {};
+  // Capture this choice when a download starts. Toggling it affects new
+  // downloads only, not transfers already underway or saved recordings.
+  final Set<String> _publishOnCompletion = {};
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   List<Song> get active => List.unmodifiable(_activeSongs.values);
@@ -201,6 +213,29 @@ class DownloadService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> setSaveToStorageDevice(bool value) async {
+    // This setting must not wait for a potentially long offline-library scan.
+    // Disable repeat taps while the small preference write is in progress.
+    if (_storageChoiceSaving || _saveToStorageDevice == value) return;
+    _storageChoiceSaving = true;
+    _storageChoiceRevision++;
+    if (!value) _saveToStorageDevice = false; // Stop new public saves promptly.
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setBool(_saveToStoragePref, value)) {
+        throw StateError('Could not save download storage preference');
+      }
+      _saveToStorageDevice = value;
+    } catch (_) {
+      _saveToStorageDevice = false;
+      rethrow;
+    } finally {
+      _storageChoiceSaving = false;
+      notifyListeners();
+    }
+  }
+
   Future<bool> isOnWifi() async {
     if (!supported) return true;
     try {
@@ -211,10 +246,16 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> _load() async {
+    final storageRevision = _storageChoiceRevision;
     try {
       final prefs = await SharedPreferences.getInstance();
       _wifiOnly = prefs.getBool(_wifiOnlyPref) ?? false;
       _downloadLiked = prefs.getBool(_downloadLikedPref) ?? false;
+      // A late library initialization must not overwrite a newer explicit
+      // storage choice made while its preferences were loading.
+      if (_storageChoiceRevision == storageRevision) {
+        _saveToStorageDevice = prefs.getBool(_saveToStoragePref) ?? false;
+      }
       notifyListeners();
       final raw = prefs.getString(_downloadsPref);
       if (raw == null) return;
@@ -227,7 +268,7 @@ class DownloadService extends ChangeNotifier {
       }
       _indexDownloadVideos();
       notifyListeners();
-      unawaited(_exportExistingDownloads());
+      unawaited(_recoverPublishedCovers());
     } catch (_) {}
   }
 
@@ -256,25 +297,12 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  Future<void> _exportExistingDownloads() async {
+  Future<void> _recoverPublishedCovers() async {
+    // Never move or export existing downloads automatically. An older public
+    // download can still recover its missing private cover as before.
     for (final track in downloads) {
-      if (track.audioUrl.startsWith('content://')) {
-        if (track.localCoverUri.isEmpty) await _recoverCover(track);
-        continue;
-      }
-      final exported = await _publish(track);
-      if (exported == null) continue;
-      if (!identical(_downloads[track.id], track)) {
-        await _deletePublicFiles(exported);
-        continue;
-      }
-      _downloads[track.id] = exported;
-      if (await _save()) {
-        await _deleteStagingFile(track.audioUrl);
-        notifyListeners();
-      } else if (identical(_downloads[track.id], exported)) {
-        _downloads[track.id] = track;
-        await _deletePublicFiles(exported);
+      if (track.audioUrl.startsWith('content://') && track.localCoverUri.isEmpty) {
+        await _recoverCover(track);
       }
     }
   }
@@ -304,6 +332,34 @@ class DownloadService extends ChangeNotifier {
         _downloads[song.id] = song;
         await _channel.invokeMethod<void>('deleteSharedDownload', {'uris': [uri]});
       }
+    } catch (_) {}
+  }
+
+  Future<Song> _withPrivateCover(Song song) async {
+    final fallback = _fallbackArtwork(song);
+    if (song.imageUrl.isEmpty && fallback.isEmpty) return song;
+    try {
+      final uri = await _channel.invokeMethod<String>('recoverDownloadCover', {
+        'audio': song.audioUrl,
+        'artwork': song.imageUrl,
+        'fallback': fallback,
+      });
+      if (uri != null) {
+        return Song.fromJson({...song.toJson(), 'localCoverUri': uri});
+      }
+    } catch (_) {
+      // A failed optional artwork lookup does not invalidate saved audio.
+    }
+    return song;
+  }
+
+  Future<void> _deletePrivateCover(Song song) async {
+    if (song.localCoverUri.isEmpty) return;
+    _coverReads.remove(song.localCoverUri);
+    try {
+      await _channel.invokeMethod<void>('deleteSharedDownload', {
+        'uris': [song.localCoverUri],
+      });
     } catch (_) {}
   }
 
@@ -573,7 +629,10 @@ class DownloadService extends ChangeNotifier {
     try {
       await _ready;
       if (isDownloaded(song) || (_wifiOnly && !await isOnWifi())) return false;
-      final dir = await _channel.invokeMethod<String>('getDownloadsDir');
+      final publish = _saveToStorageDevice;
+      if (publish) _publishOnCompletion.add(song.id);
+      final dir = await _channel.invokeMethod<String>('getDownloadsDir',
+          {'appOnly': !publish});
       final saved = dir != null && dir.isNotEmpty && await transfer(dir);
       if (!saved) Diagnostics.record(DiagnosticEvent.download);
       if (saved) {
@@ -596,6 +655,7 @@ class DownloadService extends ChangeNotifier {
       _saving.remove(song.id);
       _awaitingQuality.remove(song.id);
       _activeSongs.remove(song.id);
+      _publishOnCompletion.remove(song.id);
       notifyListeners();
     }
   }
@@ -742,15 +802,22 @@ class DownloadService extends ChangeNotifier {
         localAudioQualityWarning: inspection.warning,
         downloadVideoId: _videoIdentity(song) ?? '',
       );
-      final exported = await _publish(staged);
-      _downloads[song.id] = exported ?? staged;
+      final exported = _publishOnCompletion.contains(song.id)
+          ? await _publish(staged)
+          : null;
+      final saved = exported ?? await _withPrivateCover(staged);
+      _downloads[song.id] = saved;
       _indexDownloadVideos();
       if (await _save()) {
         if (exported != null) await _deleteStagingFile(filePath);
       } else {
         _downloads.remove(song.id);
         _indexDownloadVideos();
-        if (exported != null) await _deletePublicFiles(exported);
+        if (exported != null) {
+          await _deletePublicFiles(exported);
+        } else {
+          await _deletePrivateCover(saved);
+        }
         await _deleteStagingFile(filePath);
         return false;
       }
@@ -779,6 +846,7 @@ class DownloadService extends ChangeNotifier {
         await _deletePublicFiles(existing);
       } else {
         await _deleteStagingFile(existing.audioUrl);
+        await _deletePrivateCover(existing);
       }
       await _save();
       notifyListeners();

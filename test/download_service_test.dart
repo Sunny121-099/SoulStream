@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -300,6 +302,177 @@ void main() {
       requests++;
       return http.Response('', 404);
     }));
+  });
+
+  test('Storage choice is off initially, persisted and applies only to new downloads', () async {
+    final directory = await Directory.systemTemp.createTemp('download-location');
+    addTearDown(() => directory.delete(recursive: true));
+    final private = await Directory('${directory.path}/private').create();
+    final staging = await Directory('${directory.path}/staging').create();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    SharedPreferences.setMockInitialValues({});
+    const pref = 'download_save_to_storage_device_v1';
+    const publicUri = 'content://media/external/downloads/42';
+    const privateCover = 'file:///data/user/0/com.soulstream.app/files/download_covers/00000000-0000-0000-0000-000000000001.jpg';
+    const publicCover = 'file:///data/user/0/com.soulstream.app/files/download_covers/00000000-0000-0000-0000-000000000002.jpg';
+    final dirs = <bool>[];
+    final published = <String>[];
+    final deleted = <List<String>>[];
+    final coverRequests = <String>[];
+    final transferStarted = Completer<void>();
+    final releaseTransfer = Completer<void>();
+    final bytes = fixtureWav();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.soulstream.app/local_audio'),
+      (call) async {
+        switch (call.method) {
+          case 'getDownloadsDir':
+            final only = (call.arguments as Map)['appOnly'] as bool;
+            dirs.add(only);
+            return only ? private.path : staging.path;
+          case 'publishDownload':
+            final path = (call.arguments as Map)['path'] as String;
+            published.add(path);
+            expect(await File(path).readAsBytes(), bytes);
+            return {'audio': publicUri, 'cover': publicCover};
+          case 'sharedDownloadExists':
+            return (call.arguments as Map)['uri'] == publicUri;
+          case 'recoverDownloadCover':
+            final path = (call.arguments as Map)['audio'] as String;
+            coverRequests.add(path);
+            expect(path, startsWith(private.path));
+            return privateCover;
+          case 'readSharedCover':
+            return Uint8List.fromList([1, 2, 3]);
+          case 'deleteSharedDownload':
+            deleted.add(List<String>.from((call.arguments as Map)['uris'] as List));
+            return null;
+          default:
+            return null;
+        }
+      },
+    );
+    final sources = AudioSources.instance;
+    await sources.ready;
+    final oldQuality = sources.downloadQuality;
+    await sources.setQuality(AudioQuality.high, forDownloads: true);
+    addTearDown(() => sources.setQuality(oldQuality, forDownloads: true));
+    Song track(String id, {bool art = false}) => Song(
+      id: id, title: id, artist: 'Fixture', album: '', duration: Duration.zero,
+      audioUrl: 'https://files.example/$id.wav',
+      imageUrl: art ? 'https://example.com/cover.jpg' : '',
+    );
+    final inside = track('private-first', art: true);
+    final outside = track('public-next');
+    final later = track('private-after');
+    final downloads = DownloadService.forTesting();
+    await downloads.ready;
+    expect(downloads.saveToStorageDevice, isFalse);
+    await http.runWithClient(() async {
+      expect(await downloads.downloadSong(inside), isTrue);
+      final savedInside = downloads.downloadedSongFor(inside)!;
+      expect(savedInside.audioUrl, startsWith(private.path));
+      expect(savedInside.localCoverUri, privateCover);
+      expect(await downloads.artworkFor(privateCover), [1, 2, 3]);
+      expect(await File(savedInside.audioUrl).readAsBytes(), bytes);
+      expect(published, isEmpty);
+      expect(coverRequests, [savedInside.audioUrl]);
+
+      await downloads.setSaveToStorageDevice(true);
+      expect((await SharedPreferences.getInstance()).getBool(pref), isTrue);
+      final inFlight = downloads.downloadSong(outside);
+      await transferStarted.future.timeout(const Duration(seconds: 5));
+      // User preference is captured at start, even if changed during transfer.
+      await downloads.setSaveToStorageDevice(false);
+      releaseTransfer.complete();
+      expect(await inFlight, isTrue);
+      expect(published, hasLength(1));
+      expect(downloads.resolveLocalPath(outside), publicUri);
+      expect(await File(published.single).exists(), isFalse);
+      expect(await File(savedInside.audioUrl).exists(), isTrue);
+
+      expect(await downloads.downloadSong(later), isTrue);
+      expect(dirs, [true, false, true]);
+      expect(published, hasLength(1));
+      expect(downloads.resolveLocalPath(later), startsWith(private.path));
+      expect((await SharedPreferences.getInstance()).getBool(pref), isFalse);
+      expect(deleted, isEmpty);
+
+      // Even reopening with export enabled does not migrate earlier private files.
+      await downloads.setSaveToStorageDevice(true);
+      final reopened = DownloadService.forTesting();
+      await reopened.ready;
+      expect(reopened.saveToStorageDevice, isTrue);
+      expect(reopened.resolveLocalPath(inside), savedInside.audioUrl);
+      expect(reopened.resolveLocalPath(outside), publicUri);
+      expect(reopened.resolveLocalPath(later), downloads.resolveLocalPath(later));
+      await Future<void>.delayed(Duration.zero);
+      expect(published, hasLength(1));
+      expect(deleted, isEmpty);
+      await reopened.setSaveToStorageDevice(false);
+      final finalReload = DownloadService.forTesting();
+      await finalReload.ready;
+      expect(finalReload.saveToStorageDevice, isFalse);
+      expect(finalReload.downloads, hasLength(3));
+      expect(await File(savedInside.audioUrl).readAsBytes(), bytes);
+      await finalReload.removeDownload(inside);
+      expect(await File(savedInside.audioUrl).exists(), isFalse);
+      expect(deleted, [[privateCover]]);
+      expect(finalReload.resolveLocalPath(outside), publicUri);
+      expect(finalReload.isDownloaded(later), isTrue);
+    }, () => MockClient((request) async {
+      if (request.url == Uri.parse(outside.audioUrl)) {
+        if (!transferStarted.isCompleted) transferStarted.complete();
+        await releaseTransfer.future;
+      }
+      return http.Response.bytes(bytes, 200, headers: {
+        'content-type': 'audio/wav',
+        'content-length': '${bytes.length}',
+      });
+    }));
+  });
+
+  test('Storage choice does not wait for the offline library scan', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const prior = Song(id: 'older-export', title: 'Previously saved',
+      artist: 'Fixture', album: '', duration: Duration.zero, imageUrl: '',
+      audioUrl: 'content://media/external/downloads/99',
+      localCoverUri: 'file:///data/user/0/com.soulstream.app/files/download_covers/00000000-0000-0000-0000-000000000099.jpg');
+    SharedPreferences.setMockInitialValues({
+      'downloaded_songs_v1': jsonEncode([prior.toJson()]),
+    });
+    final entered = Completer<void>();
+    final release = Completer<bool>();
+    final methods = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.soulstream.app/local_audio'),
+      (call) async {
+        methods.add(call.method);
+        if (call.method == 'sharedDownloadExists') {
+          entered.complete();
+          return release.future;
+        }
+        return null;
+      },
+    );
+    final downloads = DownloadService.forTesting();
+    await entered.future.timeout(const Duration(seconds: 5));
+    expect(downloads.saveToStorageDevice, isFalse);
+    // The existing audio URI is still being checked; the storage switch is
+    // usable independently and publishes neither old nor partially loaded data.
+    await downloads.setSaveToStorageDevice(true).timeout(const Duration(seconds: 5));
+    expect(downloads.saveToStorageDevice, isTrue);
+    expect((await SharedPreferences.getInstance())
+        .getBool('download_save_to_storage_device_v1'), isTrue);
+    release.complete(true);
+    await downloads.ready;
+    expect(downloads.saveToStorageDevice, isTrue);
+    expect(downloads.resolveLocalPath(prior), prior.audioUrl);
+    expect(methods, isNot(contains('publishDownload')));
   });
 
   test('Unknown transfer size never claims a percentage until save succeeds', () async {

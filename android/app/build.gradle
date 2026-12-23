@@ -7,6 +7,19 @@ plugins {
 def releaseKeystorePath = System.getenv("SOULSTREAM_ANDROID_KEYSTORE_PATH")
 def isPreview = System.getenv("SOULSTREAM_PREVIEW") == "true"
 def sharedLinkPath = isPreview ? "/SoulStream/test-song/" : "/SoulStream/song/"
+// A single host per binary preserves Android <=11 domain verification.
+// The new host must be an explicit, verified deployment choice, not a guess.
+def sharedLinkHost = System.getenv("SOULSTREAM_TRACK_LINKS_HOST") ?: "sunny121-099.github.io"
+if (!(sharedLinkHost in ["sunny121-099.github.io", "craftedbysunny.github.io"])) {
+    throw new GradleException("Unexpected SoulStream track links host")
+}
+def shareHostDefine = (project.findProperty("dart-defines") ?: "").toString().split(",")
+    .findAll { it }.collect { new String(it.decodeBase64(), "UTF-8") }
+    .find { it.startsWith("SOULSTREAM_TRACK_LINKS_HOST=") }
+if ((shareHostDefine != null && shareHostDefine != "SOULSTREAM_TRACK_LINKS_HOST=" + sharedLinkHost) ||
+    (sharedLinkHost != "sunny121-099.github.io" && shareHostDefine == null)) {
+    throw new GradleException("Dart and Android SoulStream track links hosts must match")
+}
 def isAnalyticsPreview = System.getenv("SOULSTREAM_ANALYTICS_PREVIEW") == "true"
 def isSoulmateTest = System.getenv("SOULSTREAM_SOULMATE_TEST") == "true"
 def isPrivateTestBuild = System.getenv("SOULSTREAM_PRIVATE_TEST_BUILD") == "true"
@@ -43,6 +56,7 @@ android {
         applicationId = "com.soulstream.app"
         manifestPlaceholders["soulstreamLabel"] = "SoulStream"
         manifestPlaceholders["soulstreamSharePath"] = sharedLinkPath
+        manifestPlaceholders["soulstreamShareHost"] = sharedLinkHost
         buildConfigField "String", "SHARED_LINK_PATH", "\"${sharedLinkPath}\""
         minSdkVersion = (isAnalyticsPreview || isSoulmateTest) ? Math.max(flutter.minSdkVersion, 24) : flutter.minSdkVersion
         targetSdk = 35

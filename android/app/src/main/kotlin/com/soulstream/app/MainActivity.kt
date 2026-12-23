@@ -86,7 +86,8 @@ class MainActivity : AudioServiceActivity() {
         if (!uri.isHierarchical || uri.userInfo != null || uri.fragment != null) return
         val native = uri.scheme == "soulstream" && uri.host == "song" &&
             uri.port == -1 && (uri.path.isNullOrEmpty() || uri.path == "/")
-        val web = uri.scheme == "https" && uri.host == "sunny121-099.github.io" &&
+        val web = uri.scheme == "https" &&
+            (uri.host == "sunny121-099.github.io" || uri.host == "craftedbysunny.github.io") &&
             (uri.port == -1 || uri.port == 443) && uri.encodedPath == BuildConfig.SHARED_LINK_PATH
         if (!native && !web) return
         val ids = uri.getQueryParameters("v")
@@ -570,7 +571,10 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "getPlaybackCacheDir" -> result.success(File(cacheDir, "playback").absolutePath)
                     "getDownloadsDir" -> {
-                        val base = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+                        // App-only new downloads must stay outside the shared
+                        // media index, even on Android versions before scoped storage.
+                        val base = if (call.argument<Boolean>("appOnly") != false) filesDir
+                            else getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
                         val dir = File(base, "SoulStreamDownloads")
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)

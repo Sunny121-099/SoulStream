@@ -16,8 +16,8 @@ void main() {
     final text = SongShareLink.shareText(song);
     const path = preview ? '/SoulStream/test-song/' : '/SoulStream/song/';
     const otherPath = preview ? '/SoulStream/song/' : '/SoulStream/test-song/';
-    expect(text.contains('https://sunny121-099.github.io$path?v=12345678901'), enabled);
-    expect(text.contains('https://sunny121-099.github.io$otherPath?v='), isFalse);
+    expect(text.contains('https://${SongShareLink.host}$path?v=12345678901'), enabled);
+    expect(text.contains('https://${SongShareLink.host}$otherPath?v='), isFalse);
     expect(text.contains('https://music.youtube.com/watch?v='), !enabled);
   });
 
@@ -43,6 +43,15 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     expect(accepted, '12345678901');
+    accepted = null;
+    await tester.tap(find.text('Open dialog'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),
+      'https://craftedbysunny.github.io/SoulStream/song/?v=12345678901');
+    expect(accepted,isNull);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(accepted,'12345678901');
   });
 
   testWidgets('opening shared song never starts playback until explicit tap',

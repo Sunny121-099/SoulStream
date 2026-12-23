@@ -184,7 +184,7 @@ class SongTile extends StatelessWidget {
                 title: const Text('Share'),
                 onTap: () async {
                   Navigator.pop(sheetContext);
-                  final text = SongShareLink.shareText(song);
+                  final text = await SongShareLink.shareTextForDelivery(song);
                   try {
                     await const MethodChannel('com.soulstream.app/local_audio')
                         .invokeMethod<void>('shareTrack', {'text': text});

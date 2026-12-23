@@ -413,6 +413,7 @@ void main() {
       required String subpageTitle,
       required String switchTitle,
       String? expectedPrefKey,
+      bool? expectedInitialValue,
     }) async {
       registerPlatformMocks();
       SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -446,6 +447,7 @@ void main() {
       );
       final beforeTile = tester.widget<SwitchListTile>(tileFinder);
       final initialValue = beforeTile.value;
+      if (expectedInitialValue != null) expect(initialValue, expectedInitialValue);
 
       final prefsBefore = await SharedPreferences.getInstance();
       final snapshotBefore = <String, Object?>{
@@ -496,6 +498,16 @@ void main() {
         tester,
         subpageTitle: 'Downloads',
         switchTitle: 'Download over Wi-Fi only',
+      );
+    });
+
+    testWidgets('Save to your storage device defaults off and persists', (tester) async {
+      await verifySubpageSwitch(
+        tester,
+        subpageTitle: 'Downloads',
+        switchTitle: 'Save to your storage device',
+        expectedPrefKey: 'download_save_to_storage_device_v1',
+        expectedInitialValue: false,
       );
     });
 

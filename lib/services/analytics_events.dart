@@ -57,6 +57,24 @@ const _knownModels = <String, AnalyticsDeviceBrand>{
   'SM-A326W': AnalyticsDeviceBrand.samsung,
   'SM-A525F': AnalyticsDeviceBrand.samsung,
   'SM-A526B': AnalyticsDeviceBrand.samsung,
+  'SM-S911B': AnalyticsDeviceBrand.samsung,
+  'SM-S911U': AnalyticsDeviceBrand.samsung,
+  'SM-S911U1': AnalyticsDeviceBrand.samsung,
+  'SM-S911W': AnalyticsDeviceBrand.samsung,
+  'SM-S911N': AnalyticsDeviceBrand.samsung,
+  'SM-S9110': AnalyticsDeviceBrand.samsung,
+  'SM-S916B': AnalyticsDeviceBrand.samsung,
+  'SM-S916U': AnalyticsDeviceBrand.samsung,
+  'SM-S916U1': AnalyticsDeviceBrand.samsung,
+  'SM-S916W': AnalyticsDeviceBrand.samsung,
+  'SM-S916N': AnalyticsDeviceBrand.samsung,
+  'SM-S9160': AnalyticsDeviceBrand.samsung,
+  'SM-S918B': AnalyticsDeviceBrand.samsung,
+  'SM-S918U': AnalyticsDeviceBrand.samsung,
+  'SM-S918U1': AnalyticsDeviceBrand.samsung,
+  'SM-S918W': AnalyticsDeviceBrand.samsung,
+  'SM-S918N': AnalyticsDeviceBrand.samsung,
+  'SM-S9180': AnalyticsDeviceBrand.samsung,
   'PIXEL 6': AnalyticsDeviceBrand.google,
   'PIXEL 6A': AnalyticsDeviceBrand.google,
   'PIXEL 7': AnalyticsDeviceBrand.google,
@@ -69,6 +87,27 @@ const _knownModels = <String, AnalyticsDeviceBrand>{
 class AnalyticsDeviceInfo {
   final AnalyticsDeviceBrand brand;
   final String model;
+  /// A readable, bounded family label derived only from an allowlisted model.
+  String get modelFamily => switch (model) {
+    'SM-A325F' || 'SM-A325M' || 'SM-A325N' => 'Galaxy A32',
+    'SM-A326B' || 'SM-A326U' || 'SM-A326U1' || 'SM-A326W' => 'Galaxy A32 5G',
+    'SM-A525F' => 'Galaxy A52',
+    'SM-A526B' => 'Galaxy A52 5G',
+    'SM-S911B' || 'SM-S911U' || 'SM-S911U1' || 'SM-S911W' ||
+        'SM-S911N' || 'SM-S9110' => 'Galaxy S23',
+    'SM-S916B' || 'SM-S916U' || 'SM-S916U1' || 'SM-S916W' ||
+        'SM-S916N' || 'SM-S9160' => 'Galaxy S23+',
+    'SM-S918B' || 'SM-S918U' || 'SM-S918U1' || 'SM-S918W' ||
+        'SM-S918N' || 'SM-S9180' => 'Galaxy S23 Ultra',
+    'PIXEL 6' => 'Pixel 6',
+    'PIXEL 6A' => 'Pixel 6a',
+    'PIXEL 7' => 'Pixel 7',
+    'PIXEL 7A' => 'Pixel 7a',
+    'PIXEL 8' => 'Pixel 8',
+    'PIXEL 8A' => 'Pixel 8a',
+    'PIXEL 9' => 'Pixel 9',
+    _ => 'other',
+  };
   final int? androidSdk;
   final String appVersion;
 
@@ -97,6 +136,7 @@ class AnalyticsDeviceInfo {
   Map<String, Object> get _fields => {
     'brand': brand.name,
     'model': model,
+    'model_family': modelFamily,
     if (androidSdk != null) 'android_sdk': androidSdk!,
     'app_version': appVersion,
   };
@@ -133,6 +173,16 @@ class AnalyticsEvents {
   final _recommendationCounts = <AnalyticsRecommendationAction, int>{};
   final _appErrorCounts = <AnalyticsErrorKind, int>{};
   bool _sessionActive = false;
+  AnalyticsDeviceInfo? _sessionDevice;
+
+  /// Called only after the consented native profile arrives for this session.
+  /// Keep it separate from the short-lived frame sample; never persist it.
+  void setSessionDevice(AnalyticsDeviceInfo device) {
+    if (_enabled && _sessionActive) _sessionDevice = device;
+  }
+
+  Map<String, Object> get _diagnosticDeviceFields =>
+      _sessionDevice?._fields ?? const {};
   bool _firstOpenSeen = false;
   int _generation = 0;
   int _queued = 0;
@@ -153,6 +203,7 @@ class AnalyticsEvents {
     _recommendationCounts.clear();
     _appErrorCounts.clear();
     _sessionActive = false;
+    _sessionDevice = null;
     _firstOpenSeen = false;
     _queued = 0;
   }
@@ -184,6 +235,7 @@ class AnalyticsEvents {
   void sessionStart({required bool firstConsentedOpen, required int daysSinceFirstConsentedOpen}) {
     if (!_enabled || _sessionActive) return;
     _sessionActive = true;
+    _sessionDevice = null;
     if (firstConsentedOpen && !_firstOpenSeen) {
       _firstOpenSeen = true;
       _record('first_consented_open', const {});
@@ -197,6 +249,7 @@ class AnalyticsEvents {
     _record('session_end', {'duration_bucket': _sessionBucket(elapsed)});
     flushRecommendationSummary();
     _flushAppErrors();
+    _sessionDevice = null;
   }
 
   /// No device serial or raw frame timings.
@@ -241,6 +294,7 @@ class AnalyticsEvents {
       return;
     }
     final fields = <String, Object>{
+      ..._diagnosticDeviceFields,
       for (final kind in AnalyticsErrorKind.values)
         kind.name: _countBucket(_appErrorCounts[kind] ?? 0),
     };
@@ -252,12 +306,14 @@ class AnalyticsEvents {
     _record('feature_activity', {
       'feature': feature.name,
       'action': action.name,
+      if (action == AnalyticsAction.error) ..._diagnosticDeviceFields,
       if (action == AnalyticsAction.error && failure != null) 'failure': failure.name,
     });
   }
 
   void operation(AnalyticsOperation operation, Duration elapsed, {required bool success, AnalyticsFailure? failure}) {
     _record('operation_timing', {
+      ..._diagnosticDeviceFields,
       'operation': operation.name,
       'latency_bucket': _latencyBucket(elapsed),
       'outcome': success ? 'success' : 'error',
@@ -271,6 +327,7 @@ class AnalyticsEvents {
 
   void bufferEpisode(Duration elapsed, {required bool recovered}) {
     _record('buffer_episode', {
+      ..._diagnosticDeviceFields,
       'duration_bucket': _latencyBucket(elapsed),
       'outcome': recovered ? 'recovered' : 'interrupted',
     });
@@ -300,7 +357,7 @@ class AnalyticsEvents {
 
   /// Fatal/nonfatal and coarse reason only. Never pass stack traces or logs.
   void crash({required bool fatal, AnalyticsFailure failure = AnalyticsFailure.unknown}) {
-    _record('crash_summary', {'fatal': fatal ? 'yes' : 'no', 'failure': failure.name});
+    _record('crash_summary', {..._diagnosticDeviceFields, 'fatal': fatal ? 'yes' : 'no', 'failure': failure.name});
   }
 
   static String _countBucket(int count) => count <= 0 ? '0'

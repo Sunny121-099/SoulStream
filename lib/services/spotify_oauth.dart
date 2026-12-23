@@ -10,7 +10,10 @@ typedef SpotifyProfile = ({String name, List<String> artists});
 
 /// The session-only public display name is never sent or saved as analytics.
 final spotifyListenerName = ValueNotifier<String>('you');
+// Web sign-in is session-only; this also distinguishes generic profile labels.
+final spotifySessionConnected = ValueNotifier<bool>(false);
 void updateSpotifyListenerName(SpotifyProfile? profile) {
+  spotifySessionConnected.value = profile != null;
   spotifyListenerName.value = YouTubeMusicAuth.safeFirstName(profile?.name ?? '') ?? 'you';
 }
 

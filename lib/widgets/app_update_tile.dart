@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'glass_overlays.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../services/app_logo_service.dart';
 import '../services/app_update.dart';
 
 class AppUpdateTile extends StatelessWidget {
@@ -21,7 +23,8 @@ class AppUpdateTile extends StatelessWidget {
       !const bool.fromEnvironment('SOULSTREAM_PREVIEW') &&
       defaultTargetPlatform == TargetPlatform.android;
 
-  static bool _dialogOpen = false;
+  static Object? _dialogToken;
+  static bool get _dialogOpen => _dialogToken != null;
   static bool _checking = false;
   static AppUpdate? _pending;
   static bool get hasPendingPrompt => _pending != null && !_checking;
@@ -73,17 +76,28 @@ class AppUpdateTile extends StatelessWidget {
         AppUpdate.checkRelease,
   }) async {
     if (_dialogOpen) return;
-    _dialogOpen = true;
+    final token = Object();
+    _dialogToken = token;
+    void releaseDialog() {
+      // A navigator can dispose its dialog without resolving showDialog's
+      // Future (for example when the containing route tree is replaced).
+      // Only the owner of this guard may clear it.
+      if (identical(_dialogToken, token)) _dialogToken = null;
+    }
     try {
       await showDialog<void>(
         context: context,
+        animationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
         builder: (_) => _AppUpdateDialog(
           initialUpdate: update,
           checkRelease: checkRelease,
+          onDisposed: releaseDialog,
         ),
       );
     } finally {
-      _dialogOpen = false;
+      releaseDialog();
     }
   }
 
@@ -101,9 +115,11 @@ class _AppUpdateDialog extends StatefulWidget {
   const _AppUpdateDialog({
     this.initialUpdate,
     required this.checkRelease,
+    required this.onDisposed,
   });
   final AppUpdate? initialUpdate;
   final Future<AppReleaseCheck> Function(String) checkRelease;
+  final VoidCallback onDisposed;
 
   @override
   State<_AppUpdateDialog> createState() => _AppUpdateDialogState();
@@ -223,9 +239,21 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     }
   }
 
+  Future<void> _openReleaseNotes(Uri page) async {
+    try {
+      if (await launchUrl(page, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // A missing browser must not block updating or closing the dialog.
+    }
+    if (mounted) {
+      setState(() => _error = 'Couldn’t open the release notes.');
+    }
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
+    widget.onDisposed();
     super.dispose();
   }
 
@@ -234,12 +262,53 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     final downloading = _state == 'downloading';
     final showAction = !_checking && _update != null;
     final version = _update?.version;
+    final update = showAction ? _update : null;
+    final title = update == null
+        ? const Text('App updates')
+        : _UpdateHeader(version: update.version);
+    final media = MediaQuery.of(context);
+    // On short displays or large accessibility text, do not reserve a tall
+    // non-scrollable title above the fixed actions. Include it in the body
+    // scroll region instead, so all text is readable and actions stay pinned.
+    final scrollTitle = media.size.height - media.viewInsets.vertical -
+            media.padding.vertical < 560 ||
+        media.textScaler.scale(16) > 20;
     return SoulGlassAlertDialog(
-      title: Text(version == null ? 'App updates' : 'Update available'),
+      title: scrollTitle ? null : title,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (scrollTitle) ...[
+            Semantics(
+              header: true,
+              child: DefaultTextStyle(
+                style: Theme.of(context).textTheme.titleLarge!.copyWith(color: Colors.white),
+                child: title,
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (update != null) ...[
+            _UpdateKindBadge(kind: update.releaseKind),
+            if (update.releaseSummary case final summary?) ...[
+              const SizedBox(height: 10),
+              const Text('Why update?',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 3),
+              Text(summary,
+                  key: const ValueKey('app-update-summary'),
+                  style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white)),
+            ],
+            if (!downloading && !_readyToInstall) ...[
+              const SizedBox(height: 14),
+              const _UpdatePoster(),
+            ],
+            const SizedBox(height: 14),
+          ],
           Text('Installed version: ${_installed ?? 'Unavailable'}'),
           const SizedBox(height: 4),
           Text('GitHub Latest: ${_latestVersion ??
@@ -263,12 +332,20 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             const SizedBox(height: 14),
             LinearProgressIndicator(value: downloading ? _progress : null),
           ],
+          if (update != null) ...[
+            const SizedBox(height: 16),
+            _UpdateNotesCard(
+              notes: update.releaseNotes,
+              releasePage: update.releasePage,
+              onOpenReleaseNotes: _openReleaseNotes,
+            ),
+          ],
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(widget.initialUpdate == null ? 'Close' : 'Later'),
+          child: Text(update == null && widget.initialUpdate == null ? 'Close' : 'Later'),
         ),
         if (_checkError != null && !_checking && !downloading)
           TextButton(
@@ -276,11 +353,165 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             child: const Text('Check again'),
           ),
         if (showAction && !downloading)
-          FilledButton(
+          FilledButton.icon(
             onPressed: _working ? null : _action,
-            child: Text(_readyToInstall ? 'Install update' : 'Download APK'),
+            icon: Icon(_readyToInstall
+                ? Icons.install_mobile_rounded
+                : Icons.system_update_alt_rounded),
+            label: Text(_readyToInstall ? 'Install update' : 'Update Now'),
           ),
       ],
     );
   }
+}
+
+class _UpdateHeader extends StatelessWidget {
+  const _UpdateHeader({required this.version});
+  final String version;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          SoulStreamLogoIcon(
+            option: AppLogoService.options.first,
+            size: 44,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Update available',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                Text('SoulStream $version',
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                          color: Colors.white70,
+                        )),
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+class _UpdateKindBadge extends StatelessWidget {
+  const _UpdateKindBadge({required this.kind});
+  final AppReleaseKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, icon) = switch (kind) {
+      AppReleaseKind.important =>
+        ('Important update', const Color(0xFFFF9B92), Icons.info_outline_rounded),
+      AppReleaseKind.feature =>
+        ('Feature update', const Color(0xFF83E4AD), Icons.auto_awesome_rounded),
+      AppReleaseKind.recommended =>
+        ('Recommended update', const Color(0xFFFFD397), Icons.star_outline_rounded),
+    };
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: DecoratedBox(
+        key: ValueKey('app-update-kind-${kind.name}'),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: .50)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: 17),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(label,
+                    style: TextStyle(
+                        color: color, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bundled promotional image, never a remote image from arbitrary notes.
+class _UpdatePoster extends StatelessWidget {
+  const _UpdatePoster();
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 300),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Image.asset(
+                'assets/update/soulstream-pearl-white.webp',
+                key: const ValueKey('app-update-pearl-poster'),
+                semanticLabel: 'SoulStream promotional artwork',
+                fit: BoxFit.contain,
+                cacheWidth: 960,
+                errorBuilder: (_, __, ___) => ColoredBox(
+                  color: const Color(0xFF24262D),
+                  child: Center(
+                    child: SoulStreamLogoIcon(
+                      option: AppLogoService.options.first,
+                      size: 56,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class _UpdateNotesCard extends StatelessWidget {
+  const _UpdateNotesCard({
+    required this.notes,
+    required this.releasePage,
+    required this.onOpenReleaseNotes,
+  });
+  final String? notes;
+  final Uri? releasePage;
+  final Future<void> Function(Uri) onOpenReleaseNotes;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: .055),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: .10)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("What's new",
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, color: Colors.white)),
+            const SizedBox(height: 7),
+            if (notes != null && notes!.isNotEmpty)
+              Text(notes!,
+                  key: const ValueKey('app-update-release-notes'),
+                  style: const TextStyle(height: 1.45))
+            else ...[
+              const Text('Release notes are unavailable in this check.'),
+              if (releasePage case final page?)
+                TextButton.icon(
+                  onPressed: () => unawaited(onOpenReleaseNotes(page)),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('View release notes'),
+                ),
+            ],
+          ],
+        ),
+      );
 }

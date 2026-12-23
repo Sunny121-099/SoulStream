@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../services/player_manager.dart';
 import '../services/soulmate_firebase_transport.dart';
 import '../services/soulmate_room_controller.dart';
-import '../services/youtube_music_auth.dart';
 import '../services/soulmate_session.dart';
 import '../services/soulmate_name_preferences.dart';
 import '../widgets/soulstream_logo.dart';
@@ -29,11 +28,7 @@ class _SoulmateScreenState extends State<SoulmateScreen> {
   String get status=>controller.status;
 
   Future<({String name,int capacity})?> _chooseName({required bool hosting}) async {
-    final auth=YouTubeMusicAuth();
-    try { await auth.ensureLoaded(); } catch (_) {}
-    if(!mounted) return null;
-    return showSoulmateNameSheet(context, hosting:hosting, signedIn:auth.isSignedIn,
-      accountName: auth.isSignedIn && auth.listenerName != 'you' ? auth.listenerName : '');
+    return showSoulmateNameSheet(context, hosting: hosting);
   }
 
   Future<void> _createRoom() async {
@@ -323,15 +318,16 @@ class _SoulmateCodeSheetState extends State<SoulmateCodeSheet> {
 
 /// Resolve a local suggestion and persist only a user-confirmed edit.
 Future<({String name,int capacity})?> showSoulmateNameSheet(BuildContext context,
-    {required bool hosting, required bool signedIn, String accountName = ''}) async {
-  final initial = await SoulmateNamePreferences.initial(signedIn:signedIn,accountName:accountName);
+    {required bool hosting}) async {
+  final resolution = await SoulmateNamePreferences.current();
+  final initial = resolution.name;
   if (!context.mounted) return null;
   final chosen = await showModalBottomSheet<({String name,int capacity})>(
     context:context,isScrollControlled:true,
     builder:(_)=>SoulmateParticipantSheet(hosting:hosting,initialName:initial),
   );
   if (chosen != null) {
-    await SoulmateNamePreferences.rememberEdit(signedIn:signedIn,
+    await SoulmateNamePreferences.rememberEdit(signedIn:resolution.signedIn,
       initialName:initial,chosenName:chosen.name);
   }
   return chosen;

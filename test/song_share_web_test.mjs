@@ -25,3 +25,11 @@ test('labels bounded and cannot change playback identity or URL', () => {
   assert.ok(!result.androidIntent.includes('script'));
   assert.ok(script.includes('textContent = song.title'));
 });
+
+test('exact migrated host chooses canonical new download action and same native scheme', () => {
+  const next = sharedSongLinks('?v=12345678901','craftedbysunny.github.io');
+  assert.equal(next.download,'https://github.com/craftedbysunny/SoulStream/releases/latest');
+  assert.match(next.androidIntent,/package=com\.soulstream\.app;S\.browser_fallback_url=https%3A%2F%2Fgithub\.com%2Fcraftedbysunny%2FSoulStream%2Freleases%2Flatest;end;$/);
+  assert.equal(sharedSongLinks('?v=12345678901','craftedbysunny.github.io.evil.test').download,
+    'https://github.com/Sunny121-099/SoulStream/releases/latest');
+});

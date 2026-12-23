@@ -61,6 +61,35 @@ void main() {
     await adapter.stop();
   });
 
+  test('Report name preference alone never connects or logs to analytics', () async {
+    SharedPreferences.setMockInitialValues({});
+    final consent = AnalyticsConsent();
+    await consent.ready;
+    final backend = FakeBackend();
+    var connectCalls = 0;
+    AnalyticsEventSink installed = const NoopAnalyticsEventSink();
+    final adapter = FirebaseAnalyticsAdapter(
+      consent: consent,
+      connect: () async {
+        connectCalls++;
+        return backend;
+      },
+      installSink: (sink) => installed = sink,
+    );
+    adapter.start();
+    await consent.setReportNameDecision(true);
+    await adapter.settleForTesting();
+    expect(consent.reportNameEnabled, true);
+    expect(consent.enabled, false);
+    expect(connectCalls, 0);
+    expect(backend.calls, isEmpty);
+    expect(installed, isA<NoopAnalyticsEventSink>());
+    await consent.setReportNameDecision(false);
+    await adapter.settleForTesting();
+    expect(connectCalls, 0);
+    await adapter.stop();
+  });
+
   test('Revocation during initialization cannot enable measurement', () async {
     SharedPreferences.setMockInitialValues({});
     final consent = AnalyticsConsent();
