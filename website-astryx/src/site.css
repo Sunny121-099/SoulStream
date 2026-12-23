@@ -66,5 +66,43 @@
 @media(max-width:760px){.preview-heading{display:block;margin-bottom:23px}.preview-grid{gap:10px}.preview-card figcaption{padding:12px}.preview-frame{padding:13px 6px}}
 @media(max-width:660px){.preview-showcase{padding-block:30px 28px}.preview-grid{grid-template-columns:1fr;gap:13px}.preview-card figure{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.96fr);align-items:center}.preview-frame{padding:13px 10px;align-self:stretch}.preview-frame .app-screen{width:min(100%,140px);border-radius:11px}.preview-card figcaption{padding:12px}.preview-card figcaption p{font-size:.9rem}.preview-card{border-radius:16px}}
 
-/* Campaign imagery uses the approved originals, without cropping. */
-.brand-poster{margin:0;min-width:0}.brand-poster img{width:100%;height:auto;display:block;object-fit:contain;border-radius:16px;box-shadow:0 12px 34px #17242318}.brand-poster figcaption{font-size:.8rem;color:var(--muted);margin-top:12px;letter-spacing:.02em}.brand-poster-hero{align-self:center}.discovery-poster{margin-top:42px}.discovery-poster .brand-poster{max-width:960px;margin-inline:auto}.showcase-poster-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr);gap:36px;align-items:center;margin:30px 0 48px}.showcase-poster-grid>.screen{max-width:340px;justify-self:center;width:100%}@media(max-width:680px){.showcase-poster-grid{grid-template-columns:1fr;gap:24px;margin-block:24px 36px}.discovery-poster{margin-top:28px}.brand-poster img{border-radius:10px}.brand-poster-hero{max-width:100%}.showcase-poster-grid>.screen{max-width:300px}}
+/* Approved landscape campaign imagery: uncropped, full-width, separate from the editorial hero. */
+.brand-poster{margin:0;min-width:0}
+.brand-poster img{width:100%;height:auto;display:block;object-fit:contain;border-radius:14px}
+.brand-poster figcaption{font-size:.8rem;color:var(--muted);margin-top:12px;letter-spacing:.02em}
+.campaign-feature{margin-block:0 24px;border:1px solid #d9d9d1;border-radius:24px;background:#f0eee7;padding:clamp(12px,2vw,24px)}
+.campaign-feature .brand-poster{max-width:1050px;margin-inline:auto}
+.campaign-feature .brand-poster img{box-shadow:0 8px 26px #17242313}
+.discovery-poster{margin-top:36px}
+.discovery-poster .brand-poster,.showcase-poster-wide .brand-poster{width:100%;margin-inline:auto}
+.discovery-poster .brand-poster img,.showcase-poster-wide .brand-poster img{border:1px solid var(--line);box-shadow:0 8px 26px #17242313}
+.showcase-poster-wide{margin:27px 0 30px}
+/* The four-phone artwork is the single lower visual. Text below adds context without duplicating photos. */
+.showcase-notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,3vw,36px)}
+.showcase-notes article{border-top:1px solid var(--line);padding-top:14px}
+.showcase-notes p,.discovery-note{color:var(--muted);line-height:1.5;margin-top:8px;font-size:.98rem}
+.campaign-feature{margin-block:32px 16px}
+@media(max-width:680px){.campaign-feature{margin-block:22px 12px;border-radius:16px}.discovery-poster{margin-top:24px}.brand-poster img{border-radius:9px}.showcase-poster-wide{margin:22px 0 22px}.showcase-notes{gap:14px}.showcase-notes p{font-size:.9rem}}
+@media(max-width:340px){.showcase-notes{grid-template-columns:1fr}}
+/* Small tactile feedback on actual links and controls. No pointer tracking. */
+.poster-link{display:block;border-radius:14px;touch-action:manipulation}
+.screen-link{touch-action:manipulation}
+.download-link,.poster-link,.screen-link,.navigation nav a,.faq-list summary{transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease; -webkit-tap-highlight-color:#b839292a}
+.poster-link:focus-visible,.screen-link:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.screen-link:focus-visible{outline-offset:3px}
+.poster-link:active,.screen-link:active,.download-link:active{transform:scale(.985)}
+.navigation nav a:active,.faq-list summary:active{background:#b8392915}
+@media(hover:hover) and (pointer:fine){
+  .poster-link:hover,.screen-link:hover{box-shadow:0 8px 24px #17242320}
+  .download-link:hover{transform:translateY(-1px);box-shadow:0 5px 16px #b839292a}
+}
+@media(prefers-reduced-motion:reduce){
+  .download-link,.poster-link,.screen-link,.navigation nav a,.faq-list summary{transition:none!important}
+  .poster-link:active,.screen-link:active,.download-link:active,.download-link:hover{transform:none}
+}
+
+/* Static, soft ambient colour: no expensive filter, animation or pointer tracking. */
+#main{position:relative;isolation:isolate}
+#main::before{content:'';position:absolute;inset:0 0 auto;height:min(1050px,120vh);z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 83% 18%,#b8d4c64d 0,transparent 48%),radial-gradient(ellipse at 16% 27%,#e9bfb044 0,transparent 45%),radial-gradient(ellipse at 60% 78%,#e5cb9530 0,transparent 58%)}
+.preview-showcase{position:relative;isolation:isolate}
+.preview-showcase::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 8% 25%,#d8c4db25 0,transparent 50%),radial-gradient(ellipse at 90% 66%,#bed8c82b 0,transparent 55%)}

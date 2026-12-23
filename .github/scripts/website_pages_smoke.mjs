@@ -17,6 +17,8 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'horizontal overflow');
     assert.ok(await page.locator('[data-astryx-theme]').count()>0,'actual Astryx theme');
     const hero=page.locator('.hero .hero-download');
+    assert.match(await page.locator('#main').evaluate(e=>getComputedStyle(e,'::before').backgroundImage),/radial-gradient/);
+    assert.equal(await page.locator('#main').evaluate(e=>getComputedStyle(e,'::before').pointerEvents),'none');
     for (const cta of await page.locator('.download-link').all()) assert.match(await cta.getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
     const sticky=page.locator('.download-link.small');
     assert.ok(await hero.isVisible());
@@ -35,10 +37,26 @@ try {
     assert.ok(await sticky.isVisible());
     assert.match(await sticky.getAttribute('href'),/releases\/latest\/download\/app-release\.apk$/);
     assert.match(await sticky.innerText(),/Android/);
-    assert.equal(await page.locator('.app-screen').count(),5);
-    assert.equal(await page.locator('.preview-card').count(),3);
+    assert.equal(await page.locator('.app-screen').count(),2,'unique focused Home and Now Playing screenshots');
+    assert.equal(await page.locator('.preview-card').count(),0,'no repeated standalone photos');
+    assert.deepEqual(await page.locator('.showcase-notes h3').allTextContents(),['Lyrics','SoulMate']);
+    assert.equal(await page.locator('.hero .brand-poster').count(),0,'keep white campaign outside hero');
+    assert.equal(await page.locator('.campaign-feature .brand-poster').count(),1);
+    assert.equal(await page.locator('.showcase-poster-wide .brand-poster').count(),1);
+    const notes=await page.locator('.showcase-notes').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(/ +/).length);
+    assert.equal(notes,width>340?2:1,'responsive supporting captions');
+    const landscape=await page.locator('.showcase-poster-wide .brand-poster img').boundingBox();
+    const wrapper=await page.locator('.preview-showcase').boundingBox();
+    assert.ok(landscape.width>=wrapper.width*.95,'four-phone poster must occupy full gallery width');
     assert.match(await page.locator('.preview-heading').innerText(),/development preview.*latest Android release/i);
     assert.equal(await page.locator('.brand-poster img').count(),3);
+    for(const link of await page.locator('.poster-link,.screen-link').all()){
+      assert.match(await link.getAttribute('href'),/^\.\/(posters\/[^\/]+\.png|screens\/[^\/]+\.webp)$/);
+      assert.equal(await link.getAttribute('target'),'_blank');
+      assert.ok((await link.getAttribute('aria-label')).includes('full-size'));
+    }
+    assert.equal(await page.locator('.poster-link,.screen-link').count(),5);
+    assert.equal(await page.locator('.hero-download').first().evaluate(e=>getComputedStyle(e).transitionDuration),'0s','reduced motion disables tactile motion');
     await page.waitForFunction(()=>document.querySelector('[data-release-version]').textContent==='v1.0.325');
     for(const poster of await page.locator('.brand-poster img').all()) await poster.scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>[...document.querySelectorAll('.brand-poster img')].every(i=>i.complete&&i.naturalWidth>0));
