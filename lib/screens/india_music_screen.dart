@@ -1509,7 +1509,9 @@ class IndiaMusicScreenState extends State<IndiaMusicScreen> {
       if (!prefs.seasonalExperience) return const SizedBox.shrink();
       final kind = SeasonalExperienceClock.instance.current.shelf;
       if (kind == null) return const SizedBox.shrink();
-      final locale = Localizations.localeOf(context).languageCode;
+      // Match existing Home discovery's device-language input; MaterialApp
+      // may fall back to English for untranslated UI strings.
+      final locale = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
       bool eligible(Song song) => RecommendationFilter.isEligibleSong(song) &&
           (!AppPreferences.instance.hideVideosFromHome ||
             !PlayerManager.isLikelyMusicVideo(song));
