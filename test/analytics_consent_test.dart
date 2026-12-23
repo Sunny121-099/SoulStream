@@ -57,14 +57,13 @@ void main() {
     final allow = find.widgetWithText(OutlinedButton, 'Save choices');
     final deny = find.widgetWithText(OutlinedButton, 'Not now');
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsOneWidget);
-    expect(find.byType(CheckboxListTile), findsNWidgets(2));
-    expect(tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
-        .every((tile) => tile.value == false), true);
+    expect(find.byType(CheckboxListTile), findsNothing);
     expect(AnalyticsConsentPrompt.isPresenting, true);
     expect(allow, findsOneWidget);
     expect(deny, findsOneWidget);
     expect(tester.getSize(allow).width, tester.getSize(deny).width);
     expect(consent.enabled, false);
+    expect(consent.reportNameEnabled, false);
     await tester.pumpWidget(surface());
     await tester.pumpAndSettle();
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsOneWidget);
@@ -73,6 +72,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('does not send analytics'), findsOneWidget);
     expect(consent.enabled, false);
+    expect(consent.reportNameEnabled, false);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsOneWidget);
@@ -80,6 +80,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(consent.enabled, false);
     expect(consent.decision, false);
+    expect(consent.reportNameEnabled, false);
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsNothing);
     expect(AnalyticsConsentPrompt.isPresenting, false);
     await tester.tap(find.text('Play'));
@@ -88,6 +89,8 @@ void main() {
     final restored = AnalyticsConsent();
     await tester.runAsync(() => restored.ready);
     expect(restored.decision, false);
+    expect(restored.enabled, false);
+    expect(restored.reportNameEnabled, false);
     await tester.pumpWidget(MaterialApp(home: AnalyticsConsentPrompt(
       consent: restored, child: const Scaffold(body: Text('Home')))));
     await tester.pumpAndSettle();
@@ -95,7 +98,7 @@ void main() {
     expect(find.text('Home'), findsOneWidget);
   });
 
-  testWidgets('Allow persists, closes modal and leaves playback usable', (tester) async {
+  testWidgets('Save choices accepts and persists both, closes modal and leaves playback usable', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final consent = AnalyticsConsent();
     await consent.ready;
@@ -106,51 +109,42 @@ void main() {
           child: const Text('Play'))),
     )));
     await tester.pumpAndSettle();
+    expect(find.byType(CheckboxListTile), findsNothing);
     expect(consent.enabled, false);
-    await tester.tap(find.widgetWithText(CheckboxListTile, 'Allow optional usage & diagnostics'));
+    expect(consent.reportNameEnabled, false);
     await tester.tap(find.widgetWithText(OutlinedButton, 'Save choices'));
     await tester.pumpAndSettle();
     expect(consent.enabled, true);
+    expect(consent.reportNameEnabled, true);
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsNothing);
     await tester.tap(find.text('Play'));
     expect(playPressed, true);
     final restored = AnalyticsConsent();
     await tester.runAsync(() => restored.ready);
     expect(restored.enabled, true);
+    expect(restored.reportNameEnabled, true);
+    final prefs = await tester.runAsync(SharedPreferences.getInstance);
+    expect(prefs!.getKeys(), {
+      AnalyticsConsent.storageKey, AnalyticsConsent.reportNameStorageKey,
+    });
   });
 
   for (final analytics in [false, true]) {
     for (final reportName in [false, true]) {
-      testWidgets('Independent prompt choices: analytics=$analytics, name=$reportName', (tester) async {
+      test('Independent state persists across reload: analytics=$analytics, name=$reportName', () async {
         SharedPreferences.setMockInitialValues({});
         final consent = AnalyticsConsent();
         await consent.ready;
-        await tester.pumpWidget(MaterialApp(home: AnalyticsConsentPrompt(
-          consent: consent, child: const Scaffold(body: Text('Home')))));
-        await tester.pumpAndSettle();
-        if (analytics) {
-          await tester.tap(find.widgetWithText(CheckboxListTile, 'Allow optional usage & diagnostics'));
-          await tester.pump();
-        }
-        if (reportName) {
-          final box = find.widgetWithText(CheckboxListTile, 'Prefer display name in future private bug reports');
-          await tester.ensureVisible(box);
-          await tester.tap(box);
-          await tester.pump();
-        }
-        expect(consent.enabled, false);
-        expect(consent.reportNameEnabled, false);
-        await tester.tap(find.widgetWithText(OutlinedButton, 'Save choices'));
-        await tester.pumpAndSettle();
+        await consent.setDecision(analytics);
+        await consent.setReportNameDecision(reportName);
         expect(consent.enabled, analytics);
         expect(consent.reportNameEnabled, reportName);
-        expect(find.text('Home'), findsOneWidget);
         final restored = AnalyticsConsent();
-        await tester.runAsync(() => restored.ready);
+        await restored.ready;
         expect(restored.enabled, analytics);
         expect(restored.reportNameEnabled, reportName);
-        final prefs = await tester.runAsync(SharedPreferences.getInstance);
-        expect(prefs!.getKeys(), {
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getKeys(), {
           AnalyticsConsent.storageKey, AnalyticsConsent.reportNameStorageKey,
         });
       });
@@ -172,7 +166,7 @@ void main() {
     expect(consent.reportNameEnabled, true);
   });
 
-  testWidgets('Tap outside defaults to persisted deny and does not recur', (tester) async {
+  testWidgets('Tap outside defaults to persisted deny for both and does not recur', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final consent = AnalyticsConsent();
     await consent.ready;
@@ -184,37 +178,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(consent.enabled, false);
     expect(consent.decision, false);
+    expect(consent.reportNameEnabled, false);
     expect(find.byWidgetPredicate((w) => w is AlertDialog), findsNothing);
     final restored = AnalyticsConsent();
     await tester.runAsync(() => restored.ready);
     expect(restored.decision, false);
+    expect(restored.enabled, false);
+    expect(restored.reportNameEnabled, false);
+    await tester.pumpWidget(MaterialApp(home: AnalyticsConsentPrompt(
+      consent: restored, child: const Scaffold(body: Text('Home')))));
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is AlertDialog), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
   });
 
-  testWidgets('Settings enables explicitly and reset clears local choice', (tester) async {
+  testWidgets('Settings uses single toggle for both preferences and reset clears both', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final consent = AnalyticsConsent();
     await consent.ready;
     await tester.pumpWidget(MaterialApp(home: AnalyticsPrivacyScreen(consent: consent)));
+    expect(find.byType(SwitchListTile), findsOneWidget);
+    expect(find.text('Reset report name preference'), findsNothing);
     final analyticsSwitch = find.widgetWithText(SwitchListTile, 'Optional analytics');
-    final reportSwitch = find.widgetWithText(SwitchListTile, 'Prefer display name in future private bug reports');
+    expect(analyticsSwitch, findsOneWidget);
+    expect(find.textContaining('display name in future private bug reports'), findsOneWidget);
     expect(tester.widget<SwitchListTile>(analyticsSwitch).value, false);
-    expect(tester.widget<SwitchListTile>(reportSwitch).value, false);
+
+    // Toggling ON enables both.
     await tester.tap(analyticsSwitch);
     await tester.pumpAndSettle();
     expect(consent.enabled, true);
-    await tester.ensureVisible(reportSwitch);
-    await tester.tap(reportSwitch);
-    await tester.pumpAndSettle();
     expect(consent.reportNameEnabled, true);
+    expect(tester.widget<SwitchListTile>(analyticsSwitch).value, true);
+
+    // Toggling OFF revokes both when both were ON.
+    await tester.tap(analyticsSwitch);
+    await tester.pumpAndSettle();
+    expect(consent.enabled, false);
+    expect(consent.reportNameEnabled, false);
+    expect(tester.widget<SwitchListTile>(analyticsSwitch).value, false);
+
+    // Toggling OFF revokes both when only analytics was ON.
+    await consent.setDecision(true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(analyticsSwitch).value, true);
+    await tester.tap(analyticsSwitch);
+    await tester.pumpAndSettle();
+    expect(consent.enabled, false);
+    expect(consent.reportNameEnabled, false);
+
+    // Toggling OFF revokes both when only reportName was ON.
+    await consent.setReportNameDecision(true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(analyticsSwitch).value, true);
+    await tester.tap(analyticsSwitch);
+    await tester.pumpAndSettle();
+    expect(consent.enabled, false);
+    expect(consent.reportNameEnabled, false);
+
+    // Reset local choice clears both preferences.
+    await consent.setDecision(true);
+    await consent.setReportNameDecision(true);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Reset local choice'), 150);
     await tester.tap(find.text('Reset local choice'));
     await tester.pumpAndSettle();
-    expect(consent.enabled, false);
     expect(consent.decision, isNull);
-    expect(consent.reportNameEnabled, true);
-    await tester.scrollUntilVisible(find.text('Reset report name preference'), -150);
-    await tester.tap(find.text('Reset report name preference'));
-    await tester.pumpAndSettle();
+    expect(consent.enabled, false);
     expect(consent.reportNameEnabled, false);
     expect(SettingsRegistry.search('analytics').map((e) => e.id),
         contains('analytics_privacy'));
