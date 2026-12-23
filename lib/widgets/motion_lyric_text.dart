@@ -172,6 +172,30 @@ class _MotionLyricTextState extends State<MotionLyricText>
   }
 }
 
+// Some providers preserve boundary whitespace in timed fragments while the
+// display line is trim()'d. Normalize only those edges, never insert or split
+// characters between timestamps.
+LyricLine? _matchingTimedLine(LyricLine line) {
+  if (!line.hasWordTiming) return null;
+  final joined = line.words.map((word) => word.text).join();
+  if (joined == line.text) return line;
+  if (joined.trim() != line.text) return null;
+  final beginning = joined.length - joined.trimLeft().length;
+  final ending = joined.trimRight().length;
+  var offset = 0;
+  final words = <LyricWord>[];
+  for (final word in line.words) {
+    final from = math.max(0, beginning - offset);
+    final to = math.min(word.text.length, ending - offset);
+    words.add(LyricWord(
+      timestamp: word.timestamp,
+      text: from < to ? word.text.substring(from, to) : '',
+    ));
+    offset += word.text.length;
+  }
+  return LyricLine(timestamp: line.timestamp, text: line.text, words: words);
+}
+
 class _MotionLyricFrameText extends StatelessWidget {
   const _MotionLyricFrameText({
     required this.line,
@@ -201,13 +225,13 @@ class _MotionLyricFrameText extends StatelessWidget {
     );
     // If a transform/transliteration changed the text without changing its
     // word fragments, prefer the complete readable line over dropping text.
-    if (!line.hasWordTiming ||
-        line.words.map((word) => word.text).join() != line.text) {
+    final timed = _matchingTimedLine(line);
+    if (timed == null) {
       return Text(line.text, textAlign: alignment, style: font);
     }
 
-    final frame = LyricMotionFrame.at(line, position);
-    final words = line.words;
+    final frame = LyricMotionFrame.at(timed, position);
+    final words = timed.words;
     final bright = font.color!;
     final muted = bright.withValues(alpha: bright.a * .5);
     final activeColor = Color.lerp(bright, accent, .16)!;
@@ -243,7 +267,7 @@ class _MotionLyricFrameText extends StatelessWidget {
     return CustomPaint(
       key: const ValueKey('motion_lyric_overlay'),
       foregroundPainter: MotionLyricPainter(
-        line: line,
+        line: timed,
         frame: frame,
         mode: mode,
         style: font,
