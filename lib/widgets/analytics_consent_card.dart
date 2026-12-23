@@ -81,8 +81,8 @@ class _AnalyticsConsentPromptState extends State<AnalyticsConsentPrompt> {
         ModalRoute.of(context)?.isCurrent != true) return;
     AnalyticsConsentPrompt._activeOwner = this;
     try {
-      var analytics = false;
-      var reportName = _choice.reportNameEnabled;
+      var analytics = true;
+      var reportName = true;
       final selection = await showDialog<({bool analytics, bool reportName})>(
         context: context,
         barrierDismissible: true,
@@ -96,19 +96,6 @@ class _AnalyticsConsentPromptState extends State<AnalyticsConsentPrompt> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(_summary),
-                  CheckboxListTile(
-                    title: const Text('Allow optional usage & diagnostics'),
-                    value: analytics,
-                    onChanged: (value) => setDialogState(() => analytics = value == true),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  CheckboxListTile(
-                    title: const Text('Prefer display name in future private bug reports'),
-                    subtitle: const Text(_reportNameNotice),
-                    value: reportName,
-                    onChanged: (value) => setDialogState(() => reportName = value == true),
-                    contentPadding: EdgeInsets.zero,
-                  ),
                   TextButton(
                     onPressed: () => showAnalyticsPrivacyNotice(context),
                     child: const Text('Terms & Privacy'),
@@ -133,12 +120,8 @@ class _AnalyticsConsentPromptState extends State<AnalyticsConsentPrompt> {
           ),
         ),
       );
-      // Back/tapping outside never grants a new permission. If only analytics
-      // was reset, keep the unrelated previously saved report-name preference.
       await _choice.setDecision(selection?.analytics == true);
-      if (selection != null) {
-        await _choice.setReportNameDecision(selection.reportName);
-      }
+      await _choice.setReportNameDecision(selection?.reportName == true);
     } finally {
       if (identical(AnalyticsConsentPrompt._activeOwner, this)) {
         AnalyticsConsentPrompt._activeOwner = null;
@@ -181,28 +164,21 @@ class AnalyticsPrivacyScreen extends StatelessWidget {
             ),
             SwitchListTile(
               title: const Text('Optional analytics'),
-              subtitle: const Text('Control your usage and performance statistics preference.'),
-              value: choice.enabled,
-              onChanged: !choice.loaded || choice.busy ? null : choice.setDecision,
+              subtitle: const Text(
+                'Control optional usage and performance statistics, including preferring your display name in future private bug reports.',
+              ),
+              value: choice.enabled || choice.reportNameEnabled,
+              onChanged: !choice.loaded || choice.busy || choice.reportNameBusy
+                  ? null
+                  : (allow) async {
+                      await choice.setDecision(allow);
+                      await choice.setReportNameDecision(allow);
+                    },
             ),
             if (choice.error case final error?)
               Text(error, style: const TextStyle(color: Colors.orangeAccent)),
-            SwitchListTile(
-              title: const Text('Prefer display name in future private bug reports'),
-              subtitle: const Text(_reportNameNotice),
-              value: choice.reportNameEnabled,
-              onChanged: !choice.loaded || choice.reportNameBusy
-                  ? null : choice.setReportNameDecision,
-            ),
             if (choice.reportNameError case final error?)
               Text(error, style: const TextStyle(color: Colors.orangeAccent)),
-            ListTile(
-              title: const Text('Reset report name preference'),
-              subtitle: const Text('Clear the private-report preference only.'),
-              enabled: choice.loaded && !choice.reportNameBusy,
-              leading: const Icon(Icons.restart_alt_rounded),
-              onTap: choice.loaded && !choice.reportNameBusy ? choice.resetReportNameChoice : null,
-            ),
             ListTile(
               title: const Text('Terms & Privacy'),
               subtitle: const Text('Read the preview notice'),
@@ -211,10 +187,17 @@ class AnalyticsPrivacyScreen extends StatelessWidget {
             ),
             ListTile(
               title: const Text('Reset local choice'),
-              subtitle: const Text('Disable analytics and clear only its local preference. Does not delete server data.'),
+              subtitle: const Text(
+                'Disable analytics and clear this device’s saved consent preferences. Does not delete server data.',
+              ),
               leading: const Icon(Icons.restart_alt_rounded),
-              enabled: choice.loaded && !choice.busy,
-              onTap: choice.loaded && !choice.busy ? choice.resetChoice : null,
+              enabled: choice.loaded && !choice.busy && !choice.reportNameBusy,
+              onTap: choice.loaded && !choice.busy && !choice.reportNameBusy
+                  ? () async {
+                      await choice.resetChoice();
+                      await choice.resetReportNameChoice();
+                    }
+                  : null,
             ),
           ],
         ),
