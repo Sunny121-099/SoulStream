@@ -1,0 +1,29 @@
+name: Verify lyric credit order (source only)
+on:
+  push:
+    branches: [verify/lyrics-credit-order-328]
+permissions:
+  contents: read
+jobs:
+  flutter:
+    if: github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411' && github.ref == 'refs/heads/verify/lyrics-credit-order-328'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Confirm exact product and verification-only workflow
+        run: |
+          test "$(git rev-parse HEAD^)" = '9b862ce2cd90355db4335ff92f0ea1952e69de50'
+          test "$(git rev-parse HEAD^^{tree})" = '80717acfd8a16efb7a5bc038799cc340e428866e'
+          test "$(git diff HEAD^ HEAD --name-only)" = '.github/workflows/verify-lyrics-credit-order-328.yml'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Check source and lyric/provider regressions
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test --no-pub test/full_player_status_text_test.dart test/player_lyrics_style_test.dart test/lyrics_reliability_328_test.dart test/player_status_test.dart
