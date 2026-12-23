@@ -9,6 +9,7 @@ import '../services/soulmate_firebase_transport.dart';
 import '../services/soulmate_room_controller.dart';
 import '../services/youtube_music_auth.dart';
 import '../services/soulmate_session.dart';
+import '../services/soulmate_name_preferences.dart';
 import '../widgets/soulstream_logo.dart';
 import '../widgets/player_cover.dart';
 
@@ -31,11 +32,8 @@ class _SoulmateScreenState extends State<SoulmateScreen> {
     final auth=YouTubeMusicAuth();
     try { await auth.ensureLoaded(); } catch (_) {}
     if(!mounted) return null;
-    return showModalBottomSheet<({String name,int capacity})>(
-      context:context,isScrollControlled:true,
-      builder:(_)=>SoulmateParticipantSheet(hosting:hosting,
-        initialName:auth.isSignedIn?auth.accountName:''),
-    );
+    return showSoulmateNameSheet(context, hosting:hosting, signedIn:auth.isSignedIn,
+      accountName: auth.isSignedIn && auth.listenerName != 'you' ? auth.listenerName : '');
   }
 
   Future<void> _createRoom() async {
@@ -322,6 +320,22 @@ class _SoulmateCodeSheetState extends State<SoulmateCodeSheet> {
   }
 }
 
+
+/// Resolve a local suggestion and persist only a user-confirmed edit.
+Future<({String name,int capacity})?> showSoulmateNameSheet(BuildContext context,
+    {required bool hosting, required bool signedIn, String accountName = ''}) async {
+  final initial = await SoulmateNamePreferences.initial(signedIn:signedIn,accountName:accountName);
+  if (!context.mounted) return null;
+  final chosen = await showModalBottomSheet<({String name,int capacity})>(
+    context:context,isScrollControlled:true,
+    builder:(_)=>SoulmateParticipantSheet(hosting:hosting,initialName:initial),
+  );
+  if (chosen != null) {
+    await SoulmateNamePreferences.rememberEdit(signedIn:signedIn,
+      initialName:initial,chosenName:chosen.name);
+  }
+  return chosen;
+}
 
 /// Name is shared only with approved room participants; not a room title.
 class SoulmateParticipantSheet extends StatefulWidget {

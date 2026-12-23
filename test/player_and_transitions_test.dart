@@ -27,6 +27,7 @@ import 'package:soulstream/services/lyrics_service.dart';
 import 'package:soulstream/services/analytics_consent.dart';
 import 'package:soulstream/services/playback_cache.dart';
 import 'package:soulstream/services/player_manager.dart';
+import 'package:soulstream/services/manual_quality_upgrade.dart';
 import 'package:soulstream/services/soulmate_firebase_transport.dart';
 import 'package:soulstream/services/soulmate_player_bridge.dart';
 import 'package:soulstream/services/soulmate_session.dart';
@@ -2414,8 +2415,7 @@ void main() {
     await player.playSong(resumedSong, queue: const [resumedSong, queuedSong]);
     if (!player.dataSaverMode) await player.toggleDataSaverMode();
     final savedQuality = AudioSources.instance.streamQuality;
-    await player.upgradeCurrent(resumedSong);
-    expect(player.lossless.reason, isNotNull);
+    expect(await player.upgradeCurrent(resumedSong), QualityUpgradeResult.unavailable);
     expect(player.audioPlayer.playing, isTrue);
     expect(AudioSources.instance.streamQuality, savedQuality);
     await player.playNext();

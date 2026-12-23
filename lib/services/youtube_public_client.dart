@@ -124,6 +124,48 @@ Future<ResolvedAudio> resolveYouTubeFormat(String videoId,
     _cachedAudio(_directAudio, videoId, lowQuality,
         () => _resolveDirectAudio(videoId, lowQuality: lowQuality));
 
+/// Direct alternatives for a deliberate one-song quality request. Use the
+/// same existing manifest route; no extra endpoints or access-control bypass.
+Future<List<ResolvedAudio>> resolveYouTubeUpgradeFormats(String videoId,
+    {required int originalBitrate}) async {
+  final youtube = YoutubeExplode();
+  try {
+    final manifest = await youtube.videos.streamsClient
+        .getManifest(videoId, requireWatchPage: false)
+        .timeout(const Duration(seconds: 8));
+    return rankQualityUpgradeFormats(manifest.audioOnly.map((audio) => (
+      uri: audio.url,
+      bitrate: audio.bitrate.bitsPerSecond,
+      codec: audio.audioCodec,
+    )), originalBitrate: originalBitrate);
+  } finally {
+    youtube.close();
+  }
+}
+
+/// Metadata only, never proof of a playable or higher-quality stream.
+/// Native preparation still verifies actual codec, bitrate and waveform.
+List<ResolvedAudio> rankQualityUpgradeFormats(
+    Iterable<ResolvedAudio> formats, {required int originalBitrate}) {
+  final candidates = formats.where((audio) {
+    final codec = audio.codec?.toLowerCase() ?? '';
+    final uri = audio.uri;
+    return (codec == 'opus' || codec == 'aac' || codec.startsWith('mp4a')) &&
+        (audio.bitrate ?? 0) > originalBitrate * 1.05 &&
+        uri.scheme == 'https' && uri.host.endsWith('.googlevideo.com') &&
+        uri.userInfo.isEmpty && !uri.hasFragment;
+  }).toList()..sort((a, b) => b.bitrate!.compareTo(a.bitrate!));
+  final seen = <Uri>{};
+  final unique = candidates.where((audio) => seen.add(audio.uri)).toList();
+  if (unique.length < 2) return unique;
+  // If the best direct format fails, prefer a different supported codec
+  // rather than a near-identical alternative that may fail the same way.
+  bool opus(ResolvedAudio audio) => audio.codec?.toLowerCase() == 'opus';
+  final alternative = unique.skip(1).where(
+      (audio) => opus(audio) != opus(unique.first)).firstOrNull;
+  return [unique.first, alternative ?? unique[1]];
+}
+
 Future<ResolvedAudio> _resolveDirectAudio(String videoId,
     {required bool lowQuality}) async {
   final youtube = YoutubeExplode();

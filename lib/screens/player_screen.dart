@@ -233,7 +233,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _requestUpgrade(PlayerManager player, Song song) {
     _upgradeFeedback.request(context,
-      upgrade: player.lossless,
+      quality: player.manualQuality,
       currentChanges: player,
       isCurrent: () => mounted && player.isCurrentSong(song),
       run: () => player.upgradeCurrent(song),
@@ -295,7 +295,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       if (!player.isCurrentSong(song)) return const SizedBox.shrink();
                       if (soulmate?.connected == true) return const SizedBox.shrink();
                       return LosslessUpgradeMenuTile(
-                        upgrade: player.lossless,
+                        quality: player.manualQuality,
                         onTap: () => _requestUpgrade(player, song),
                       );
                     }),

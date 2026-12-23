@@ -510,6 +510,7 @@ class MainActivity : AudioServiceActivity() {
                             "code" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info),
                             "package" to packageName))
                     }
+                    "getSoulmatePhoneModel" -> result.success(Build.MODEL)
                     "getAnalyticsDeviceProfile" -> {
                         // Dart calls this only for an active, consented analytics session.
                         // No hardware identifiers, device names, advertising IDs or location.
@@ -641,7 +642,8 @@ class MainActivity : AudioServiceActivity() {
                             "powerSaver" to powerSaver
                         ))
                     }
-                    "configureOutput", "upgradeCapability", "prepareUpgrade", "upgradeStatus", "cancelUpgrade" -> {
+                    "configureOutput", "upgradeCapability", "prepareUpgrade", "upgradeStatus", "cancelUpgrade",
+                    "higherLossyCapability", "prepareHigherLossy", "higherLossyStatus", "cancelHigherLossy" -> {
                         try {
                             val args = call.arguments<Map<String, Any>>() ?: emptyMap()
                             result.success(SoulRenderers.command(call.method,

@@ -35,8 +35,10 @@ import 'usage_tracker.dart';
 import 'youtube_api_service.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_history_sync.dart';
-import 'youtube_public_client.dart' show normalizationGain;
+import 'youtube_public_client.dart' show normalizationGain, ResolvedAudio, resolveYouTubeUpgradeFormats;
 import 'lossless_upgrade.dart';
+import 'higher_lossy_upgrade.dart';
+import 'manual_quality_upgrade.dart';
 import '../widgets/design_effects.dart';
 
 enum LoopModeOption { off, all, one }
@@ -67,8 +69,12 @@ class PlayerManager extends ChangeNotifier {
   double? _volumeBeforeDuck;
   final LyricsService _lyricsService = LyricsService();
   final ScrobbleService _scrobbleService = ScrobbleService();
-  int? streamBitrate;
-  String? streamCodec;
+  int? _streamBitrate;
+  String? _streamCodec;
+  int? get streamBitrate => higherLossy.bitrate ?? _streamBitrate;
+  set streamBitrate(int? value) => _streamBitrate = value;
+  String? get streamCodec => higherLossy.codec ?? _streamCodec;
+  set streamCodec(String? value) => _streamCodec = value;
   String? streamSource;
   int? streamBitDepth;
   int? streamSampleRate;
@@ -256,6 +262,8 @@ class PlayerManager extends ChangeNotifier {
       shuffleVisited: _shuffleCycle.snapshot(),
       origin: _origin);
     _soulmateGuest = true;
+    manualQuality.cancel();
+    higherLossy.cancel();
     lossless.cancel();
     _autoPlayGeneration++;
     _autoPlayLoadingRequest = null;
@@ -691,6 +699,8 @@ class PlayerManager extends ChangeNotifier {
   static const int maxRecentSearchPlays = 10;
 
   PlayerManager._internal() {
+    higherLossy.addListener(notifyListeners);
+    manualQuality.addListener(notifyListeners);
     lossless.addListener(() {
       notifyListeners();
       unawaited(syncPlaybackEngine());
@@ -930,7 +940,12 @@ class PlayerManager extends ChangeNotifier {
     final player = _audioPlayer;
     _playerListeners.add(player.androidAudioSessionIdStream.distinct().listen((session) {
       if (identical(player, _audioPlayer) && _hasLoadedTrack) {
+        if (higherLossy.session != null && higherLossy.session != session) {
+          manualQuality.cancel();
+          higherLossy.cancel();
+        }
         if (lossless.session != null && lossless.session != session) {
+          manualQuality.cancel();
           _automaticUpgrade = false;
           lossless.cancel();
           notifyListeners();
@@ -953,6 +968,10 @@ class PlayerManager extends ChangeNotifier {
       player.playerStateStream.listen((state) {
         if (!identical(player, _audioPlayer)) return;
         _isPlaying = state.playing;
+        if (!state.playing || state.processingState != ProcessingState.ready) {
+          manualQuality.cancel();
+          higherLossy.cancel();
+        }
         if (_hasLoadedTrack && state.playing && state.processingState == ProcessingState.ready) {
           _analyticsAudioReady();
         } else if (_hasLoadedTrack && state.playing && _analyticsReady &&
@@ -1033,6 +1052,7 @@ class PlayerManager extends ChangeNotifier {
         if (playingSong != null && AudioSources.instance.streamQuality == AudioQuality.lossless) {
           checkLosslessOffer(playingSong, roomConnected: false);
         }
+        if (playingSong != null) _checkHigherLossy(playingSong);
         if (_isPlaying &&
             _checkpointClock.elapsed >= const Duration(seconds: 4)) {
           unawaited(_savePlayback(position: position));
@@ -1138,6 +1158,8 @@ class PlayerManager extends ChangeNotifier {
     final nextIdx = _nextAdvanceIndex();
     if (nextIdx < 0 || nextIdx >= _queue.length) return;
 
+    manualQuality.cancel();
+    higherLossy.cancel();
     _cancelCrossfade(restoreVolume: false);
     final outgoing = _audioPlayer;
     _fadeOutPlayer = outgoing;
@@ -1232,6 +1254,8 @@ class PlayerManager extends ChangeNotifier {
             _audioInterruptions.remove('audio focus');
           case AudioInterruptionType.duck:
             if (event.begin && _volumeBeforeDuck == null) {
+              manualQuality.cancel();
+              higherLossy.cancel();
               _volumeBeforeDuck = _audioPlayer.volume;
               unawaited(_audioPlayer.setVolume(_audioPlayer.volume * 0.5));
             } else if (!event.begin) {
@@ -1249,6 +1273,8 @@ class PlayerManager extends ChangeNotifier {
 
   void _setInterruption(String source, bool active) {
     if (active) {
+      manualQuality.cancel();
+      higherLossy.cancel();
       final first = _audioInterruptions.isEmpty;
       if (!_audioInterruptions.add(source)) return;
       if (first &&
@@ -1276,6 +1302,8 @@ class PlayerManager extends ChangeNotifier {
   }
 
   Future<void> pausePlayback() async {
+    manualQuality.cancel();
+    higherLossy.cancel();
     _playWhenReady = false;
     final request = _playbackRequest;
     _resumeAfterInterruption = null;
@@ -1925,7 +1953,11 @@ class PlayerManager extends ChangeNotifier {
   Future<void> toggleDataSaverMode() async {
     final previous = _dataSaverMode;
     _dataSaverMode = !previous;
-    if (_dataSaverMode) cancelLosslessOffer();
+    if (_dataSaverMode) {
+      manualQuality.cancel();
+      higherLossy.cancel();
+      cancelLosslessOffer();
+    }
     await _persist(_dataSaverKey, (p) => p.setBool(_dataSaverKey, !previous),
         () => _dataSaverMode = previous);
   }
@@ -2193,6 +2225,9 @@ class PlayerManager extends ChangeNotifier {
   }
 
   final lossless = LosslessUpgrade();
+  final higherLossy = HigherLossyUpgrade();
+  late final manualQuality = ManualQualityUpgrade(lossless, higherLossy);
+  int? _higherLossyAttempt;
   int? _offerAttempt;
   bool _automaticUpgrade = false;
   final _soulmateLosslessBlocks = Set<Object>.identity();
@@ -2202,6 +2237,8 @@ class PlayerManager extends ChangeNotifier {
   void blockSoulmateLossless(Object owner, bool blocked) {
     if (blocked) {
       _soulmateLosslessBlocks.add(owner);
+      manualQuality.cancel();
+      higherLossy.cancel();
       lossless.cancel();
     } else {
       _soulmateLosslessBlocks.remove(owner);
@@ -2218,7 +2255,52 @@ class PlayerManager extends ChangeNotifier {
       !_soulmateGuest && _soulmateLosslessBlocks.isEmpty && _queueTitle != 'Soulmate' && song.isYouTubeMusic &&
       streamSource == 'YouTube Music' && !_isCrossfading && _hasLoadedTrack;
 
+
+  /// Automatic checks run only from the loaded player's position stream;
+  /// explicit actions reuse the same safe route after playback has started.
+  void _checkHigherLossy(Song song) {
+    if (!manualQuality.busy) unawaited(_startHigherLossy(song));
+  }
+
+  Future<void> _startHigherLossy(Song song, {bool manual = false,
+      bool Function()? current, Future<ResolvedAudio> Function(String)? resolve}) async {
+    final request = _playbackRequest;
+    final player = _audioPlayer;
+    final sources = AudioSources.instance;
+    final original = _streamBitrate;
+    final session = player.androidAudioSessionId ?? 0;
+    bool eligible() => request == _playbackRequest && identical(player, _audioPlayer) &&
+        _eligibleUpgrade(song) && !_playingDownload && _cachedSource == null &&
+        (manual || (!_dataSaverMode && _loadedStreamQuality != AudioQuality.low &&
+          sources.streamQuality != AudioQuality.low)) &&
+        (current?.call() ?? true) && _audioInterruptions.isEmpty &&
+        _volumeBeforeDuck == null && !_isSleepFading && _playWhenReady &&
+        player.playing && player.processingState == ProcessingState.ready &&
+        player.androidAudioSessionId == session && !lossless.active &&
+        !lossless.preparing && !lossless.available && !lossless.probing &&
+        _duration <= const Duration(minutes: 4) &&
+        (higherLossy.codec != null || player.bufferedPosition - player.position >= const Duration(seconds: 3));
+    if ((!manual && _higherLossyAttempt == request) || higherLossy.busy || session <= 0 ||
+        original == null || original <= 0 || !eligible() ||
+        player.position < const Duration(seconds: 2) ||
+        _duration - player.position <= const Duration(seconds: 20) ||
+        !hasNextTrackWarmupHeadroom(buffered: player.bufferedPosition,
+          position: player.position, buffering: isBuffering)) return;
+    // Let a configured automatic true-lossless lookup finish first.
+    if (!manual && sources.streamQuality == AudioQuality.lossless &&
+        AudioEndpoint.values.any((type) => sources.endpoint(type) != null) &&
+        _offerAttempt != request) return;
+    _higherLossyAttempt = request;
+    await higherLossy.start(videoId: song.youtubeVideoId, session: session,
+      originalBitrate: original, eligible: eligible, resolve: resolve,
+      resolveBudget: manual ? const Duration(seconds: 8) : const Duration(seconds: 3));
+  }
+
   void _losslessSourceChanged() {
+    if (AudioSources.instance.streamQuality == AudioQuality.low) {
+      manualQuality.cancel();
+      higherLossy.cancel();
+    }
     if (_offerSettings != null && _offerSettings != _offerKey()) {
       cancelLosslessOffer();
       _offerAttempt = null;
@@ -2238,6 +2320,7 @@ class PlayerManager extends ChangeNotifier {
   /// still YouTube Music; the check only runs with buffer headroom, opted-in
   /// configured sources and an unmetered route (validated by native code).
   void checkLosslessOffer(Song song, {required bool roomConnected}) {
+    if (manualQuality.busy || higherLossy.busy) return;
     final sources = AudioSources.instance;
     if (roomConnected || _dataSaverMode || !_eligibleUpgrade(song) ||
         sources.streamQuality == AudioQuality.low ||
@@ -2267,7 +2350,7 @@ class PlayerManager extends ChangeNotifier {
         candidates: () => sources.candidates(song, AudioQuality.lossless,
             strictRecording: true, lookupBudget: const Duration(seconds: 5),
             lookupTimeout: const Duration(seconds: 2)));
-      if (request != _playbackRequest || !lossless.available) return;
+      if (request != _playbackRequest || !lossless.available || manualQuality.busy) return;
       if (_dataSaverMode || !_eligibleUpgrade(song) || key != _offerKey()) {
         cancelLosslessOffer();
       } else if (automatic) {
@@ -2279,28 +2362,59 @@ class PlayerManager extends ChangeNotifier {
     }());
   }
 
-  Future<void> upgradeCurrent(Song song) async {
-    if (!isCurrentSong(song)) return;
-    _automaticUpgrade = false;
-    if (lossless.available && _eligibleUpgrade(song)) {
-      await lossless.acceptOffer();
-      return;
+  Future<QualityUpgradeResult> upgradeCurrent(Song song) {
+    if (!isCurrentSong(song)) {
+      return Future.value(QualityUpgradeResult.cancelled);
     }
-    final current = _audioPlayer;
+    if (!_eligibleUpgrade(song)) {
+      return Future.value(QualityUpgradeResult.unavailable);
+    }
+    final request = _playbackRequest;
+    final currentPlayer = _audioPlayer;
     final sources = AudioSources.instance;
-    await lossless.start(
-      song: song,
-      session: _hasLoadedTrack ? current.androidAudioSessionId ?? 0 : 0,
-      duration: _duration,
-      allowed: _eligibleUpgrade(song),
-      // Only direct endpoints can supply a native seamless upgrade.
-      // Navidrome is a separate authenticated first-load fallback.
-      hasDirectSource: () async {
-        await sources.ready;
-        return AudioEndpoint.values.any((type) => sources.endpoint(type) != null);
+    final original = _streamBitrate;
+    final session = currentPlayer.androidAudioSessionId;
+    List<ResolvedAudio>? candidates;
+    return manualQuality.start(
+      isCurrent: () => request == _playbackRequest &&
+          identical(currentPlayer, _audioPlayer) &&
+          currentPlayer.androidAudioSessionId == session && _eligibleUpgrade(song),
+      currentChanges: this,
+      runLossless: (current) async {
+        await sources.ready.timeout(const Duration(seconds: 5));
+        if (!current() || lossless.active || lossless.preparing) return;
+        if (!AudioEndpoint.values.any((type) => sources.endpoint(type) != null)) return;
+        _automaticUpgrade = false;
+        if (lossless.available) {
+          await lossless.acceptOffer();
+          return;
+        }
+        await lossless.start(
+          song: song,
+          session: currentPlayer.androidAudioSessionId ?? 0,
+          duration: _duration,
+          allowed: current(),
+          candidates: () => sources.candidates(song, AudioQuality.lossless,
+              strictRecording: true, lookupBudget: const Duration(seconds: 12)),
+        );
       },
-      candidates: () => sources.candidates(song, AudioQuality.lossless,
-          strictRecording: true, lookupBudget: const Duration(seconds: 12)),
+      runHigher: (current, index) async {
+        if (original == null || original <= 0 || !current() ||
+            (index > 0 && (candidates?.length ?? 0) <= index)) return false;
+        var attempted = false;
+        await _startHigherLossy(song, manual: true, current: current,
+          resolve: (id) async {
+            // This runs only after the existing native route/headroom gate.
+            candidates ??= await resolveYouTubeUpgradeFormats(id,
+                originalBitrate: original);
+            if (!current() || candidates!.length <= index) {
+              throw StateError('No higher compatible direct format');
+            }
+            attempted = true;
+            return candidates![index];
+          });
+        return attempted;
+      },
     );
   }
 
@@ -2308,6 +2422,8 @@ class PlayerManager extends ChangeNotifier {
     final sources = AudioSources.instance;
     await sources.ready;
     if (sources.streamQuality == quality) return;
+    manualQuality.cancel();
+    higherLossy.cancel();
     cancelLosslessOffer();
     final request = _playbackRequest;
     await sources.setQuality(quality, forDownloads: false);
@@ -2413,6 +2529,8 @@ class PlayerManager extends ChangeNotifier {
     _retryTimer = null;
     _bufferTimer?.cancel();
     _bufferTimer = null;
+    manualQuality.cancel();
+    higherLossy.cancel();
     lossless.cancel();
     _automaticUpgrade = false;
     final request = ++_playbackRequest;
@@ -3180,6 +3298,8 @@ class PlayerManager extends ChangeNotifier {
 
   Future<void> _seekInternal(Duration position) async {
     if (_isLoadingTrack || _currentSong == null) return;
+    manualQuality.cancel();
+    higherLossy.cancel();
     if (!_soulmateGuest) _sought = true;
     _cancelCrossfade();
     final request = _playbackRequest;
@@ -3215,6 +3335,8 @@ class PlayerManager extends ChangeNotifier {
     _analyticsReady = false;
     _analyticsEndRecommendation();
     _outputRefresh?.cancel();
+    manualQuality.cancel();
+    higherLossy.cancel();
     lossless.cancel();
     _playWhenReady = false;
     final checkpoint = discardOutgoing
@@ -3360,6 +3482,9 @@ class PlayerManager extends ChangeNotifier {
     DislikedTracks.instance.removeListener(_onHiddenRecommendationsChanged);
     artwork.dispose();
     AudioSources.instance.removeListener(_losslessSourceChanged);
+    manualQuality.removeListener(notifyListeners);
+    manualQuality.dispose();
+    higherLossy.dispose();
     lossless.dispose();
     _playbackLifecycle.dispose();
     AppPreferences.instance.removeListener(_onPreferencesChanged);

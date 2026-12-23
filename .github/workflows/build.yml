@@ -2,13 +2,13 @@ name: Official signed candidate
 
 on:
   push:
-    branches: ['release/review-322']
+    branches: ['release/review-325']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Numeric version above 302, e.g. 322'
+        description: 'Numeric version above 302, e.g. 325'
         required: true
-        default: '322'
+        default: '325'
         type: string
 
 permissions:
@@ -36,6 +36,7 @@ jobs:
           flutter analyze --no-fatal-infos
           mapfile -t files < <(find test -name '*_test.dart' ! -name 'youtube_stream_test.dart' | sort)
           timeout 900 flutter test --no-pub "${files[@]}"
+          flutter test --no-pub test/lossless_upgrade_feedback_test.dart test/higher_lossy_upgrade_test.dart test/playback_artwork_test.dart test/soulmate_name_preferences_test.dart
           javac --release 8 -d "$RUNNER_TEMP/hires-probe" android/playback/com/soulstream/audio/{PcmSplice,LosslessHeader}.java android/checks/{ContinuityProbe,LosslessHeaderProbe}.java
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.ContinuityProbe
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.LosslessHeaderProbe
@@ -47,7 +48,7 @@ jobs:
           python -m unittest -v test_song_recognition
       - name: Build signed production candidate (no publication)
         env:
-          VERSION: ${{ inputs.version || '322' }}
+          VERSION: ${{ inputs.version || '325' }}
           SOULSTREAM_ANDROID_KEYSTORE: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE }}
           SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEYSTORE_PASSWORD }}
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
@@ -100,24 +101,35 @@ jobs:
           sha256sum verified/app-release.apk > verified/APK-SHA256.txt
       - name: Verify in-place upgrade from stable v1.0.302
         env:
-          VERSION: ${{ inputs.version || '322' }}
+          VERSION: ${{ inputs.version || '325' }}
         run: |
           set -euxo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/official-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/stable.apk" https://github.com/Sunny121-099/SoulStream/releases/download/v1.0.302/app-release.apk
           echo 'a7d9e3449060245a5b6cd3bc234f431f0119a18a132fc3cfb4acd4decee3b478  '"$RUNNER_TEMP/stable.apk" | sha256sum -c -
           image='system-images;android-33;google_apis;x86_64'
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/swift "$ANDROID_HOME/ndk"
           timeout 300 sdkmanager --install emulator "$image" >/dev/null
-          echo no | avdmanager create avd --force -n official-smoke -k "$image"
+          avdmanager create avd --force -n official-smoke -k "$image" -d pixel -p "$ANDROID_AVD_HOME/official-smoke.avd"
+          test -f "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/official-smoke.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/official-smoke.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/official-smoke.ini"
+          fi
+          sed -i '/^disk.dataPartition.size=/d' "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
+          echo 'disk.dataPartition.size=2048M' >> "$ANDROID_AVD_HOME/official-smoke.avd/config.ini"
           if [[ ! -w /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
           fi
-          "$ANDROID_HOME/emulator/emulator" -avd official-smoke -memory 2048 -cores 2 -partition-size 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 15 adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd official-smoke -memory 2048 -cores 2 -partition-size 2048 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan >"$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          trap 'rc=$?; if [[ $rc != 0 ]]; then echo "Emulator alive:"; kill -0 "$pid" 2>/dev/null && echo yes || echo no; timeout 10 adb devices || true; tail -25 "$RUNNER_TEMP/emulator.log" || true; timeout 10 adb logcat -d -s AndroidRuntime:E | grep -E "FATAL EXCEPTION|Process: com.soulstream.app|Caused by:" | head -20 || true; fi; kill "$pid" 2>/dev/null || true' EXIT
           timeout 240 adb wait-for-device
-          for i in {1..120}; do [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]] && break; sleep 2; done
-          [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]
+          for i in {1..120}; do [[ "$(timeout 8 adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]] && break; kill -0 "$pid"; sleep 2; done
+          [[ "$(timeout 8 adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]
           timeout 15 adb shell cmd connectivity airplane-mode enable
           timeout 15 adb shell svc wifi disable
           timeout 15 adb shell svc data disable || true
@@ -130,24 +142,99 @@ jobs:
           timeout 60 adb install -r verified/app-release.apk
           after=$(adb shell dumpsys package com.soulstream.app | grep -m1 firstInstallTime | tr -d '\r')
           [[ "$before" == "$after" ]]
-          adb shell dumpsys package com.soulstream.app | grep "versionCode=$VERSION "
-          adb logcat -c
-          adb shell am start -W -n com.soulstream.app/.MainActivity
+          timeout 10 adb shell dumpsys package com.soulstream.app | grep "versionCode=$VERSION "
+          timeout 10 adb logcat -c
+          timeout 10 adb shell settings put global window_animation_scale 0
+          timeout 10 adb shell settings put global animator_duration_scale 0
+          timeout 10 adb shell settings put global transition_animation_scale 0
+          timeout 20 adb shell am start -n com.soulstream.app/com.soulstream.app.MainActivity | tee verified/Launch.txt
           home=false
           for i in {1..12}; do
             sleep 4
+            kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
             if timeout 14 adb shell uiautomator dump /sdcard/official-ui.xml >/dev/null 2>&1 && timeout 10 adb shell cat /sdcard/official-ui.xml > verified/Home.xml && grep -q '<hierarchy' verified/Home.xml; then
-              if grep -Eqi 'Search songs or artists|weather|Quick Picks' verified/Home.xml && ! grep -Fq 'Help improve SoulStream' verified/Home.xml; then home=true; break; fi
+              if grep -Fq 'Help improve SoulStream' verified/Home.xml; then
+                coords=$(python3 - <<'PYCONSENT'
+          import re, xml.etree.ElementTree as ET
+          tree=ET.parse('verified/Home.xml')
+          hits={}
+          for n in tree.iter('node'):
+              for key in ('text','content-desc'):
+                  label=n.get(key,'').strip().replace('’',"'")
+                  if label in ('Allow',"Don't allow"):
+                      nums=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+                      if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:
+                          hits[label]=((nums[0]+nums[2])//2,(nums[1]+nums[3])//2)
+          if 'Allow' not in hits or "Don't allow" not in hits:
+              raise SystemExit('Both explicit consent options must be present')
+          print(*hits["Don't allow"])
+          PYCONSENT
+                )
+                read -r x y <<< "$coords"
+                timeout 10 adb shell input tap "$x" "$y"
+                continue
+              fi
+              if grep -Eqi 'Search songs or artists|weather|Quick Picks' verified/Home.xml; then home=true; break; fi
             fi
           done
-          test "$home" = true
-          adb shell dumpsys activity activities > verified/Android-activities.txt
+          if [[ "$home" != true ]]; then
+            mkdir -p smoke-diagnostics
+            cp verified/Home.xml smoke-diagnostics/Home.xml || true
+            timeout 10 adb exec-out screencap -p > smoke-diagnostics/Screen.png || true
+            timeout 10 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" > smoke-diagnostics/Foreground.txt || true
+            exit 1
+          fi
+          timeout 10 adb shell dumpsys activity activities > verified/Android-activities.txt
           grep -E 'topResumedActivity|mResumedActivity' verified/Android-activities.txt | grep -F 'com.soulstream.app/'
-          adb shell pidof com.soulstream.app
-          adb logcat -d -s AndroidRuntime:E > verified/AndroidRuntime.txt
+          timeout 10 adb shell pidof com.soulstream.app
+          timeout 10 adb logcat -d -s AndroidRuntime:E > verified/AndroidRuntime.txt
           if grep -q 'FATAL EXCEPTION' verified/AndroidRuntime.txt; then exit 1; fi
-          adb shell screencap -p /sdcard/soulstream-smoke.png
-          adb pull /sdcard/soulstream-smoke.png verified/Home.png
+          timeout 10 adb shell screencap -p /sdcard/soulstream-smoke.png
+          timeout 10 adb pull /sdcard/soulstream-smoke.png verified/Home.png
+          # Independently validate production HTTPS asset-link binding and Android resolver.
+          curl --fail --location --retry 2 --max-time 30 'https://sunny121-099.github.io/.well-known/assetlinks.json' > verified/AssetLinks.json
+          python - <<'PYLINK'
+          import json
+          records=json.load(open('verified/AssetLinks.json'))
+          expected='960DF3587579FF93C857CF1B6F67AF0026682A3F883F5FBA0C8B0A64B6896FB4'
+          assert any('delegate_permission/common.handle_all_urls' in r.get('relation',[]) and r.get('target',{}).get('package_name')=='com.soulstream.app' and expected in [s.replace(':','').upper() for s in r['target'].get('sha256_cert_fingerprints',[])] for r in records), 'Production asset link binding missing'
+          PYLINK
+          timeout 10 adb shell am force-stop com.soulstream.app
+          timeout 15 adb shell cmd connectivity airplane-mode disable
+          timeout 15 adb shell svc wifi enable
+          timeout 15 adb shell svc data enable || true
+          sleep 8
+          timeout 10 adb shell pm verify-app-links --re-verify com.soulstream.app
+          verified_link=false
+          for i in {1..20}; do
+            kill -0 "$pid"
+            timeout 10 adb shell pm get-app-links com.soulstream.app > verified/AppLinks.txt
+            if grep -Eqi 'sunny121-099.github.io: verified' verified/AppLinks.txt; then verified_link=true; break; fi
+            sleep 5
+          done
+          cat verified/AppLinks.txt
+          test "$verified_link" = true
+          test_url='https://sunny121-099.github.io/SoulStream/song/?v=abcdefghijk'
+          timeout 10 adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$test_url" > verified/LinkResolver.txt
+          cat verified/LinkResolver.txt
+          grep -F 'com.soulstream.app/com.soulstream.app.MainActivity' verified/LinkResolver.txt
+          timeout 15 adb shell cmd connectivity airplane-mode enable
+          timeout 15 adb shell svc wifi disable
+          timeout 15 adb shell svc data disable || true
+          timeout 10 adb shell dumpsys connectivity > verified/LinkOfflineConnectivity.txt
+          grep -Eqi 'Active default network: (none|null)' verified/LinkOfflineConnectivity.txt
+          timeout 20 adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$test_url" | tee verified/LinkLaunch.txt
+          sleep 3
+          timeout 10 adb shell dumpsys activity activities > verified/LinkActivity.txt
+          grep -E 'topResumedActivity|mResumedActivity' verified/LinkActivity.txt | grep -F 'com.soulstream.app/'
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: offline-launch-diagnostics-only
+          path: smoke-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: official-signed-candidate

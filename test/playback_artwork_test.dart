@@ -183,7 +183,7 @@ void main() {
     await tester.pump(); await tester.pump();
     expect(artwork.resolvedUrl,roomSong.imageUrl);
     expect(find.byType(Image), findsNWidgets(2));
-    providers.last.loaded();
+    providers.last.loaded(width: 640, height: 640);
     await tester.pump(); await tester.pump();
     expect(artwork.resolvedUrl, exact);
     for (final image in tester.widgetList<Image>(find.byType(Image))) {
@@ -218,6 +218,151 @@ void main() {
     expect(urls, [roomSong.imageUrl, roomSong.imageUrl, exact]);
     expect(ids, [roomSong.youtubeVideoId]);
     expect(artwork.resolvedUrl, roomSong.imageUrl);
+    // Retry only twice, keeping the video frame even if every catalog
+    // image fails. The exhausted lookup must not keep downloading.
+    for (final delay in [1500, 4000]) {
+      await tester.pump(Duration(milliseconds: delay));
+      expect(urls.last, exact);
+      providers.last.result.completeError(NetworkImageLoadException(
+        statusCode: 503, uri: Uri.parse(exact)));
+      await tester.pump();
+      expect(artwork.resolvedUrl, roomSong.imageUrl);
+    }
+    expect(ids, List.filled(3, roomSong.youtubeVideoId));
+    expect(urls, [roomSong.imageUrl, roomSong.imageUrl, exact, exact, exact]);
+    await tester.pump(const Duration(seconds: 30));
+    expect(ids, hasLength(3));
+  });
+
+  testWidgets('Missing catalog metadata retries, sharp exact cover replaces frame',
+      (tester) async {
+    var lookups = 0;
+    final urls = <String>[];
+    final providers = <_TestCover>[];
+    final artwork = PlaybackArtwork(
+      catalogArtwork: (id) async {
+        expect(id, roomSong.youtubeVideoId);
+        return ++lookups == 1 ? null : exact;
+      },
+      network: (url) {
+        urls.add(url);
+        providers.add(_TestCover());
+        return providers.last;
+      },
+    );
+    addTearDown(artwork.dispose);
+    artwork.select(roomSong, preferMusicCatalog: true);
+    providers.first.loaded(width: 480, height: 360);
+    await tester.pump();
+    expect(artwork.resolvedUrl, roomSong.imageUrl);
+    await tester.pump(const Duration(milliseconds: 1499));
+    expect(lookups, 1);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(lookups, 2);
+    expect(urls, [roomSong.imageUrl, exact]);
+    providers.last.loaded(width: 640, height: 640);
+    await tester.pump();
+    expect(artwork.resolvedUrl, exact);
+    await tester.pump(const Duration(seconds: 30));
+    expect(lookups, 2);
+  });
+
+  testWidgets('A tiny decoded square never replaces the frame; retry can sharpen',
+      (tester) async {
+    var lookups = 0;
+    const sharper = 'https://lh3.googleusercontent.com/fresh-cover=w640-h640';
+    final urls = <String>[];
+    final providers = <_TestCover>[];
+    final artwork = PlaybackArtwork(
+      catalogArtwork: (id) async {
+        expect(id, roomSong.youtubeVideoId);
+        return ++lookups == 1 ? exact : sharper;
+      },
+      network: (url) {
+        urls.add(url);
+        providers.add(_TestCover());
+        return providers.last;
+      },
+    );
+    addTearDown(artwork.dispose);
+    artwork.select(roomSong, preferMusicCatalog: true);
+    await tester.pump();
+    providers.first.loaded(width: 480, height: 360);
+    providers.last.loaded(width: 120, height: 120);
+    await tester.pump();
+    expect(artwork.resolvedUrl, roomSong.imageUrl);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(urls, [roomSong.imageUrl, exact, sharper]);
+    providers.last.loaded(width: 640, height: 640);
+    await tester.pump();
+    expect(artwork.resolvedUrl, sharper);
+    await tester.pump(const Duration(seconds: 30));
+    expect(lookups, 2);
+  });
+
+  testWidgets('A genuine small album cover is retained if there is no frame yet',
+      (tester) async {
+    var lookups = 0;
+    final providers = <_TestCover>[];
+    final artwork = PlaybackArtwork(
+      catalogArtwork: (id) async {
+        expect(id, roomSong.youtubeVideoId);
+        lookups++;
+        return exact;
+      },
+      network: (_) {
+        providers.add(_TestCover());
+        return providers.last;
+      },
+    );
+    addTearDown(artwork.dispose);
+    artwork.select(roomSong, preferMusicCatalog: true);
+    await tester.pump();
+    providers.last.loaded(width: 120, height: 120);
+    await tester.pump();
+    final small = providers.last;
+    expect(artwork.forSong(roomSong), same(small));
+    for (final delay in [1500, 4000]) {
+      await tester.pump(Duration(milliseconds: delay));
+      providers.last.loaded(width: 120, height: 120);
+      await tester.pump();
+      expect(artwork.forSong(roomSong), same(small));
+    }
+    expect(lookups, 3);
+    artwork.select(null);
+    await tester.pump();
+  });
+
+  testWidgets('Changing track cancels pending catalog retries and clears negatives',
+      (tester) async {
+    var lookups = 0;
+    final providers = <_TestCover>[];
+    final artwork = PlaybackArtwork(
+      catalogArtwork: (id) async {
+        expect(id, roomSong.youtubeVideoId);
+        return ++lookups == 1 ? null : exact;
+      },
+      network: (_) {
+        providers.add(_TestCover());
+        return providers.last;
+      },
+    );
+    addTearDown(artwork.dispose);
+    artwork.select(roomSong, preferMusicCatalog: true);
+    providers.first.loaded();
+    await tester.pump();
+    artwork.select(other);
+    providers.last.loaded();
+    await tester.pump(const Duration(seconds: 20));
+    expect(lookups, 1);
+    expect(artwork.resolvedUrl, other.imageUrl);
+    artwork.select(roomSong, preferMusicCatalog: true);
+    await tester.pump();
+    expect(lookups, 2);
+    providers[2].loaded();
+    providers[3].loaded(width: 640, height: 640);
+    await tester.pump();
+    expect(artwork.resolvedUrl, exact);
   });
 
   testWidgets('Late room cover metadata never replaces a newer recording', (tester) async {
@@ -249,7 +394,7 @@ void main() {
     addTearDown(artwork.dispose);
     artwork.select(roomSong,preferMusicCatalog:true);
     await tester.pump();
-    providers[1].loaded();
+    providers[1].loaded(width: 640, height: 640);
     await tester.pump();
     providers[0].loaded(width:8,height:4);
     await tester.pump();
@@ -263,6 +408,7 @@ void main() {
     // CDN returned a wide image despite the catalog's square claim; keep
     // the existing exact video frame, not a false album-art upgrade.
     expect(artwork.resolvedUrl,roomSong.imageUrl);
+    artwork.select(null);
   });
 
   testWidgets('Previous song completions and pending retries are ignored',

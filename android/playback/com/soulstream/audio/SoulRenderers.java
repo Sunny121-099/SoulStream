@@ -30,10 +30,18 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
     // Accessed only on the application looper. A crossfade can have two players.
     private static final Map<ExoPlayer, SoulRenderers> players = new WeakHashMap<>();
     private static final ExecutorService work = Executors.newSingleThreadExecutor();
+    private static final ExecutorService lossyWork = Executors.newSingleThreadExecutor(r -> {
+        Thread t=new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            r.run();
+        },"higher-lossy");
+        return t;
+    });
     private static boolean useFloat;
     private final Context context;
     private volatile Format input;
     private volatile Upgrade upgrade;
+    private volatile HigherLossyJob higherLossy;
     private AudioSink.AudioTrackConfig track;
     private int preferredId = -1;
 
@@ -52,6 +60,7 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
         SoulRenderers factory = release ? players.remove(player) : players.get(player);
         if (factory != null) {
             factory.cancel();
+            factory.cancelHigherLossy();
             factory.input = null;
         }
     }
@@ -60,7 +69,10 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
         track = config;
     }
     @Override public void onAudioTrackReleased(EventTime event, AudioSink.AudioTrackConfig config) {
-        if (track == config) track = null;
+        if (track == config) {
+            track = null;
+            cancelHigherLossy();
+        }
     }
 
     private void cancel() {
@@ -70,6 +82,20 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
             old.cancelled = true;
             old.decoder.cancel();
         }
+    }
+
+    private void cancelHigherLossy() {
+        HigherLossyJob old=higherLossy;
+        higherLossy=null;
+        if (old!=null) old.cancel();
+    }
+
+    private static boolean strongNetwork(Context context) {
+        ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n=cm==null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return n!=null && n.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            n.getLinkDownstreamBandwidthKbps()>=5000;
     }
 
     private static ExoPlayer find(int session) {
@@ -148,6 +174,53 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
             input.channelCount >= 1 && input.channelCount <= 2 &&
             input.sampleRate >= 16000 && input.sampleRate <= 96000 &&
             track.sampleRate == input.sampleRate && player.getDuration() > 0;
+        if (name.equals("cancelHigherLossy")) {
+            HigherLossyJob old=factory.higherLossy;
+            if (old!=null && old.token.equals(token)) factory.cancelHigherLossy();
+            return result;
+        }
+        boolean higherCompatible=compatible && input.pcmEncoding==C.ENCODING_PCM_16BIT &&
+            input.sampleRate<=48000 && player.getDuration()<=ShortLossyDecoder.MAX_DURATION_MS &&
+            player.getDuration()>=1000 && player.isPlaying() &&
+            player.getPlaybackState()==ExoPlayer.STATE_READY && strongNetwork(factory.context);
+        if (name.equals("higherLossyCapability")) {
+            result.put("eligible",higherCompatible && factory.upgrade==null &&
+                player.getBufferedPosition()-player.getCurrentPosition()>=8000);
+            return result;
+        }
+        if (name.equals("prepareHigherLossy")) {
+            if (!higherCompatible || factory.upgrade!=null ||
+                factory.higherLossy!=null || token==null ||
+                player.getBufferedPosition()-player.getCurrentPosition()<8000 ||
+                !(args.get("originalBitrate") instanceof Number) ||
+                !(args.get("url") instanceof String) || !(args.get("codec") instanceof String)) {
+                result.put("reason","Higher quality unavailable");
+                return result;
+            }
+            int bitrate=((Number)args.get("originalBitrate")).intValue();
+            HigherLossyJob fresh=new HigherLossyJob(token,factory.context,input.sampleRate,input.channelCount);
+            factory.higherLossy=fresh;
+            long duration=player.getDuration();
+            lossyWork.execute(() -> fresh.prepare((String)args.get("url"),duration,
+                bitrate,(String)args.get("codec")));
+            return result;
+        }
+        if (name.equals("higherLossyStatus")) {
+            HigherLossyJob old=factory.higherLossy;
+            if (old==null || !old.token.equals(token)) {
+                result.put("reason","Audio session changed");
+            } else if (!higherCompatible || old.failure!=null ||
+                    input.sampleRate!=old.rate || input.channelCount!=old.channels) {
+                result.put("reason","Original quality kept");
+                factory.cancelHigherLossy();
+            } else if (old.firstUs>=0 && player.getCurrentPosition()*1000>=old.firstUs &&
+                    old.decoded!=null) {
+                result.put("active",true);
+                result.put("codec",old.decoded.codec);
+                result.put("bitrate",old.decoded.measuredBitrate);
+            }
+            return result;
+        }
         if (name.equals("upgradeCapability")) {
             if (Boolean.TRUE.equals(args.get("background"))) {
                 ConnectivityManager cm = factory.context.getSystemService(ConnectivityManager.class);
@@ -166,6 +239,7 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
             return result;
         }
         if (name.equals("prepareUpgrade")) {
+            factory.cancelHigherLossy();
             if (job != null && job.token.equals(token)) return result;
             factory.cancel();
             int expectedDepth = args.get("bitDepth") instanceof Number
@@ -216,6 +290,7 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
                 pending = null;
                 Upgrade job = upgrade;
                 if (job != null) job.flush();
+                cancelHigherLossy();
                 super.flush();
             }
             @Override public boolean handleBuffer(ByteBuffer buffer, long pts, int units)
@@ -225,6 +300,9 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
                     Upgrade job = upgrade;
                     if (job != null && input != null) {
                         pending = job.choose(input, buffer, pts - offsetUs);
+                    } else {
+                        HigherLossyJob higher=higherLossy;
+                        if (higher!=null && input!=null) pending=higher.choose(input,buffer,pts-offsetUs);
                     }
                     if (pending == null) pending = buffer;
                 }
@@ -236,6 +314,100 @@ public final class SoulRenderers extends DefaultRenderersFactory implements Anal
                 return consumed;
             }
         };
+    }
+
+
+    private static final class HigherLossyJob {
+        final String token;
+        final ShortLossyDecoder decoder;
+        final int rate, channels;
+        final ByteBuffer first, second;
+        volatile boolean cancelled, firstCaptured, secondCaptured;
+        volatile long firstStartUs, secondStartUs, firstUs = -1;
+        volatile String failure;
+        volatile ShortLossySplice splice;
+        volatile ShortLossyDecoder.Result decoded;
+
+        HigherLossyJob(String token, Context context, int rate, int channels) {
+            this.token=token;
+            this.rate=rate;
+            this.channels=channels;
+            decoder=new ShortLossyDecoder(context);
+            first=ByteBuffer.allocate(rate*channels);
+            second=ByteBuffer.allocate(rate*channels);
+        }
+
+        void cancel() {
+            cancelled=true;
+            decoder.cancel();
+            ShortLossySplice current=splice;
+            if (current!=null) current.cancel();
+        }
+
+        void prepare(String url,long duration,int originalBitrate,String codec) {
+            try {
+                if (cancelled) return;
+                ShortLossyDecoder.Result result=decoder.loadAuthorized(url,rate,channels,
+                    duration,originalBitrate,codec);
+                for (int i=0; !secondCaptured && !cancelled && i<50; i++)
+                    android.os.SystemClock.sleep(100);
+                if (cancelled) return;
+                if (!secondCaptured) {
+                    failure="Could not capture two independent reference windows";
+                    return;
+                }
+                ShortLossySplice ready=ShortLossySplice.verified(result.pcm,rate,channels,
+                    first,firstStartUs,second,secondStartUs);
+                if (cancelled) return;
+                if (ready==null) {
+                    failure="Could not verify a unique same-recording offset";
+                    return;
+                }
+                decoded=result;
+                splice=ready;
+            } catch (IOException | RuntimeException | OutOfMemoryError error) {
+                failure="Higher quality not safely available";
+            }
+        }
+
+        private boolean capture(ByteBuffer target,ByteBuffer input) {
+            ByteBuffer part=input.duplicate();
+            part.limit(part.position()+Math.min(target.remaining(),part.remaining()));
+            target.put(part);
+            if (target.hasRemaining()) return false;
+            target.flip();
+            return true;
+        }
+
+        ByteBuffer choose(Format input,ByteBuffer data,long us) {
+            if (cancelled || failure!=null || us<0 || !data.hasRemaining()) return null;
+            if (input.sampleRate!=rate || input.channelCount!=channels ||
+                input.pcmEncoding!=C.ENCODING_PCM_16BIT) {
+                failure="Audio format changed";
+                return null;
+            }
+            if (!firstCaptured) {
+                if (first.position()==0) firstStartUs=us;
+                firstCaptured=capture(first,data);
+                return null;
+            }
+            if (!secondCaptured) {
+                if (us-firstStartUs<1_500_000L) return null;
+                if (second.position()==0) secondStartUs=us;
+                secondCaptured=capture(second,data);
+                return null;
+            }
+            ShortLossySplice ready=splice;
+            if (ready==null) return null;
+            boolean fully=ready.fullySwitched();
+            ByteBuffer next=ready.replace(data,us);
+            if (next==null) {
+                failure="Could not maintain sample-aligned higher quality";
+                return null;
+            }
+            if (fully && firstUs<0) firstUs=us;
+            return next;
+        }
     }
 
     private static final class Upgrade {
