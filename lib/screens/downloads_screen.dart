@@ -4,6 +4,7 @@ import '../widgets/glass_overlays.dart';
 import '../services/download_service.dart';
 import '../services/player_manager.dart';
 import '../widgets/song_tile.dart';
+import 'audio_converter_screen.dart';
 
 class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({super.key});
@@ -14,6 +15,17 @@ class DownloadsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Downloads'),
+        actions: [
+          IconButton(
+            tooltip: 'Audio Converter',
+            icon: const Icon(Icons.swap_horiz_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AudioConverterScreen(),
+              ),
+            ),
+          ),
+        ],        
       ),
       body: ListenableBuilder(
         listenable: service,
