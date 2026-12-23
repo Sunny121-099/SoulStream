@@ -1,0 +1,94 @@
+name: Private Preview APK (v328 + XLD Converter)
+
+on:
+  push:
+    branches: ['review/v328-xld-converter-test']
+
+jobs:
+  verify-and-build-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run regression and converter tests
+        run: flutter test --no-pub
+
+      - name: Generate dedicated private preview keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /tmp/soulstream-preview.jks \
+            -storepass preview-test-pass \
+            -keypass preview-test-pass \
+            -alias soulstream-preview \
+            -keyalg RSA -keysize 2048 -validity 365 \
+            -dname "CN=SoulStream Preview, OU=QA, O=SoulStream, C=IN"
+
+      - name: Build signed private preview APK
+        env:
+          SOULSTREAM_PREVIEW: 'true'
+          SOULSTREAM_ANDROID_KEYSTORE_PATH: /tmp/soulstream-preview.jks
+          SOULSTREAM_ANDROID_KEYSTORE_PASSWORD: preview-test-pass
+          SOULSTREAM_ANDROID_KEY_ALIAS: soulstream-preview
+          SOULSTREAM_ANDROID_KEY_PASSWORD: preview-test-pass
+        run: |
+          flutter build apk --release --no-pub \
+            --build-name="1.0.328-preview.${GITHUB_RUN_NUMBER}" \
+            --build-number="${GITHUB_RUN_NUMBER}"
+
+      - name: Verify preview package ID and APK signature
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)"
+          EXPECTED_PKG="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+          ACTUAL_PKG="$("$BUILD_TOOLS/aapt2" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          echo "Expected package: $EXPECTED_PKG"
+          echo "Actual package:   $ACTUAL_PKG"
+          test "$ACTUAL_PKG" = "$EXPECTED_PKG"
+          test "$ACTUAL_PKG" != "com.soulstream.app"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+
+      - name: Upload private preview APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: soulstream-v328-xld-private-preview-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Verify Android emulator install and launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            APK="build/app/outputs/flutter-apk/app-release.apk"
+            PKG="com.soulstream.app.preview.b${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}"
+            adb logcat -c
+            adb install -r "$APK"
+            adb shell pm list packages | grep -Fx "package:${PKG}"
+            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+            sleep 8
+            PID="$(adb shell pidof "$PKG" | tr -d '\r')"
+            echo "Running PID for $PKG: $PID"
+            test -n "$PID"
+            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+              adb logcat -d | grep -A 25 "FATAL EXCEPTION"
+              exit 1
+            fi
