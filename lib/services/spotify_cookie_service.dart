@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'youtube_music_auth.dart';
@@ -14,6 +15,10 @@ class SpotifyCookieService {
   static const _profileNameKey = 'spotify_cached_profile_name';
   static const _tokenProvenanceKey = 'spotify_local_token_provenance_v1';
   static const _profileProvenanceKey = 'spotify_local_profile_provenance_v1';
+  static int _sessionRevision = 0;
+  static int get sessionRevision => _sessionRevision;
+  static final identityChanges = ValueNotifier<int>(0);
+  static void _notifyIdentity() => identityChanges.value++;
 
   // Local cache provenance only, never sent to any service or analytics.
   // Existing unbound legacy cache entries cannot prove their account.
@@ -33,9 +38,14 @@ class SpotifyCookieService {
       String token, String name) async {
     final safe = YouTubeMusicAuth.safeFirstName(name);
     if (safe == null || !_tokenMatches(prefs, cookie, token)) return;
+    if (_verifiedName(prefs, cookie) == safe) return;
+    final revision = _sessionRevision;
     await prefs.setString(_profileNameKey, name);
-    if (_tokenMatches(prefs, cookie, token)) {
+    if (revision == _sessionRevision && _tokenMatches(prefs, cookie, token)) {
       await prefs.setString(_profileProvenanceKey, _provenance(cookie, safe));
+      if (revision == _sessionRevision && _tokenMatches(prefs, cookie, token)) {
+        _notifyIdentity();
+      }
     }
   }
   static const _playlistsKey = 'spotify_cached_playlists_json';
@@ -67,6 +77,7 @@ class SpotifyCookieService {
 
     final prefs = await SharedPreferences.getInstance();
     final changed = prefs.getString(_prefKey) != cleaned;
+    if (changed) _sessionRevision++;
     await prefs.setString(_prefKey, cleaned);
     if (changed) {
       // Do not retain a previous account's display label. The current
@@ -81,6 +92,7 @@ class SpotifyCookieService {
       await prefs.remove(_clientTokenKey);
       await prefs.remove(_expiryKey);
     }
+    if (changed) _notifyIdentity();
   }
 
   /// Saves a live Spotify Web Player Bearer token captured from the WebView.
@@ -115,15 +127,31 @@ class SpotifyCookieService {
     lastError = null;
   }
 
-  /// Saves a captured Spotify profile display name from WebView or API.
-  static Future<void> saveCapturedProfile(String? name) async {
+  /// Save the current-user profile observed by the existing Spotify WebView.
+  /// Only an authenticated response bound to its current captured cookie and
+  /// bearer can promote the label to the shared verified identity cache.
+  static Future<bool> saveCapturedProfile(String? name,
+      {String? capturedCookie, String? capturedToken}) async {
     final cleaned = name?.trim() ?? '';
-    if (cleaned.isEmpty) {
-      return;
-    }
+    final safe = YouTubeMusicAuth.safeFirstName(cleaned);
+    if (safe == null) return false;
     final prefs = await SharedPreferences.getInstance();
+    if (capturedCookie != null && capturedToken != null &&
+        _tokenMatches(prefs, capturedCookie, capturedToken)) {
+      final revision = _sessionRevision;
+      await _cacheVerifiedName(prefs, capturedCookie, capturedToken, cleaned);
+      return revision == _sessionRevision &&
+          _tokenMatches(prefs, capturedCookie, capturedToken) &&
+          _verifiedName(prefs, capturedCookie) == safe;
+    }
+    if (capturedCookie != null || capturedToken != null) return false;
+    // Account-page convenience only; never promote a legacy/cache-only name
+    // to the identity shared with Soulmate or the Settings footer.
+    final cookie = prefs.getString(_prefKey);
+    if (cookie != null && _verifiedName(prefs, cookie) != null) return false;
     await prefs.setString(_profileNameKey, cleaned);
     lastError = null;
+    return false;
   }
 
   /// Saves captured Spotify playlists from WebView or API.
@@ -153,6 +181,7 @@ class SpotifyCookieService {
   }
 
   static Future<void> disconnect() async {
+    _sessionRevision++;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefKey);
     await prefs.remove(_accessTokenKey);
@@ -163,6 +192,7 @@ class SpotifyCookieService {
     await prefs.remove(_tokenProvenanceKey);
     await prefs.remove(_playlistsKey);
     lastError = null;
+    _notifyIdentity();
     try {
       await _channel.invokeMethod('clearSpotifyCookies');
     } catch (_) {}
@@ -184,6 +214,7 @@ class SpotifyCookieService {
       return cachedToken;
     }
 
+    final revision = _sessionRevision;
     final spDc = await getSavedSpDc();
     if (spDc == null) {
       return null;
@@ -204,7 +235,8 @@ class SpotifyCookieService {
 
       final response = await (requireCurrentSession
           ? request.timeout(const Duration(seconds: 2)) : request);
-      if (prefs.getString(_prefKey) != spDc) return null;
+      if (prefs.getString(_prefKey) != spDc ||
+          (requireCurrentSession && revision != _sessionRevision)) return null;
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         if (data['isAnonymous'] == false && data['accessToken'] != null) {
@@ -214,7 +246,8 @@ class SpotifyCookieService {
 
           await prefs.setString(_accessTokenKey, token);
           await prefs.setInt(_expiryKey, expiry);
-          if (prefs.getString(_prefKey) != spDc) return null;
+          if (prefs.getString(_prefKey) != spDc ||
+              (requireCurrentSession && revision != _sessionRevision)) return null;
           await prefs.setString(_tokenProvenanceKey, _provenance(spDc, token));
           lastError = null;
           return token;
@@ -279,12 +312,13 @@ class SpotifyCookieService {
 
   /// Soulmate only needs a current-session, sanitized display name. Do not
   /// read playlists, open sign-in or reuse a previous account's legacy name.
-  /// Called only after a deliberate room action with no preferred local name.
+  /// Called from a deliberate room action or the account-personalized Settings footer.
   static Future<String?> soulmateProfileName() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final cookie = prefs.getString(_prefKey);
       if (cookie == null || cookie.isEmpty) return null;
+      final revision = _sessionRevision;
       final cached = _verifiedName(prefs, cookie);
       if (cached != null) return cached;
 
@@ -292,21 +326,23 @@ class SpotifyCookieService {
       // No re-login or new scopes. The whole fallback is bounded.
       final token = await getValidAccessToken(requireCurrentSession: true)
           .timeout(const Duration(milliseconds: 2200));
-      if (token == null || !_tokenMatches(prefs, cookie, token)) return null;
+      if (token == null || revision != _sessionRevision ||
+          !_tokenMatches(prefs, cookie, token)) return null;
       final clientToken = await getSavedClientToken();
-      if (!_tokenMatches(prefs, cookie, token)) return null;
+      if (revision != _sessionRevision || !_tokenMatches(prefs, cookie, token)) return null;
       final res = await http.get(Uri.https('api.spotify.com', '/v1/me'),
           headers: {'Authorization': 'Bearer $token', 'Accept': 'application/json',
             if (clientToken != null) 'client-token': clientToken})
           .timeout(const Duration(milliseconds: 1800));
-      if (res.statusCode != 200 || !_tokenMatches(prefs, cookie, token)) return null;
+      if (res.statusCode != 200 || revision != _sessionRevision ||
+          !_tokenMatches(prefs, cookie, token)) return null;
       final data = jsonDecode(res.body);
       final raw = data is Map ? data['display_name'] : null;
       if (raw is! String) return null;
       final name = YouTubeMusicAuth.safeFirstName(raw);
       if (name == null) return null;
       await _cacheVerifiedName(prefs, cookie, token, raw);
-      return _tokenMatches(prefs, cookie, token) ? name : null;
+      return revision == _sessionRevision && _tokenMatches(prefs, cookie, token) ? name : null;
     } catch (_) {
       return null;
     }
