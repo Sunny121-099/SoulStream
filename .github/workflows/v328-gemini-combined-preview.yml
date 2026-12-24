@@ -1,0 +1,141 @@
+name: Gemini combined v328 test APK
+on:
+  push:
+    branches: ['verify/v328-gemini-combined-preview']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          cache: true
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+      - name: Run deterministic regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t tests < <(find test -type f -name '*_test.dart' ! -name 'youtube_stream_test.dart' | sort)
+          test "${#tests[@]}" -gt 0
+          flutter test --no-pub --reporter expanded "${tests[@]}"
+      - name: Build with isolated disposable preview signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOULSTREAM_PREVIEW=true
+          export SOULSTREAM_PRIVATE_TEST_BUILD=true
+          export SOULSTREAM_ANALYTICS_PREVIEW=false
+          export SOULSTREAM_SOULMATE_TEST=false
+          export SOULSTREAM_OFFICIAL_RELEASE=false
+          export SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io
+          export SOULSTREAM_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/soulstream-gemini-preview.p12"
+          export SOULSTREAM_ANDROID_KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD"
+          export SOULSTREAM_ANDROID_KEY_ALIAS=soulstream-gemini-preview
+          export SOULSTREAM_ANDROID_KEY_PASSWORD="$SOULSTREAM_ANDROID_KEYSTORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$SOULSTREAM_ANDROID_KEYSTORE_PATH" \
+            -storepass:env SOULSTREAM_ANDROID_KEYSTORE_PASSWORD -keypass:env SOULSTREAM_ANDROID_KEY_PASSWORD \
+            -alias "$SOULSTREAM_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 \
+            -dname 'CN=SoulStream Gemini Test Preview, OU=QA, O=SoulStream, C=IN'
+          NUMBER=$((328000 + GITHUB_RUN_NUMBER))
+          flutter build apk --release --no-pub \
+            --build-name="1.0.328-gemini-preview.${GITHUB_RUN_NUMBER}" --build-number="$NUMBER" \
+            --dart-define=SOULSTREAM_PREVIEW=true --dart-define=SOULSTREAM_PRIVATE_TEST_BUILD=true \
+            --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io
+      - name: Verify separate package, certificate and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p preview-output
+          APK=preview-output/SoulStream-v328-Gemini-Preview.apk
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          EXPECTED="com.soulstream.app.preview.b$((328000 + GITHUB_RUN_NUMBER))a${GITHUB_RUN_ATTEMPT}"
+          "$TOOLS/aapt2" dump badging "$APK" > preview-output/badging.txt
+          ACTUAL="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" preview-output/badging.txt)"
+          printf 'Expected %s\nActual %s\n' "$EXPECTED" "$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+          test "$ACTUAL" != com.soulstream.app
+          "$TOOLS/apksigner" verify --print-certs "$APK" | tee preview-output/signature.txt
+          (cd preview-output; sha256sum SoulStream-v328-Gemini-Preview.apk > SHA256SUMS)
+          cat preview-output/SHA256SUMS
+      - name: Upload verified test APK before independent emulator smoke
+        uses: actions/upload-artifact@v4
+        with:
+          name: soulstream-v328-gemini-combined-preview
+          path: preview-output/
+          if-no-files-found: error
+  smoke:
+    runs-on: ubuntu-24.04
+    needs: build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: soulstream-v328-gemini-combined-preview
+          path: preview-output
+      - name: Require working hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo '::error::Android emulator infrastructure unavailable: runner has no /dev/kvm; APK already built, but launch cannot be verified here.'
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -w /dev/kvm
+      - name: Verify actual install and offline app launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 240
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            cd preview-output
+            sha256sum -c SHA256SUMS
+            PKG="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" badging.txt)"
+            test "$PKG" = "com.soulstream.app.preview.b$((328000 + GITHUB_RUN_NUMBER))a${GITHUB_RUN_ATTEMPT}"
+            adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+            adb -s emulator-5554 shell svc wifi disable
+            adb -s emulator-5554 shell svc data disable
+            adb -s emulator-5554 install SoulStream-v328-Gemini-Preview.apk
+            adb -s emulator-5554 shell pm path "$PKG"
+            adb -s emulator-5554 logcat -c
+            adb -s emulator-5554 shell am start -W -n "$PKG/com.soulstream.app.MainActivity"
+            sleep 12
+            PID="$(adb -s emulator-5554 shell pidof "$PKG" | tr -d '\r')"
+            echo "App process: $PID"
+            test -n "$PID"
+            adb -s emulator-5554 shell dumpsys activity activities | grep -F "$PKG" > activity.txt
+            adb -s emulator-5554 logcat -d -s AndroidRuntime:E > runtime.txt
+            ! grep -F "Process: $PKG," runtime.txt
+            adb -s emulator-5554 exec-out screencap -p > smoke-home.png
+            test -s smoke-home.png
+      - name: Save launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soulstream-v328-gemini-launch-evidence
+          path: |
+            preview-output/activity.txt
+            preview-output/runtime.txt
+            preview-output/smoke-home.png
+          if-no-files-found: ignore

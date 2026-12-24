@@ -1171,7 +1171,6 @@ class YouTubeScreenState extends State<YouTubeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LyricsCredit(_lyrics),
               if (_lyrics.isSynced && _videoStateStream != null)
                 StreamBuilder<YoutubeVideoState>(
                   stream: _videoStateStream!,
@@ -1208,6 +1207,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                   ),
                 ),
               ),
+              LyricsCredit(_lyrics),
             ],
           ),
         ),

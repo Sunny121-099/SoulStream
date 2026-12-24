@@ -139,22 +139,13 @@ class InlineLyricPreview extends StatelessWidget {
     final lyric = source == null || !hinglish
         ? source
         : HinglishLyrics.line(source);
-    // Keep attribution at the opposite leading corner, in this same
-    // compact row. Give the timed lyric the remaining trailing space.
+    // Show the timed lyric first, followed by its small required source
+    // credit in the same compact row. Keep the expansion control at the end.
     final credited = lines.isNotEmpty && lyrics.needsCredit;
     return InkWell(
       onTap: onTap,
       child: LayoutBuilder(builder: (context, constraints) {
         return Row(children: [
-          if (credited) ...[
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .48),
-              child: openCreditLink == null
-                  ? LyricsCredit(lyrics, compact: true)
-                  : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!),
-            ),
-            const SizedBox(width: 6),
-          ],
           Expanded(
             child: Align(
               heightFactor: 1,
@@ -164,6 +155,15 @@ class InlineLyricPreview extends StatelessWidget {
               child: _lyricContent(lyric, i, lines, credited),
             ),
           ),
+          if (credited) ...[
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .48),
+              child: openCreditLink == null
+                  ? LyricsCredit(lyrics, compact: true)
+                  : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!),
+            ),
+          ],
           const Tooltip(
             message: 'Open full lyrics',
             child: Icon(Icons.chevron_right, size: 18),

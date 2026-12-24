@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:soulstream/services/youtube_public_client.dart';
 
 String _audioFormat(bool lowQuality) =>
-    lowQuality ? 'worstaudio[ext=webm]' : 'bestaudio[ext=webm]';
+    lowQuality ? 'worstaudio[ext=webm]' : 'ba';
 
 typedef PreviewAudio = ({
   Uri url,
