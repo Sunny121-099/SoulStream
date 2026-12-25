@@ -19,8 +19,8 @@ permissions:
 
 jobs:
   candidate:
-    # Explicit manual candidate from canonical main; never publishes a release.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
+    # Explicit manual candidate from the exact approved hotfix review branch; never publishes.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/v328-updater-hotfix' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -46,8 +46,9 @@ jobs:
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.ContinuityProbe
           java -cp "$RUNNER_TEMP/hires-probe" com.soulstream.audio.LosslessHeaderProbe
           node --test test/song_share_web_test.mjs
-          javac --release 8 -d "$RUNNER_TEMP/update-probe" android/app/src/main/java/com/soulstream/app/AppUpdateUrlPolicy.java android/checks/AppUpdatePolicyProbe.java
+          javac --release 8 -d "$RUNNER_TEMP/update-probe" android/app/src/main/java/com/soulstream/app/AppUpdateUrlPolicy.java android/checks/AppUpdatePolicyProbe.java android/app/src/main/java/com/soulstream/app/AppUpdateTransfer.java android/checks/AppUpdateTransferProbe.java
           java -cp "$RUNNER_TEMP/update-probe" AppUpdatePolicyProbe
+          java -cp "$RUNNER_TEMP/update-probe" AppUpdateTransferProbe
           flutter test --no-pub --dart-define=SOULSTREAM_TRACK_LINKS_READY=true --dart-define=SOULSTREAM_TRACK_LINKS_HOST=craftedbysunny.github.io test/song_share_link_test.dart test/shared_song_screen_test.dart
           flutter test --no-pub test/analytics_consent_test.dart test/app_update_tile_test.dart test/app_update_release_notes_test.dart test/download_service_test.dart test/soulmate_name_sheet_widget_test.dart test/soulmate_name_preferences_test.dart
       - name: Verify recognition backend contracts

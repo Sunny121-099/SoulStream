@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_logo_service.dart';
 import '../services/app_update.dart';
+import '../services/app_update_poster.dart';
 import '../services/foreground_update_scheduler.dart';
 
 class AppUpdateTile extends StatelessWidget {
@@ -58,6 +59,7 @@ class AppUpdateTile extends StatelessWidget {
     try {
       await showDialog<void>(
         context: context,
+        barrierDismissible: false,
         animationStyle: MediaQuery.disableAnimationsOf(context)
             ? AnimationStyle.noAnimation
             : null,
@@ -165,6 +167,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   String? _latestVersion;
   String? _checkError;
   String? _downloadedUrl;
+  String? _downloadFailure;
+  int? _receivedBytes;
+  int? _totalBytes;
   bool _checking = true;
   bool _working = false;
   String _state = 'idle';
@@ -260,6 +265,9 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       setState(() {
         _state = status['state'] as String? ?? 'idle';
         _downloadedUrl = status['url'] as String?;
+        _downloadFailure = status['reason'] as String?;
+        _receivedBytes = received;
+        _totalBytes = total;
         _progress = total != null && total > 0 && received != null
             ? (received / total).clamp(0.0, 1.0)
             : null;
@@ -271,9 +279,15 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     } on PlatformException {
       if (mounted) {
         setState(() => _error = 'Couldn’t read the download status.');
+        if (_state == 'downloading') {
+          _poll?.cancel();
+          _poll = Timer(const Duration(seconds: 2), _readStatus);
+        }
       }
     }
   }
+
+  static String _mib(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
 
   bool get _readyToInstall =>
       _state == 'ready' &&
@@ -372,7 +386,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ],
             if (!downloading && !_readyToInstall) ...[
               const SizedBox(height: 14),
-              const _UpdatePoster(),
+              _UpdatePoster(uri: update.poster),
             ],
             const SizedBox(height: 14),
           ],
@@ -385,7 +399,12 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             'downloading' => 'Downloading the SoulStream update…',
             _ when _readyToInstall =>
               'Update downloaded. Android will ask you to confirm installation.',
-            'failed' when showAction => 'The download didn’t finish. Try again.',
+            'failed' when showAction => switch (_downloadFailure) {
+              'storage' => 'Not enough space for the update. Free some space, then retry.',
+              'verification' => 'The update could not be verified. Nothing was installed. Retry.',
+              'network' => 'The download was interrupted. Check your connection and retry.',
+              _ => 'The download didn’t finish. Try again.',
+            },
             _ when _checking => 'Checking GitHub…',
             _ when _checkError != null => _checkError!,
             _ when version != null => 'SoulStream $version is available.',
@@ -398,6 +417,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           if (_checking || downloading) ...[
             const SizedBox(height: 14),
             LinearProgressIndicator(value: downloading ? _progress : null),
+            if (downloading && _receivedBytes != null)
+              Text(_progress != null && _totalBytes != null
+                  ? '${(_progress! * 100).floor()}% downloaded • ${_mib(_receivedBytes!)} / ${_mib(_totalBytes!)}'
+                  : '${_mib(_receivedBytes!)} downloaded'),
           ],
           if (update != null) ...[
             const SizedBox(height: 16),
@@ -425,7 +448,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             icon: Icon(_readyToInstall
                 ? Icons.install_mobile_rounded
                 : Icons.system_update_alt_rounded),
-            label: Text(_readyToInstall ? 'Install update' : 'Update Now'),
+            label: Text(_readyToInstall ? 'Install update' : _state == 'failed' ? 'Retry download' : 'Update Now'),
           ),
       ],
     );
@@ -505,9 +528,33 @@ class _UpdateKindBadge extends StatelessWidget {
   }
 }
 
-/// Bundled promotional image, never a remote image from arbitrary notes.
-class _UpdatePoster extends StatelessWidget {
-  const _UpdatePoster();
+/// Bundled artwork stays visible while the verified release poster loads.
+class _UpdatePoster extends StatefulWidget {
+  const _UpdatePoster({this.uri});
+  final Uri? uri;
+
+  @override
+  State<_UpdatePoster> createState() => _UpdatePosterState();
+}
+
+class _UpdatePosterState extends State<_UpdatePoster> {
+  Future<Uint8List?>? _poster;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _UpdatePoster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.uri != widget.uri) _load();
+  }
+
+  void _load() {
+    _poster = widget.uri == null ? null : AppUpdatePoster.load(widget.uri!);
+  }
 
   @override
   Widget build(BuildContext context) => Center(
@@ -517,7 +564,21 @@ class _UpdatePoster extends StatelessWidget {
             borderRadius: BorderRadius.circular(13),
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: Image.asset(
+              child: _poster == null ? _bundled() : FutureBuilder<Uint8List?>(
+                key: ValueKey(widget.uri),
+                future: _poster,
+                builder: (_, snapshot) => snapshot.data == null ? _bundled() : Image.memory(
+                  snapshot.data!, key: const ValueKey('app-update-release-poster'),
+                  semanticLabel: 'SoulStream release artwork', fit: BoxFit.contain, cacheWidth: 960,
+                  errorBuilder: (_, __, ___) => _bundled(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _bundled() => Image.asset(
                 'assets/update/soulstream-pearl-white.webp',
                 key: const ValueKey('app-update-pearl-poster'),
                 semanticLabel: 'SoulStream promotional artwork',
@@ -532,11 +593,7 @@ class _UpdatePoster extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ),
-      );
+              );
 }
 
 class _UpdateNotesCard extends StatelessWidget {

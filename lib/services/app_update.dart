@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_release_notes.dart';
+import 'app_update_poster.dart';
 import 'github_repo_identity.dart';
 export 'app_release_notes.dart' show AppReleaseKind;
 
@@ -21,7 +22,7 @@ class AppReleaseUnavailable extends FormatException {
 
 class AppUpdate {
   const AppUpdate(this.version, this.apk, {this.releaseNotes, this.releasePage,
-    this.releaseKind = AppReleaseKind.recommended, this.releaseSummary});
+    this.releaseKind = AppReleaseKind.recommended, this.releaseSummary, this.poster});
 
   static final releases = SoulStreamGitHub.releaseList(SoulStreamGitHub.migratedOwner);
   static final _stableTag = RegExp(r'^v\d+\.\d+\.\d+$');
@@ -32,6 +33,7 @@ class AppUpdate {
   final Uri? releasePage;
   final AppReleaseKind releaseKind;
   final String? releaseSummary;
+  final Uri? poster;
   static const channel = MethodChannel('com.soulstream.app/local_audio');
 
   static Future<String> installedVersion() async {
@@ -152,7 +154,8 @@ class AppUpdate {
     final presentation = parseAppReleasePresentation(release['body']);
     return _checkTag(installed, tag, apk, page,
       notes: presentation.notes, kind: presentation.kind,
-      summary: presentation.summary);
+      summary: presentation.summary,
+      poster: AppUpdatePoster.fromAssets(assets, owner, tag));
   }
 
   static void _validateTag(String tag) {
@@ -165,14 +168,14 @@ class AppUpdate {
 
   static AppReleaseCheck _checkTag(String installed, String tag, Uri apk, Uri page,
       {String? notes, AppReleaseKind kind = AppReleaseKind.recommended,
-        String? summary}) => AppReleaseCheck(
+        String? summary, Uri? poster}) => AppReleaseCheck(
       latestVersion: tag.substring(1),
       update: _newerVersion(installed, tag, apk, page,
-        notes: notes, kind: kind, summary: summary),
+        notes: notes, kind: kind, summary: summary, poster: poster),
     );
 
   static AppUpdate? _newerVersion(String installed, String tag, Uri apk, Uri page,
-      {String? notes, required AppReleaseKind kind, String? summary}) {
+      {String? notes, required AppReleaseKind kind, String? summary, Uri? poster}) {
     final installedParts = _versionParts(installed);
     final latestParts = _versionParts(tag);
     if (installedParts == null || latestParts == null) {
@@ -184,7 +187,7 @@ class AppUpdate {
       if (i == latestParts.length - 1) return null;
     }
     return AppUpdate(latestParts.join('.'), apk, releasePage: page,
-      releaseNotes: notes, releaseKind: kind, releaseSummary: summary);
+      releaseNotes: notes, releaseKind: kind, releaseSummary: summary, poster: poster);
   }
 
   static List<int>? _versionParts(String version) {

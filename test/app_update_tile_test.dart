@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:soulstream/services/app_update_poster.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,6 +71,31 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets('actual settings popup shows bundled fallback then tagged release poster', (tester) async {
+    final uri = AppUpdatePoster.url('craftedbysunny', 'v1.0.329');
+    final pending = Completer<http.Response>();
+    final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaGD4DwAChAGA+gVWHQAAAABJRU5ErkJggg==');
+    await http.runWithClient(() async {
+      await open(tester, (_) async => AppUpdate.releaseDetails('1.0.328', {
+        'tag_name': 'v1.0.329',
+        'assets': [
+          {'name': 'app-release.apk', 'browser_download_url': 'https://github.com/craftedbysunny/SoulStream/releases/download/v1.0.329/app-release.apk'},
+          {'name': 'SoulStream-v1.0.329-poster.png', 'browser_download_url': uri.toString(), 'size': png.length},
+        ],
+      }));
+      expect(find.byKey(const ValueKey('app-update-pearl-poster')), findsOneWidget);
+      pending.complete(http.Response.bytes(png, 200, headers: {'content-type': 'image/png'}));
+      await tester.runAsync(() async => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-update-release-poster')), findsOneWidget);
+      expect(find.text('Update Now'), findsOneWidget);
+      await close(tester);
+    }, () => MockClient((request) {
+      expect(request.url, uri);
+      return pending.future;
+    }));
+  });
 
   testWidgets('a preview as Latest leaves installed version visible', (tester) async {
     // A staged legacy APK must not restore a blind Install button either.
@@ -219,6 +248,21 @@ void main() {
     }
   });
 
+  testWidgets('failed transfer offers in-app retry with a specific message', (tester) async {
+    downloaded = {'state': 'failed', 'reason': 'network'};
+    final apk = Uri.parse('https://github.com/craftedbysunny/SoulStream/releases/download/v1.0.329/app-release.apk');
+    await open(tester, (_) async => AppReleaseCheck(
+      latestVersion: '1.0.329', update: AppUpdate('1.0.329', apk)));
+    expect(find.text('The download was interrupted. Check your connection and retry.'), findsOneWidget);
+    expect(find.text('Retry download'), findsOneWidget);
+    expect(find.textContaining('browser'), findsNothing);
+    downloaded = {'state': 'idle'};
+    await tester.tap(find.text('Retry download'));
+    await tester.pumpAndSettle();
+    expect(calls.where((call) => call.method == 'startAppUpdate').single.arguments, {'url': apk.toString()});
+    await close(tester);
+  });
+
   testWidgets('actual download progress is shown without a duplicate action',
       (tester) async {
     downloaded = {
@@ -235,6 +279,7 @@ void main() {
       expect(find.text('Downloading the SoulStream update…'), findsOneWidget);
       expect(tester.widget<LinearProgressIndicator>(
           find.byType(LinearProgressIndicator)).value, .25);
+      expect(find.textContaining('25% downloaded'), findsOneWidget);
       expect(find.text('Update Now'), findsNothing);
       expect(find.text('Install update'), findsNothing);
       expect(find.byKey(const ValueKey('app-update-pearl-poster')), findsNothing);

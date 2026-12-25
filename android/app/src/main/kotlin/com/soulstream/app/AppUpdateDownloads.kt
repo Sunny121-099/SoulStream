@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
@@ -26,6 +27,8 @@ internal class AppUpdateDownloads(private val activity: Activity) {
         @Volatile private var transfer: Map<String, Any>? = null
     }
 
+    private class UpdateFailure(val reason: String) : IOException(reason)
+
     @Synchronized
     fun start(url: String) {
         // Private side-by-side previews must never install the production APK.
@@ -42,19 +45,23 @@ internal class AppUpdateDownloads(private val activity: Activity) {
 
         val destination = apk
         val preferences = prefs
-        transfer = mapOf("state" to "downloading")
+        transfer = mapOf("state" to "downloading", "url" to url)
         Thread {
             val partial = File(destination.parentFile, ".staged.apk")
             try {
                 destination.parentFile?.mkdirs()
-                download(URL(url), partial, tag)
-                require(verifiedArchive(partial, tag))
-                require(partial.renameTo(destination))
+                if ((destination.parentFile?.usableSpace ?: 0L) < 1L) {
+                    throw UpdateFailure("storage")
+                }
+                downloadWithRetry(URL(url), partial, tag)
+                if (!verifiedArchive(partial, tag)) throw UpdateFailure("verification")
+                if (!partial.renameTo(destination)) throw UpdateFailure("storage")
                 preferences.edit().putString("url", url)
                     .putString("installedVersion", version).apply()
                 transfer = null
-            } catch (_: Exception) {
-                transfer = mapOf("state" to "failed")
+            } catch (failure: Exception) {
+                val reason = (failure as? UpdateFailure)?.reason ?: "network"
+                transfer = mapOf("state" to "failed", "reason" to reason, "url" to url)
             } finally {
                 partial.delete()
             }
@@ -78,6 +85,23 @@ internal class AppUpdateDownloads(private val activity: Activity) {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) } == officialSigner
     }
 
+    private fun downloadWithRetry(initialUrl: URL, file: File, tag: String) {
+        repeat(3) { attempt ->
+            file.delete()
+            try {
+                transfer = mapOf("state" to "downloading", "received" to 0L,
+                    "url" to initialUrl.toExternalForm())
+                download(initialUrl, file, tag)
+                return
+            } catch (failure: IOException) {
+                // Retry transport failures only. Never retry policy, storage,
+                // HTTP permission or archive-validation errors automatically.
+                if (failure is UpdateFailure || attempt == 2) throw failure
+                Thread.sleep(1000L * (attempt + 1))
+            }
+        }
+    }
+
     private fun download(initialUrl: URL, file: File, tag: String) {
         require(tag == AppUpdateUrlPolicy.stableTag(initialUrl.toExternalForm()))
         var url = initialUrl
@@ -85,8 +109,8 @@ internal class AppUpdateDownloads(private val activity: Activity) {
             require(AppUpdateUrlPolicy.allowed(url, tag))
             val connection = url.openConnection() as HttpsURLConnection
             try {
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 20_000
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 45_000
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("User-Agent", "SoulStream")
                 val response = connection.responseCode
@@ -96,30 +120,31 @@ internal class AppUpdateDownloads(private val activity: Activity) {
                     url = target
                     return@repeat
                 }
-                require(response == 200)
+                if (response != 200) {
+                    if (response == 408 || response == 429 || response >= 500)
+                        throw IOException("Temporary download failure")
+                    throw UpdateFailure("network")
+                }
                 val total = connection.contentLengthLong
-                require(total <= maxBytes)
-                var received = 0L
-                var reported = 0L
-                connection.inputStream.use { input ->
-                    file.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            received += read
-                            require(received <= maxBytes)
-                            output.write(buffer, 0, read)
-                            if (received - reported >= 256 * 1024) {
-                                reported = received
+                if (total > maxBytes) throw UpdateFailure("verification")
+                if (total > 0 && total > (file.parentFile?.usableSpace ?: 0L))
+                    throw UpdateFailure("storage")
+                try {
+                    connection.inputStream.use { input ->
+                        file.outputStream().use { output ->
+                            AppUpdateTransfer.copy(input, output, total, maxBytes) { received ->
                                 transfer = mapOf(
-                                    "state" to "downloading", "received" to received, "total" to total
+                                    "state" to "downloading", "received" to received, "total" to total,
+                                    "url" to initialUrl.toExternalForm()
                                 )
                             }
                         }
                     }
+                } catch (_: AppUpdateTransfer.Oversize) {
+                    throw UpdateFailure("verification")
+                } catch (_: AppUpdateTransfer.StorageFailure) {
+                    throw UpdateFailure("storage")
                 }
-                require(received > 0 && (total < 0 || received == total))
                 return
             } finally {
                 connection.disconnect()
