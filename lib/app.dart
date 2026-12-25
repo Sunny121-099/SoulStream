@@ -23,7 +23,9 @@ import 'services/app_haptics.dart';
 import 'services/analytics_events.dart';
 import 'services/analytics_runtime.dart';
 import 'services/app_preferences.dart';
+import 'services/soul_color_mode.dart';
 import 'services/scroll_frame_budget.dart';
+import 'services/foreground_update_scheduler.dart';
 import 'services/player_manager.dart';
 import 'services/soulmate_firebase_transport.dart';
 import 'widgets/soulmate_entry.dart';
@@ -86,7 +88,9 @@ class SoulStreamApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SoulmateConfigScope(config: soulmateConfig, child: MaterialApp(
+    return SoulmateConfigScope(config: soulmateConfig, child: ValueListenableBuilder<SoulColorMode>(
+      valueListenable: SoulColorPreference.instance,
+      builder: (context, mode, _) => MaterialApp(
       title: 'SoulStream',
       debugShowCheckedModeBanner: false,
       navigatorKey: _rootNavigatorKey,
@@ -109,7 +113,8 @@ class SoulStreamApp extends StatelessWidget {
           ),
         ),
       )),
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
+      themeAnimationDuration: Duration.zero,
+      theme: SoulPalette.apply(ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: Colors.black,
         colorScheme: const ColorScheme.dark(
           primary: Colors.white,
@@ -138,9 +143,9 @@ class SoulStreamApp extends StatelessWidget {
           elevation: 8,
         ),
         dividerColor: Colors.white12,
-      ),
+      ), mode),
       home: const AnalyticsConsentPrompt(child: MainNavigationScreen()),
-    ));
+    )));
   }
 }
 
@@ -356,7 +361,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     ..addStatusListener((_) => _syncAtmosphereSurface());
 
   bool _playerExpanded = false;
-  Timer? _updatePromptTimer;
+  final _automaticUpdatePrompt = AutomaticAppUpdatePrompt();
+  late final ForegroundUpdateScheduler _updateScheduler = ForegroundUpdateScheduler(
+    enabled: _automaticUpdatePrompt.enabled,
+    attempt: () => _automaticUpdatePrompt.attempt(
+      context,
+      isForeground: () => _updateScheduler.isForeground,
+      canPrompt: () => _canPresentUpdate,
+    ),
+  );
   final _scrollBudget = ScrollFrameBudget();
   final _scrollClock = Stopwatch()..start();
   Duration? _lastVerticalScroll;
@@ -391,17 +404,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
   late final AppLifecycleListener _updateLifecycle;
 
   bool get _canPresentUpdate =>
-      mounted && !_searchOpen && !_playerExpanded &&
+      mounted && _currentIndex == 0 && _homePageDepth <= 1 &&
+      !_searchOpen && !_playerExpanded && _tabDragTarget == null &&
+      !_tabPortalCtrl.isAnimating && !_playerExpandCtrl.isAnimating &&
+      !_searchPortalCtrl.isAnimating &&
       !AnalyticsConsentPrompt.isPresenting &&
       _rootPageDepth.value == 1 &&
+      ModalRoute.of(context)?.isCurrent == true &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   void _checkPendingUpdate() {
-    if (AppUpdateTile.hasPendingPrompt && _canPresentUpdate) {
-      unawaited(AppUpdateTile.promptIfAvailable(
-        context, canPrompt: () => _canPresentUpdate,
-      ));
-    }
+    if (_canPresentUpdate) _updateScheduler.nudgeIfWaitingForUi();
   }
 
   void _onPlayerExpandTick() {
@@ -732,13 +745,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
       unawaited(resumeSpotifyBrowserSignIn(context));
       unawaited(_openPendingSharedTrack());
     });
-    _updateLifecycle = AppLifecycleListener(onResume: _checkPendingUpdate);
-    _updatePromptTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
-      unawaited(AppUpdateTile.promptIfAvailable(
-        context, canPrompt: () => _canPresentUpdate,
-      ));
+    _updateLifecycle = AppLifecycleListener(onStateChange: (state) {
+      if (state == AppLifecycleState.resumed) {
+        _updateScheduler.resume();
+        _checkPendingUpdate();
+      } else {
+        _updateScheduler.pause();
+      }
     });
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _updateScheduler.resume();
+    }
   }
 
   void _onPlayerUpdate() {
@@ -754,7 +771,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
     if (!kDebugMode) {
       SchedulerBinding.instance.removeTimingsCallback(_sampleScrollFrames);
     }
-    _updatePromptTimer?.cancel();
+    _updateScheduler.dispose();
     _updateLifecycle.dispose();
     PlayerSheetController.instance.detach(
       onExpand: _expandPlayer,
@@ -832,10 +849,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen>
         }
       },
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         body: Stack(
           fit: StackFit.expand,
           children: [
+            if (SoulPalette.enabled(context))
+              const DecoratedBox(decoration: BoxDecoration(gradient: SoulPalette.aura)),
             // Dimensional 3D Tab Deck + Lazy Search wrapped in Background depth scale during Player morph
             AnimatedBuilder(
               animation: _playerExpandCtrl,
@@ -1238,8 +1257,8 @@ class _GlassNavDock extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: switch (glass) {
                     LiquidGlassTreatment.glass => null,
-                    LiquidGlassTreatment.opaque => const Color(0xFF181820),
-                    LiquidGlassTreatment.original => const Color(0xC2141418),
+                    LiquidGlassTreatment.opaque => SoulPalette.tone(context, const Color(0xFF181820), SoulPalette.elevated),
+                    LiquidGlassTreatment.original => SoulPalette.tone(context, const Color(0xC2141418), const Color(0xF01D243A)),
                   },
                   gradient: glass == LiquidGlassTreatment.glass
                       ? LiquidGlassTreatment.dockSurface(
@@ -1266,7 +1285,7 @@ class _GlassNavDock extends StatelessWidget {
                         heightFactor: 1,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
+                            color: SoulPalette.tone(context, Colors.white.withValues(alpha: 0.16), const Color(0xFF383E61)),
                             borderRadius: BorderRadius.circular(999),
                           ),
                         ),

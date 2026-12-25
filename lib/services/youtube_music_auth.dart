@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<Map<String, String>> youtubeMusicCatalogHeaders() async {
@@ -21,6 +22,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
   static const _cookieKey = 'ytm_auth_cookie';
   static const _accountKey = 'ytm_account_name';
   static const _historySyncKey = 'ytm_history_sync_session_v1';
+  static const _likedSongsImportKey = 'ytm_liked_songs_import_session_v1';
   static const _givenNameKey = 'ytm_given_name';
   static const _channel = MethodChannel('com.soulstream.app/local_audio');
 
@@ -31,7 +33,12 @@ class YouTubeMusicAuth extends ChangeNotifier {
   int _historyConsentRevision = 0;
   String _historySession = '';
   String _historyConsent = '';
+  String _likedSongsConsent = '';
+  int _likedSongsConsentChange = 0;
   Future<void>? _loadFuture;
+  Future<String?>? _profileLookup;
+  int _profileLookupRevision = -1;
+  DateTime? _profileAttemptAt;
 
   bool get isSignedIn => extractSapisid(_cookie) != null;
   String get accountName => _accountName;
@@ -40,6 +47,31 @@ class YouTubeMusicAuth extends ChangeNotifier {
   int get historyConsentRevision => _historyConsentRevision;
   bool get historySyncEnabled => isSignedIn &&
       _historySession.isNotEmpty && _historyConsent == _historySession;
+
+  /// Read-only account library permission; separate from listening history sync.
+  /// The stored marker binds to the same local session, never a remote identity.
+  bool get likedSongsImportEnabled => isSignedIn &&
+      _historySession.isNotEmpty && _likedSongsConsent == _historySession;
+
+  Future<void> setLikedSongsImportEnabled(bool enabled) async {
+    if (enabled && !isSignedIn) return;
+    final revision = _sessionChange;
+    final change = ++_likedSongsConsentChange;
+    final session = _historySession;
+    if (!enabled) {
+      _likedSongsConsent = '';
+      notifyListeners();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (revision != _sessionChange || change != _likedSongsConsentChange) return;
+    final saved = enabled
+        ? await prefs.setString(_likedSongsImportKey, session)
+        : await prefs.remove(_likedSongsImportKey);
+    if (!saved) throw StateError('Could not save liked songs preference.');
+    if (revision != _sessionChange || change != _likedSongsConsentChange) return;
+    _likedSongsConsent = enabled ? session : '';
+    notifyListeners();
+  }
 
   static String _historySessionFor(String cookie) =>
       extractSapisid(cookie) == null ? '' :
@@ -87,8 +119,106 @@ class YouTubeMusicAuth extends ChangeNotifier {
       return null;
     }
     final first = value.split(RegExp(r'\s+')).first;
+    if (const {'you', 'listener', 'user', 'guest', 'anonymous', 'google',
+      'youtube', 'spotify', 'account', 'unknown', 'null', 'undefined',
+      'profile'}.contains(first.toLowerCase())) return null;
     return RegExp(r"^\p{L}[\p{L}\p{M}\u200c\u200d'’.-]*$", unicode: true).hasMatch(first)
         ? first : null;
+  }
+
+  /// Repair an existing authenticated session whose WebView surfaced cookies
+  /// before its account header rendered. This reads only the active name from
+  /// the same YouTube Music web session; no new scopes, account IDs or analytics.
+  Future<String?> refreshListenerName() async {
+    await ensureLoaded();
+    if (!isSignedIn) return null;
+    final known = safeFirstName(listenerName);
+    if (known != null) return known;
+    final revision = _sessionChange;
+    final pending = _profileLookup;
+    if (_profileLookupRevision == revision && pending != null) {
+      return pending;
+    }
+    final now = DateTime.now();
+    if (_profileLookupRevision == revision && _profileAttemptAt != null &&
+        now.difference(_profileAttemptAt!) < const Duration(seconds: 30)) {
+      return null;
+    }
+    _profileLookupRevision = revision;
+    _profileAttemptAt = now;
+    final lookup = _readActiveProfile(revision, authHeaders());
+    _profileLookup = lookup;
+    try {
+      return await lookup;
+    } finally {
+      if (identical(_profileLookup, lookup)) _profileLookup = null;
+    }
+  }
+
+  static String? activeProfileFirstName(Object? response) {
+    // Read only the active account header; never select an account switcher,
+    // channel handle, email, artist, or other text from an unrelated renderer.
+    if (response is! Map || response['actions'] is! List) return null;
+    final names = <String>{};
+    for (final action in response['actions'] as List) {
+      if (action is! Map) continue;
+      final open = action['openPopupAction'];
+      final popup = open is Map ? open['popup'] : null;
+      final menu = popup is Map ? popup['multiPageMenuRenderer'] : null;
+      final header = menu is Map ? menu['header'] : null;
+      final active = header is Map ? header['activeAccountHeaderRenderer'] : null;
+      final name = active is Map ? active['accountName'] : null;
+      if (name is! Map) continue;
+      final runs = name['runs'];
+      final raw = runs is List && runs.isNotEmpty &&
+              runs.every((run) => run is Map && run['text'] is String)
+          ? runs.map((run) => (run as Map)['text'] as String).join()
+          : name['simpleText'];
+      if (raw is String) {
+        final safe = safeFirstName(raw);
+        if (safe != null) names.add(safe);
+      }
+    }
+    return names.length == 1 ? names.single : null;
+  }
+
+  Future<String?> _readActiveProfile(int revision, Map<String, String> headers) async {
+    final client = http.Client();
+    try {
+      if (headers.isEmpty) return null;
+      final date = DateTime.now();
+      final day = '${date.year}${date.month.toString().padLeft(2, '0')}${date.day.toString().padLeft(2, '0')}';
+      final request = http.Request('POST', Uri.https('music.youtube.com',
+          '/youtubei/v1/account/account_menu', {'prettyPrint': 'false'}))
+        ..followRedirects = false
+        ..headers.addAll({...headers, 'Content-Type': 'application/json',
+          'Accept': 'application/json', 'Origin': 'https://music.youtube.com'})
+        ..body = jsonEncode({'context': {'client': {'clientName': 'WEB_REMIX',
+          'clientVersion': '1.$day.01.00', 'hl': 'en', 'gl': 'IN'}}});
+      final reply = await client.send(request).timeout(const Duration(seconds: 3));
+      if (reply.statusCode != 200 || revision != _sessionChange || !isSignedIn) return null;
+      final bytes = await reply.stream.fold<List<int>>(<int>[], (all, chunk) {
+        if (all.length + chunk.length > 512 * 1024) {
+          throw const FormatException('Profile response too large');
+        }
+        return all..addAll(chunk);
+      }).timeout(const Duration(seconds: 1));
+      final name = activeProfileFirstName(jsonDecode(utf8.decode(bytes)));
+      if (name == null || revision != _sessionChange || !isSignedIn) return null;
+      final prefs = await SharedPreferences.getInstance();
+      if (revision != _sessionChange || !isSignedIn) return null;
+      // Persist only the sanitized first name, without changing cookie or
+      // history-sync revisions; a newer session always wins.
+      await prefs.setString(_givenNameKey, name);
+      if (revision != _sessionChange || !isSignedIn) return null;
+      _givenName = name;
+      notifyListeners();
+      return name;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
   }
 
   Future<void> ensureLoaded() => _loadFuture ??= _load();
@@ -102,6 +232,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
       _accountName = (prefs.getString(_accountKey) ?? '').trim();
       _historySession = _historySessionFor(_cookie);
       _historyConsent = prefs.getString(_historySyncKey) ?? '';
+      _likedSongsConsent = prefs.getString(_likedSongsImportKey) ?? '';
       notifyListeners();
     } catch (_) {}
   }
@@ -113,6 +244,10 @@ class YouTubeMusicAuth extends ChangeNotifier {
   }) async {
     final change = ++_sessionChange;
     final sameSession = _historySessionFor(cookie.trim()) == _historySession && _historySession.isNotEmpty;
+    if (!sameSession) {
+      _likedSongsConsent = '';
+      _likedSongsConsentChange++;
+    }
     final oldGivenName = _givenName;
     final oldAccountName = _accountName;
     _givenName = safeFirstName(givenName) ?? (sameSession ? oldGivenName : '');
@@ -122,6 +257,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (change != _sessionChange) return;
+      if (!sameSession) await prefs.remove(_likedSongsImportKey);
       if (change != _sessionChange) return;
       await prefs.setString(_cookieKey, _cookie);
       if (change != _sessionChange) return;
@@ -146,6 +283,8 @@ class YouTubeMusicAuth extends ChangeNotifier {
     _accountName = '';
     _historySession = '';
     _historyConsent = '';
+    _likedSongsConsent = '';
+    _likedSongsConsentChange++;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -155,6 +294,7 @@ class YouTubeMusicAuth extends ChangeNotifier {
         prefs.remove(_accountKey),
         prefs.remove(_givenNameKey),
         prefs.remove(_historySyncKey),
+        prefs.remove(_likedSongsImportKey),
       ]);
     } catch (_) {}
   }

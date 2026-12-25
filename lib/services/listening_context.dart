@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -19,7 +20,48 @@ typedef GeminiExchange = ({
   String? copy,
   Object? reply,
   int? statusCode,
+  SoulAiRequestStatus requestStatus,
 });
+
+enum SoulAiOutcome {
+  success, disabled, cancelled, invalidInput, rateLimited, timeout,
+  network, server, invalidResponse, rejected,
+}
+
+class SoulAiRequestStatus {
+  const SoulAiRequestStatus(this.outcome, {
+    this.httpStatus, this.attempts = 0, this.retryAfter,
+  });
+  final SoulAiOutcome outcome;
+  final int? httpStatus;
+  final int attempts;
+  final Duration? retryAfter;
+
+  String get label {
+    final http = httpStatus == null ? '' : ' · HTTP $httpStatus';
+    final result = switch (outcome) {
+      SoulAiOutcome.success => 'Success',
+      SoulAiOutcome.disabled => 'Soul AI unavailable or off',
+      SoulAiOutcome.cancelled => 'Cancelled',
+      SoulAiOutcome.invalidInput => 'Invalid request$http',
+      SoulAiOutcome.rateLimited => 'Rate limited$http',
+      SoulAiOutcome.timeout => 'Timed out',
+      SoulAiOutcome.network => 'Network unavailable',
+      SoulAiOutcome.server => 'Server unavailable$http',
+      SoulAiOutcome.invalidResponse => 'No usable result$http',
+      SoulAiOutcome.rejected => 'Request rejected$http',
+    };
+    return attempts > 1 ? '$result · $attempts attempts' : result;
+  }
+}
+
+class SoulChatAnswer {
+  const SoulChatAnswer(this.status, {this.text, this.query});
+  final SoulAiRequestStatus status;
+  final String? text;
+  final String? query;
+  bool get success => status.outcome == SoulAiOutcome.success && text != null;
+}
 
 typedef GeminiActivity = ({bool recording, List<GeminiExchange> exchanges});
 
@@ -96,7 +138,9 @@ class ListeningContext extends ChangeNotifier {
           : (!kIsWeb ? soulBackendUrl : ''),
     ),
     Future<bool> Function()? locationPermissionCheck,
+    Future<void> Function(Duration)? retryDelay,
   }) : _backend = _parseBackend(backendUrl),
+       _retryDelay = retryDelay ?? ((duration) => Future<void>.delayed(duration)),
        _locationPermissionCheck = locationPermissionCheck ?? _checkLocationPermission {
     ready = _load();
   }
@@ -108,6 +152,7 @@ class ListeningContext extends ChangeNotifier {
   static const _artistsKey = 'soul_preferred_artists';
 
   final Uri? _backend;
+  final Future<void> Function(Duration) _retryDelay;
   final _geminiActivity = ValueNotifier<GeminiActivity>(
     (recording: false, exchanges: const []),
   );
@@ -322,17 +367,49 @@ class ListeningContext extends ChangeNotifier {
     required Iterable<String> previous,
     String? lastQuery,
   }) async {
-    final context = await _musicRequestContext(input, SoulSearchMode.mood, artists);
-    if (context == null) return null;
+    final answer = await chatAboutMusicResult(
+      input, artists: artists, previous: previous, lastQuery: lastQuery,
+    );
+    return answer.success ? (text: answer.text!, query: answer.query!) : null;
+  }
+
+  /// Backwards compatible with the deployed API. A conversational reply can
+  /// legitimately have an empty query, but last_query must be null or nonempty.
+  Future<SoulChatAnswer> chatAboutMusicResult(
+    String input, {
+    required Iterable<String> artists,
+    required Iterable<String> previous,
+    String? lastQuery,
+    bool Function()? stillRelevant,
+  }) async {
+    if (input.trim().isEmpty) {
+      return const SoulChatAnswer(SoulAiRequestStatus(SoulAiOutcome.invalidInput));
+    }
+    final context = await _musicRequestContext(input.trim(), SoulSearchMode.mood, artists);
+    if (stillRelevant?.call() == false) {
+      return const SoulChatAnswer(SoulAiRequestStatus(SoulAiOutcome.cancelled));
+    }
+    if (context == null) {
+      return const SoulChatAnswer(SoulAiRequestStatus(SoulAiOutcome.disabled));
+    }
+    final history = previous
+        .map((text) => _metadata(text, ''))
+        .where((text) => text.isNotEmpty)
+        .toList();
+    final queryContext = _metadata(lastQuery ?? '', '');
+    var status = const SoulAiRequestStatus(SoulAiOutcome.disabled);
     final reply = await _requestAi('chat', jsonEncode({
       ...context,
-      'previous': previous.take(3).map((text) => _metadata(text, '')).toList(),
-      'last_query': lastQuery == null ? null : _metadata(lastQuery, ''),
-    }));
+      'previous': history.skip(history.length > 3 ? history.length - 3 : 0).toList(),
+      'last_query': queryContext.isEmpty ? null : queryContext,
+    }), onStatus: (value) => status = value, stillRelevant: stillRelevant);
     final text = reply?['reply'];
     final query = reply?['query'];
-    if (text is! String || text.trim().isEmpty || query is! String) return null;
-    return (
+    if (text is! String || text.trim().isEmpty || query is! String) {
+      return SoulChatAnswer(status);
+    }
+    return SoulChatAnswer(
+      status,
       text: String.fromCharCodes(text.trim().runes.take(320)),
       query: _metadata(query, ''),
     );
@@ -538,42 +615,121 @@ class ListeningContext extends ChangeNotifier {
     });
   }
 
+  // Only explicit chat turns receive an automatic retry. Background ranking,
+  // diagnostics and search retain their single-request behavior.
   Future<Map<String, dynamic>?> _requestAi(String action, String body,
-      {bool requestCopy = false}) async {
+      {bool requestCopy = false,
+       void Function(SoulAiRequestStatus)? onStatus,
+       bool Function()? stillRelevant}) async {
     final backend = _backend;
-    if (!enabled || backend == null) return null;
+    if (!enabled || backend == null) {
+      onStatus?.call(const SoulAiRequestStatus(SoulAiOutcome.disabled));
+      return null;
+    }
     final session = _activitySession;
     final startedAt = DateTime.now();
-    final request = http.Request(
-      'POST',
-      backend.replace(
-        path: '/v1/auto-moods/$action',
-        queryParameters: requestCopy ? {'copy': '1'} : null,
-      ),
-    )
-      ..followRedirects = false
-      ..headers['content-type'] = 'application/json'
-      ..body = body;
-    if (session != null && _activityDetails) {
-      request.headers['x-soulstream-activity'] = '1';
-    }
-    final client = http.Client();
+    bool canContinue() => enabled && (stillRelevant?.call() ?? true);
     int? statusCode;
     Map<String, dynamic>? reply;
+    Duration? retryAfter;
+    var attempts = 0;
+    var outcome = SoulAiOutcome.cancelled;
     try {
-      final response = await client
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(Duration(seconds: action == 'chat' ? 13 : 7));
-      statusCode = response.statusCode;
-      if (statusCode != 200) return null;
-      reply =
-          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>?;
-      return enabled ? reply : null;
-    } catch (_) {
+      for (var attempt = 0; attempt < (action == 'chat' ? 2 : 1); attempt++) {
+        if (!canContinue()) {
+          outcome = SoulAiOutcome.cancelled;
+          break;
+        }
+        attempts++;
+        statusCode = null;
+        retryAfter = null;
+        reply = null;
+        final request = http.Request(
+          'POST',
+          backend.replace(
+            path: '/v1/auto-moods/$action',
+            queryParameters: requestCopy ? {'copy': '1'} : null,
+          ),
+        )
+          ..followRedirects = false
+          ..headers['content-type'] = 'application/json'
+          ..body = body;
+        if (session != null && identical(session, _activitySession) && _activityDetails) {
+          request.headers['x-soulstream-activity'] = '1';
+        }
+        final client = http.Client();
+        String? delayHeader;
+        try {
+          final response = await client.send(request).then(http.Response.fromStream)
+              .timeout(Duration(seconds: action == 'chat' ? 13 : 7));
+          statusCode = response.statusCode;
+          delayHeader = response.headers['retry-after'];
+          final seconds = int.tryParse(delayHeader?.trim() ?? '');
+          if (seconds != null && seconds >= 0) {
+            // Cap metadata for display only; a long server cooldown never retries.
+            retryAfter = Duration(seconds: seconds.clamp(0, 86400).toInt());
+          }
+          if (!canContinue()) {
+            outcome = SoulAiOutcome.cancelled;
+            break;
+          }
+          if (statusCode == 200) {
+            try {
+              final parsed = jsonDecode(utf8.decode(response.bodyBytes));
+              if (parsed is! Map<String, dynamic>) throw const FormatException();
+              if (action == 'chat' &&
+                  (parsed['reply'] is! String ||
+                      (parsed['reply'] as String).trim().isEmpty ||
+                      parsed['query'] is! String)) {
+                throw const FormatException();
+              }
+              reply = parsed;
+              outcome = SoulAiOutcome.success;
+            } catch (_) {
+              outcome = SoulAiOutcome.invalidResponse;
+            }
+            // A malformed successful response is not a network timeout and
+            // should not consume another upstream request.
+            return reply;
+          }
+          outcome = switch (statusCode) {
+            400 || 413 || 415 || 422 => SoulAiOutcome.invalidInput,
+            429 => SoulAiOutcome.rateLimited,
+            408 => SoulAiOutcome.timeout,
+            >= 500 => SoulAiOutcome.server,
+            _ => SoulAiOutcome.rejected,
+          };
+        } on TimeoutException {
+          outcome = SoulAiOutcome.timeout;
+        } catch (_) {
+          outcome = SoulAiOutcome.network;
+        } finally {
+          // Close the previous client before another attempt, especially after
+          // an in-flight request timed out.
+          client.close();
+        }
+        final transient = outcome == SoulAiOutcome.timeout ||
+            outcome == SoulAiOutcome.network ||
+            const {500, 502, 503, 504}.contains(statusCode);
+        final shortRateLimit = statusCode == 429 &&
+            retryAfter != null && retryAfter <= const Duration(seconds: 3);
+        // Honor Retry-After (including HTTP-date/unknown formats conservatively:
+        // never retry early). Do not keep the composer waiting on long limits.
+        if (action != 'chat' || attempt != 0 || !canContinue() ||
+            !(transient || shortRateLimit) ||
+            (delayHeader != null && (retryAfter == null ||
+                retryAfter > const Duration(seconds: 3)))) {
+          break;
+        }
+        final delay = retryAfter != null && retryAfter > const Duration(milliseconds: 700)
+            ? retryAfter : const Duration(milliseconds: 700);
+        await _retryDelay(delay);
+      }
       return null;
     } finally {
-      client.close();
+      final requestStatus = SoulAiRequestStatus(outcome, httpStatus: statusCode,
+          attempts: attempts, retryAfter: retryAfter);
+      onStatus?.call(requestStatus);
       if (session != null && identical(session, _activitySession)) {
         final prompt = reply?['prompt'];
         final indices = reply?['indices'];
@@ -613,6 +769,7 @@ class ListeningContext extends ChangeNotifier {
             _ => null,
           },
           statusCode: statusCode,
+          requestStatus: requestStatus,
         );
         _geminiActivity.value = (
           recording: true,

@@ -17,15 +17,15 @@ class PlayerCover extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: artwork,
         builder: (context, _) {
-          final provider = artwork.forSong(song);
-          if (provider == null) return placeholder;
-          return Image(
+          final frame = artwork.frameForSong(song);
+          if (frame == null) return placeholder;
+          // RenderImage holds its own image clone. The service owns only the
+          // active validated frame and releases it when the recording changes.
+          return RawImage(
             key: ObjectKey(song),
-            image: provider,
+            image: frame.image,
+            scale: frame.scale,
             fit: BoxFit.cover,
-            frameBuilder: (_, child, frame, __) =>
-                frame == null ? placeholder : child,
-            errorBuilder: (_, __, ___) => placeholder,
           );
         },
       );

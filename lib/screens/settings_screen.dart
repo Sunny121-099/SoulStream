@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/app_haptics.dart';
 import '../services/app_logo_service.dart';
 import '../services/app_preferences.dart';
+import '../services/soul_color_mode.dart';
 import '../services/lyrics_service.dart';
 import '../services/audio_sources.dart';
 import '../services/navidrome_audio_source.dart';
@@ -20,7 +21,7 @@ import '../services/settings_registry.dart';
 import '../services/weather_atmosphere.dart';
 import '../services/youtube_music_auth.dart';
 import '../services/youtube_history_sync.dart';
-import '../services/spotify_oauth.dart' show spotifyListenerName;
+import '../services/listener_identity.dart';
 import '../services/listening_context.dart';
 import '../widgets/app_update_tile.dart';
 import '../widgets/analytics_consent_card.dart';
@@ -81,6 +82,54 @@ class SettingsFooter extends StatelessWidget {
   }
 }
 
+/// Resolve from the same account source as Soulmate, including a cold-start
+/// native Spotify connection. Never show the room-only alias or device model.
+class ConnectedSettingsFooter extends StatefulWidget {
+  const ConnectedSettingsFooter({super.key});
+
+  @override
+  State<ConnectedSettingsFooter> createState() => _ConnectedSettingsFooterState();
+}
+
+class _ConnectedSettingsFooterState extends State<ConnectedSettingsFooter> {
+  String _name = 'you';
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = ListenerIdentity.immediateName ?? 'you';
+    ListenerIdentity.changes.addListener(_refresh);
+    _refresh();
+  }
+
+  void _refresh() {
+    final generation = ++_generation;
+    // Immediately remove an obsolete account label; a late response from
+    // that session cannot replace the next account's label.
+    final immediate = ListenerIdentity.immediateName ?? 'you';
+    if (mounted && immediate != _name) setState(() => _name = immediate);
+    unawaited(_resolve(generation));
+  }
+
+  Future<void> _resolve(int generation) async {
+    final identity = await ListenerIdentity.current();
+    if (!mounted || generation != _generation) return;
+    final name = identity.name ?? 'you';
+    if (name != _name) setState(() => _name = name);
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    ListenerIdentity.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsFooter(name: _name);
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -110,9 +159,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final q = _query.trim().toLowerCase();
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.tab(context),
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         title: Text(
           'Settings',
           style: Theme.of(context).textTheme.displaySmall?.copyWith(
@@ -126,7 +175,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         listenable: Listenable.merge([
           player,
           ytmAuth,
-          spotifyListenerName,
           haptics,
           audioSources,
           cache,
@@ -230,7 +278,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 28),
               const SoulStreamAboutFooter(),
               const SizedBox(height: 6),
-              SettingsFooter(name: ytmAuth.listenerName != 'you' ? ytmAuth.listenerName : spotifyListenerName.value),
+              const ConnectedSettingsFooter(),
             ],
           );
         },
@@ -374,7 +422,7 @@ class _AccountSettingsPage extends StatelessWidget {
     final ytmAuth = YouTubeMusicAuth();
     return _SettingsSubPageScaffold(
       title: 'Account',
-      listenable: ytmAuth,
+      listenable: Listenable.merge([ytmAuth, PlayerManager()]),
       childrenBuilder: (context) => [_settingsCard([
                 const SpotifyAccountTile(),
                 ListTile(
@@ -406,6 +454,33 @@ class _AccountSettingsPage extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (ytmAuth.isSignedIn) ...[
+                  SwitchListTile(
+                    key: const Key('ytm_liked_songs_consent'),
+                    title: const Text('Sync YouTube Music liked songs'),
+                    subtitle: const Text('Show account likes alongside device favorites. Turning this off removes only the account view.'),
+                    value: ytmAuth.likedSongsImportEnabled,
+                    onChanged: (enabled) async {
+                      try {
+                        await ytmAuth.setLikedSongsImportEnabled(enabled);
+                        if (enabled) await PlayerManager().syncYouTubeLikes();
+                      } catch (_) {
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Could not save liked songs permission.')));
+                      }
+                    },
+                  ),
+                  if (ytmAuth.likedSongsImportEnabled) ListTile(
+                    title: const Text('Liked songs sync details'),
+                    subtitle: Text(PlayerManager().youtubeLikesDiagnostics ??
+                        (PlayerManager().isSyncingYouTubeLikes ? 'Reading account likes…' : 'Waiting for sync')),
+                    trailing: IconButton(
+                      tooltip: 'Refresh account liked songs',
+                      onPressed: PlayerManager().isSyncingYouTubeLikes ? null : PlayerManager().syncYouTubeLikes,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ),
+                ],
       ])],
     );
   }
@@ -1745,6 +1820,8 @@ class _AppearanceSettingsPage extends StatelessWidget {
         LyricsSourcesConfig.instance, prefs,
       ]),
       childrenBuilder: (context) => [
+        _settingsCard([const SoulColorModeTile()]),
+        const SizedBox(height: 14),
         _settingsCard([
           SwitchListTile(
             secondary: const Icon(Icons.layers_outlined, color: Colors.white),
@@ -2467,9 +2544,9 @@ class _SettingsSubPageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         title: Text(
           title,
           style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -2534,7 +2611,7 @@ ThemeData _settingsSwitchTheme(BuildContext context) {
           states.contains(WidgetState.disabled)
               ? const Color(0xFF393940)
               : enabledSelected(states)
-                  ? const Color(0xFF246AF5)
+                  ? SoulPalette.tone(context, const Color(0xFF246AF5), const Color(0xFF5751BC))
                   : const Color(0xFF55565F)),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       trackOutlineWidth: const WidgetStatePropertyAll(0),
@@ -2575,7 +2652,7 @@ Widget _settingsCard(List<Widget> controls) {
         );
       }
       return Material(
-        color: const Color(0xFF141418),
+        color: SoulPalette.tone(context, const Color(0xFF141418), SoulPalette.surface),
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(color: Colors.white.withValues(alpha:

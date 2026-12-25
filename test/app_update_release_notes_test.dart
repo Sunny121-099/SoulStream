@@ -83,6 +83,32 @@ void main() {
     expect(metadataOnly.notes, isNull);
   });
 
+  test('official 328 metadata offers 327 an Important update on canonical GitHub', () {
+    const canonical = 'https://github.com/craftedbysunny/SoulStream';
+    const body = '<!-- soulstream-update: important | More reliable playback and smoother song changes -->\n'
+        '- Improved background playback and automatic recovery.\n'
+        '- Restore the latest selected song.\n'
+        '- Improved Liked Songs import.';
+    final release = {
+      'tag_name': 'v1.0.328',
+      'draft': false,
+      'prerelease': false,
+      'html_url': '$canonical/releases/tag/v1.0.328',
+      'body': body,
+      'assets': [
+        {'name': 'app-release.apk', 'browser_download_url':
+          '$canonical/releases/download/v1.0.328/app-release.apk'},
+      ],
+    };
+    final result = AppUpdate.releaseDetails('1.0.327', release);
+    expect(result.update?.version, '1.0.328');
+    expect(result.update?.releaseKind, AppReleaseKind.important);
+    expect(result.update?.releaseSummary, 'More reliable playback and smoother song changes');
+    expect(result.update?.releaseNotes, contains('Restore the latest selected song.'));
+    expect(result.update?.releasePage.toString(), '$canonical/releases/tag/v1.0.328');
+    expect(AppUpdate.releaseDetails('1.0.328', release).update, isNull);
+  });
+
   test('only a checked stable update receives its own presentation and page', () {
     final body = '<!-- soulstream-update: important | Playback fix -->\n'
         '- Correct resume position';

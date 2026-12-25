@@ -13,5 +13,7 @@ ImageProvider<Object> songCoverImage(
   final ImageProvider<Object> provider = kIsWeb || !url.startsWith('https://')
       ? NetworkImage(url)
       : CachedNetworkImageProvider(url);
-  return ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, provider);
+  if (cacheWidth == null && cacheHeight == null) return provider;
+  return ResizeImage(provider, width: cacheWidth, height: cacheHeight,
+      policy: ResizeImagePolicy.fit);
 }

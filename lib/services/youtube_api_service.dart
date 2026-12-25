@@ -8,6 +8,28 @@ import 'ai_catalog_policy.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_public_client.dart';
 
+// Only request a larger genuine rendition when the provider's existing URL
+// advertises square sizing. Do not shrink better covers or reshape video art.
+String _preferMusicArtworkRendition(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty ||
+      !const {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}.contains(uri.host)) {
+    return url;
+  }
+  final dimensions = RegExp(r'=w(\d+)-h(\d+)(?=-|$)').firstMatch(uri.path);
+  final square = RegExp(r'=s(\d+)(?=-|$)').firstMatch(uri.path);
+  final w = int.tryParse(dimensions?.group(1) ?? '');
+  final h = int.tryParse(dimensions?.group(2) ?? '');
+  final side = int.tryParse(square?.group(1) ?? '');
+  if (w != null && w > 0 && w == h && w < 640) {
+    return url.replaceFirst(dimensions!.group(0)!, '=w640-h640');
+  }
+  if (side != null && side > 0 && side < 640) {
+    return url.replaceFirst(square!.group(0)!, '=s640');
+  }
+  return url;
+}
+
 class YouTubeVideoItem {
   final String videoId;
   final String title;
@@ -40,13 +62,7 @@ class YouTubeVideoItem {
     var url = thumbnailUrl.isNotEmpty
         ? thumbnailUrl
         : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
-    final image = Uri.tryParse(url);
-    if (image != null &&
-        {'yt3.googleusercontent.com', 'lh3.googleusercontent.com'}
-            .contains(image.host)) {
-      // YouTube Music search returns small covers with a resizable URL.
-      url = url.replaceFirst(RegExp(r'=w\d+-h\d+(?=-|$)'), '=w640-h640');
-    }
+    url = _preferMusicArtworkRendition(url);
     if (kIsWeb && kDebugMode && url.startsWith('https://')) {
       return Uri.http(YouTubeApiService._previewHost, '/art', {'url': url})
           .toString();
@@ -92,17 +108,20 @@ typedef YouTubePlaylist = ({
 
 class YouTubeSearchResult {
   final List<YouTubeVideoItem> _items;
-  /// Only the intentional Song Search screen reads this unfiltered view.
-  /// Every internal recommendation/catalog search continues using [items].
-  List<YouTubeVideoItem> get explicitItems => List.unmodifiable(_items);
+  final List<YouTubeVideoItem>? _explicitSearchItems;
+  /// Only intentional Song Search reads these unfiltered candidates, including
+  /// music top-card rows. Automatic search keeps the original parser.
+  List<YouTubeVideoItem> get explicitItems =>
+      List.unmodifiable(_explicitSearchItems ?? _items);
   List<YouTubeVideoItem> get items =>
       _items.where((item) => !item.isBlockedByCatalogPolicy).toList(growable: false);
   final String? error;
 
   const YouTubeSearchResult({
     List<YouTubeVideoItem> items = const [],
+    List<YouTubeVideoItem>? explicitSearchItems,
     this.error,
-  }) : _items = items;
+  }) : _items = items, _explicitSearchItems = explicitSearchItems;
 }
 
 class YouTubeHomeShelf {
@@ -141,6 +160,21 @@ class CatalogEntry {
 }
 
 typedef CatalogPage = ({CatalogEntry entry, List<Song> tracks, List<CatalogEntry> albums});
+
+/// Local-only counters: no account name, title, ID, cursor or raw response.
+class LikedSongsImportStats {
+  int pages = 0;
+  int fetchedRows = 0;
+  int parsedRows = 0;
+  int duplicates = 0;
+  int unavailable = 0;
+  int excluded = 0;
+  String stopReason = 'not started';
+
+  int get uniqueTracks => parsedRows - duplicates;
+  String get summary => '$pages pages • $fetchedRows rows • $uniqueTracks unique • '
+      '$duplicates duplicates • $unavailable unavailable • $excluded excluded • $stopReason';
+}
 
 class YouTubeApiService {
   static const String _apiKeyPref = 'youtube_data_api_key';
@@ -356,24 +390,199 @@ class YouTubeApiService {
     return shelves;
   }
 
-  Future<List<YouTubeVideoItem>> fetchSignedInLikedSongs() async {
+  /// Read the entire authenticated Liked Songs playlist. The account/consent
+  /// guard is checked before every page and after every awaited response.
+  /// An incomplete response is never presented as the full collection.
+  Future<List<YouTubeVideoItem>> fetchSignedInLikedSongs({LikedSongsImportStats? stats, bool accountView = false}) async {
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
-    if (!auth.isSignedIn) return const [];
-    try {
-      final response = await browseYouTubeMusic('FEmusic_liked_videos');
-      if (response.statusCode == 200) {
-        final items = parseCatalogTracks(
-          jsonDecode(response.body)['contents'],
-          fromPlaylist: true,
-        );
-        if (items.isNotEmpty) return items;
+    final revision = auth.sessionRevision;
+    bool current() => auth.sessionRevision == revision &&
+        auth.isSignedIn && auth.likedSongsImportEnabled;
+    Future<Object?> read(Future<http.Response> request) async {
+      final response = await request;
+      if (!current()) throw StateError('Liked Songs session changed');
+      if (response.statusCode != 200) {
+        throw StateError('Liked Songs unavailable');
       }
-      final fallback = await playlistTracks('VLLM');
-      return fallback.items;
-    } catch (_) {
-      return const [];
+      return jsonDecode(response.body);
     }
+    if (!current()) throw StateError('Liked Songs permission required');
+    // VLLM is YouTube Music's account Liked Songs playlist, not a public search.
+    final first = await read(browseYouTubeMusic('VLLM', sessionHeaders: auth.authHeaders()));
+    final initial = _likedPlaylistPage(first);
+    final Object? selected;
+    if (initial.found) {
+      selected = first;
+    } else {
+      selected = await read(browseYouTubeMusic('FEmusic_liked_videos', sessionHeaders: auth.authHeaders()));
+    }
+    return collectLikedSongsPages(
+      selected,
+      (token) async {
+        if (!current()) throw StateError('Liked Songs session changed');
+        return read(postYouTubeMusic('browse', {'continuation': token}, sessionHeaders: auth.authHeaders()));
+      },
+      isCurrent: current,
+      stats: stats,
+      accountView: accountView,
+    );
+  }
+
+  /// Page traversal is injectable for deterministic tests without account data.
+  @visibleForTesting
+  static Future<List<YouTubeVideoItem>> collectLikedSongsPages(
+    Object? initial,
+    Future<Object?> Function(String token) continuation, {
+    bool Function()? isCurrent,
+    LikedSongsImportStats? stats,
+    bool accountView = true,
+  }) async {
+    final tracks = <String, YouTubeVideoItem>{};
+    final seenTokens = <String>{};
+    var next = initial;
+    try {
+      for (var page = 0; page < 100; page++) {
+        if (isCurrent?.call() == false) {
+          if (stats != null) stats.stopReason = 'session changed';
+          throw StateError('Liked Songs session changed');
+        }
+        final parsed = _likedPlaylistPage(next);
+        if (!parsed.found) {
+          if (stats != null) stats.stopReason = 'invalid page';
+          throw const FormatException('Invalid Liked Songs page');
+        }
+        if (stats != null) stats.pages++;
+        for (final raw in parsed.rows) {
+          if (raw is Map && raw.containsKey('continuationItemRenderer')) continue;
+          if (stats != null) stats.fetchedRows++;
+          final row = raw is Map ? raw['musicResponsiveListItemRenderer'] : null;
+          if (row is! Map) {
+            if (stats != null) stats.excluded++;
+            continue;
+          }
+          if (row['musicItemRendererDisplayPolicy'] ==
+              'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') {
+            if (stats != null) stats.unavailable++;
+            continue;
+          }
+          final item = parseCatalogTracks({'musicResponsiveListItemRenderer': row},
+              fromPlaylist: true, fromAccountLikes: accountView).firstOrNull;
+          if (item == null) {
+            if (stats != null) stats.excluded++;
+            continue;
+          }
+          if (stats != null) stats.parsedRows++;
+          if (tracks.containsKey(item.videoId)) {
+            if (stats != null) stats.duplicates++;
+          } else {
+            tracks[item.videoId] = item;
+          }
+        }
+        if (parsed.tokens.isEmpty && !parsed.unknownCursor) {
+          if (stats != null) stats.stopReason = 'end of playlist';
+          return List.unmodifiable(tracks.values);
+        }
+        if (parsed.unknownCursor || parsed.tokens.length != 1 ||
+            !seenTokens.add(parsed.tokens.single)) {
+          if (stats != null) stats.stopReason = 'invalid or repeated continuation';
+          throw const FormatException('Incomplete Liked Songs playlist');
+        }
+        next = await continuation(parsed.tokens.single);
+      }
+      if (stats != null) stats.stopReason = 'page limit';
+      throw const FormatException('Liked Songs pagination limit reached');
+    } catch (_) {
+      if (stats != null && stats.stopReason == 'not started') {
+        stats.stopReason = 'request failed';
+      }
+      rethrow;
+    }
+  }
+
+  static ({bool found, List<Object?> rows, Set<String> tokens, bool unknownCursor}) _likedPlaylistPage(Object? payload) {
+    var found = false;
+    final rows = <Object?>[];
+    final tokens = <String>{};
+    var unknownCursor = false;
+
+    void token(Object? value) {
+      if (value is String && value.isNotEmpty) tokens.add(value);
+    }
+
+    void collectContinuation(Object? value) {
+      if (value is List) {
+        for (final child in value) {
+          collectContinuation(child);
+        }
+      } else if (value is Map) {
+        for (final key in const ['nextContinuationData', 'reloadContinuationData']) {
+          final next = value[key];
+          if (next is Map) {
+            final candidate = next['continuation'];
+            if (candidate is! String || candidate.isEmpty) unknownCursor = true;
+            token(candidate);
+          }
+        }
+        final cursor = value['continuationItemRenderer'];
+        if (cursor is Map) {
+          var recognized = false;
+          void readCommand(Object? node) {
+            if (node is List) {
+              for (final child in node) { readCommand(child); }
+            } else if (node is Map) {
+              final command = node['continuationCommand'];
+              if (command is Map && command['token'] is String &&
+                  (command['token'] as String).isNotEmpty) {
+                recognized = true;
+                token(command['token']);
+              }
+              for (final child in node.values) { readCommand(child); }
+            }
+          }
+          readCommand(cursor);
+          if (!recognized) unknownCursor = true;
+        }
+      }
+    }
+
+    void addRows(Object? value) {
+      if (value is! List) return;
+      found = true;
+      rows.addAll(value);
+      collectContinuation(value);
+    }
+
+    void visit(Object? value) {
+      if (value is List) {
+        for (final child in value) {
+          visit(child);
+        }
+      } else if (value is Map) {
+        for (final key in const [
+          'musicPlaylistShelfRenderer', 'musicPlaylistShelfContinuation',
+          'musicShelfRenderer', 'musicShelfContinuation',
+        ]) {
+          final shelf = value[key];
+          if (shelf is Map) {
+            addRows(shelf['contents']);
+            collectContinuation(shelf['continuations']);
+            return;
+          }
+        }
+        final append = value['appendContinuationItemsAction'] ?? value['reloadContinuationItemsCommand'];
+        if (append is Map) {
+          addRows(append['continuationItems']);
+          return;
+        }
+        for (final child in value.values) {
+          visit(child);
+        }
+      }
+    }
+
+    visit(payload);
+    return (found: found, rows: rows, tokens: tokens, unknownCursor: unknownCursor);
   }
 
   Future<List<YouTubePlaylist>> fetchSignedInPlaylists() async {
@@ -392,14 +601,19 @@ class YouTubeApiService {
     return const [];
   }
 
-  Future<bool> setVideoLikeStatus(String videoId, {required bool liked}) async {
+  Future<bool> setVideoLikeStatus(String videoId, {required bool liked,
+      int? expectedSessionRevision}) async {
     final auth = YouTubeMusicAuth();
     await auth.ensureLoaded();
-    if (!auth.isSignedIn || videoId.isEmpty) return false;
+    if (!auth.isSignedIn || videoId.isEmpty ||
+        (expectedSessionRevision != null && auth.sessionRevision != expectedSessionRevision)) {
+      return false;
+    }
     try {
       final response = await postYouTubeMusic(
         liked ? 'like/like' : 'like/removelike',
         {'target': {'videoId': videoId}},
+        sessionHeaders: auth.authHeaders(),
       );
       return response.statusCode == 200;
     } catch (_) {
@@ -642,8 +856,17 @@ class YouTubeApiService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is Map && data['contents'] is Map) {
-          return YouTubeSearchResult(
-              items: parseCatalogTracks(data['contents'], includeBlockedForExplicitSearch: true));
+          final rows = parseCatalogTracks(data['contents'],
+              includeBlockedForExplicitSearch: true);
+          final explicit = <String, YouTubeVideoItem>{
+            // Cards are a real song result, but may be outside the list rows.
+            for (final card in parseExplicitTopSongCards(data['contents']))
+              card.videoId: card,
+            // Prefer normal row metadata for a duplicate ID.
+            for (final row in rows) row.videoId: row,
+          };
+          return YouTubeSearchResult(items: rows,
+              explicitSearchItems: explicit.values.toList(growable: false));
         }
       }
     } catch (_) {
@@ -802,8 +1025,79 @@ class YouTubeApiService {
     return playlists.values.take(24).toList(growable: false);
   }
 
+  /// Song searches can return the best music result in a musicCardShelfRenderer
+  /// instead of a responsive-list row. Keep this view explicit-only; require an
+  /// actual ATV watch endpoint and artist credit, never fabricate IDs
+  /// or broaden the music-only catalog to arbitrary video cards.
+  static List<YouTubeVideoItem> parseExplicitTopSongCards(Object? contents) {
+    final items = <String, YouTubeVideoItem>{};
+    final validId = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+    for (final row in _renderers(contents, 'musicCardShelfRenderer')) {
+      if (row['musicItemRendererDisplayPolicy'] ==
+          'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') continue;
+
+      dynamic read(Object? value, List<Object> path) {
+        for (final key in path) {
+          if (value is Map) {
+            value = value[key];
+          } else if (value is List && key is int && key < value.length) {
+            value = value[key];
+          } else {
+            return null;
+          }
+        }
+        return value;
+      }
+
+      final endpoints = <Object?>[
+        read(row, ['onTap', 'watchEndpoint']),
+        read(row, ['navigationEndpoint', 'watchEndpoint']),
+        read(row, ['title', 'runs', 0, 'navigationEndpoint', 'watchEndpoint']),
+        for (final button in _renderers(row['buttons'], 'buttonRenderer'))
+          read(button, ['command', 'watchEndpoint']),
+        for (final button in _renderers(row['buttons'], 'musicPlayButtonRenderer'))
+          read(button, ['playNavigationEndpoint', 'watchEndpoint']),
+      ];
+      final watch = endpoints.whereType<Map>().where((endpoint) {
+        final id = endpoint['videoId'];
+        return id is String && validId.hasMatch(id) &&
+            read(endpoint, ['watchEndpointMusicSupportedConfigs',
+                'watchEndpointMusicConfig', 'musicVideoType']) ==
+                'MUSIC_VIDEO_TYPE_ATV';
+      }).firstOrNull;
+      if (watch == null) continue;
+      final id = watch['videoId'] as String;
+      final title = _firstRun(row['title']).trim();
+      final runs = read(row, ['subtitle', 'runs']);
+      final credits = _browseCredits(runs);
+      if (title.isEmpty || credits.artist.isEmpty) continue;
+      final thumbs = read(row, ['thumbnail', 'musicThumbnailRenderer',
+          'thumbnail', 'thumbnails']);
+      final image = thumbs is List && thumbs.isNotEmpty
+          ? read(thumbs.last, ['url']) : null;
+      var duration = Duration.zero;
+      if (runs is List) {
+        for (final run in runs.whereType<Map>()) {
+          final value = run['text'];
+          if (value is! String) continue;
+          final parsed = _parseTrackDuration(value);
+          if (parsed > Duration.zero) duration = parsed;
+        }
+      }
+      items.putIfAbsent(id, () => YouTubeVideoItem(
+        videoId: id, title: title, channelTitle: credits.artist,
+        thumbnailUrl: image is String ? image : '', duration: duration,
+        album: credits.album, albumId: credits.albumId,
+        artistId: credits.artistId,
+        catalogAiDisclosed: AiCatalogPolicy.recordDisclosure(id, row),
+      ));
+    }
+    return items.values.toList(growable: false);
+  }
+
   static List<YouTubeVideoItem> parseCatalogTracks(Object? contents,
-      {bool fromPlaylist = false, bool includeBlockedForExplicitSearch = false}) {
+      {bool fromPlaylist = false, bool includeBlockedForExplicitSearch = false,
+      bool fromAccountLikes = false}) {
     final tracks = <String, YouTubeVideoItem>{};
     dynamic read(Object? value, List<Object> path) {
       for (final key in path) {
@@ -842,7 +1136,9 @@ class YouTubeApiService {
           'musicPlayButtonRenderer',
           'playNavigationEndpoint',
           'watchEndpoint',
-        ]);
+        ]) ?? (fromAccountLikes ? (read(row, ['navigationEndpoint', 'watchEndpoint']) ??
+            read(row, ['flexColumns', 0, 'musicResponsiveListItemFlexColumnRenderer',
+                'text', 'runs', 0, 'navigationEndpoint', 'watchEndpoint'])) : null);
         final id = read(row, ['playlistItemData', 'videoId']) ??
             read(watch, ['videoId']);
         final type = read(watch, [
@@ -852,7 +1148,7 @@ class YouTubeApiService {
         ]);
         if (id is! String ||
             !RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id) ||
-            (type != 'MUSIC_VIDEO_TYPE_ATV' &&
+            (!fromAccountLikes && type != 'MUSIC_VIDEO_TYPE_ATV' &&
                 !(fromPlaylist &&
                     (type == 'MUSIC_VIDEO_TYPE_OMV' ||
                         (type == null && row['playlistItemData'] is Map))))) {
@@ -1167,13 +1463,7 @@ class YouTubeApiService {
         // Request the provider's genuine 640px square variant only when its
         // URL already advertises resizable square artwork. No fabricated
         // maxres URL or local image upscaling.
-        var url = raw;
-        if (dimensions != null && dimensions.group(1) == dimensions.group(2)) {
-          url = raw.replaceFirst(dimensions.group(0)!, '=w640-h640');
-        } else if (squareSize != null) {
-          url = raw.replaceFirst(squareSize.group(0)!, '=s640');
-        }
-        best = url;
+        best = _preferMusicArtworkRendition(raw);
         bestSide = side;
       }
     }

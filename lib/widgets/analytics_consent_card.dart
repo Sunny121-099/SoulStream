@@ -5,17 +5,14 @@ import '../services/analytics_consent.dart';
 import '../services/analytics_transport_config.dart';
 import '../services/firebase_analytics_adapter.dart';
 
-const _reportNameNotice =
-    'Local preference only. Private reporting is not available yet. No name is collected or sent now. Any future report needs your confirmation; never sent to analytics or public GitHub issues.';
-
 String get _summary => AnalyticsTransportConfig.available
-    ? 'Allow optional usage and performance statistics to be sent to Google Analytics for Firebase, including app feature use, errors, response times and basic device/app data. Music works the same if you decline.'
-    : 'Choose whether to help improve SoulStream with optional usage and performance statistics. Music works the same if you decline. Analytics are not transmitted in this build.';
+    ? 'Allow optional usage, error and performance statistics to Google Analytics for Firebase, including coarse phone model and a pseudonymous app-instance identifier. No account names or song/search text are sent. Music works the same if you cancel. More in Settings → Privacy & analytics.'
+    : 'Optional diagnostics can help improve SoulStream. This build only saves your local choice; no analytics are transmitted. Music works the same if you cancel.';
 
 String get _analyticsPrivacyNotice => AnalyticsTransportConfig.available
             ? 'If you allow, SoulStream sends optional app usage and performance statistics to Google Analytics for Firebase: feature use, coarse session/retention information, recommendation summary counts, playback/search/download errors and timings, device model, OS and app version. Google Analytics also associates statistics with a pseudonymous installation/app-instance identifier and may infer approximate geography from network information. Advertising ID collection and ad personalization are disabled. SoulStream does not add account identifiers, passwords, tokens, exact location, search text, song names, listening history or raw diagnostic logs to analytics events.\n\n'
               'Declining does not limit music features. Change your choice at any time in Settings → Privacy & analytics. Revoking stops further collection and attempts to reset local SDK analytics data. Reset local choice also clears the device preference; it does not delete previously transmitted server data.\n\n'
-              'This is the private preview notice, not final published terms. Review service retention, deletion options and Google Analytics privacy disclosures before wider distribution.'
+              'For more information, review Google Analytics privacy disclosures and applicable service retention and deletion options.'
             : 'Optional usage and performance statistics can help improve app '
             'reliability. The planned analytics categories are app feature '
             'usage, playback errors, response times and coarse device model details.\n\n'
@@ -24,11 +21,11 @@ String get _analyticsPrivacyNotice => AnalyticsTransportConfig.available
             'or personal identifiers for analytics.\n\n'
             'This build only stores your analytics preference on this device. '
             'It does not send analytics to Firebase or another server. '
-            'Both choices are optional; declining does not limit app features. '
+            'This choice is optional; declining does not limit app features. '
             'Change your choice any time in Settings → Privacy & analytics. '
             'Reset local choice clears this preference only; it cannot delete '
             'information from a server.\n\n'
-            'This notice describes the preview, not a published privacy policy '
+            'This notice describes this build’s current behavior, not a published privacy policy '
             'or final service terms. Before remote collection is enabled, '
             'the actual service disclosures, retention, deletion options and '
             'consent must be reviewed.';
@@ -38,9 +35,7 @@ Future<void> showAnalyticsPrivacyNotice(BuildContext context) => showDialog<void
       builder: (context) => SoulGlassAlertDialog(
         title: const Text('Terms & Privacy'),
         content: SingleChildScrollView(
-          child: Text('$_analyticsPrivacyNotice\n\n'
-              'Optional private bug report name: $_reportNameNotice You can change or reset this separate preference at any time in Settings → Privacy & analytics.',
-          ),
+          child: Text(_analyticsPrivacyNotice),
         ),
         actions: [
           TextButton(
@@ -81,64 +76,30 @@ class _AnalyticsConsentPromptState extends State<AnalyticsConsentPrompt> {
         ModalRoute.of(context)?.isCurrent != true) return;
     AnalyticsConsentPrompt._activeOwner = this;
     try {
-      var analytics = false;
-      var reportName = _choice.reportNameEnabled;
-      final selection = await showDialog<({bool analytics, bool reportName})>(
+      final allow = await showDialog<bool>(
         context: context,
         barrierDismissible: true,
-        builder: (context) => StatefulBuilder(
-          builder: (context, setDialogState) => SoulGlassAlertDialog(
-            constraints: const BoxConstraints(maxWidth: 360),
-            title: const Text('Help improve SoulStream'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_summary),
-                  CheckboxListTile(
-                    title: const Text('Allow optional usage & diagnostics'),
-                    value: analytics,
-                    onChanged: (value) => setDialogState(() => analytics = value == true),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  CheckboxListTile(
-                    title: const Text('Prefer display name in future private bug reports'),
-                    subtitle: const Text(_reportNameNotice),
-                    value: reportName,
-                    onChanged: (value) => setDialogState(() => reportName = value == true),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  TextButton(
-                    onPressed: () => showAnalyticsPrivacyNotice(context),
-                    child: const Text('Terms & Privacy'),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              Row(children: [
-                Expanded(child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Not now'),
-                )),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context,
-                      (analytics: analytics, reportName: reportName)),
-                  child: const Text('Save choices'),
-                )),
-              ]),
-            ],
-          ),
+        builder: (context) => SoulGlassAlertDialog(
+          constraints: const BoxConstraints(maxWidth: 360),
+          title: const Text('Help improve SoulStream'),
+          content: SingleChildScrollView(child: Text(_summary)),
+          actions: [
+            Row(children: [
+              Expanded(child: OutlinedButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              )),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Allow'),
+              )),
+            ]),
+          ],
         ),
       );
-      // Back/tapping outside never grants a new permission. If only analytics
-      // was reset, keep the unrelated previously saved report-name preference.
-      await _choice.setDecision(selection?.analytics == true);
-      if (selection != null) {
-        await _choice.setReportNameDecision(selection.reportName);
-      }
+      // Back or tapping outside is never consent. Persist denial.
+      await _choice.setDecision(allow == true);
     } finally {
       if (identical(AnalyticsConsentPrompt._activeOwner, this)) {
         AnalyticsConsentPrompt._activeOwner = null;
@@ -187,25 +148,9 @@ class AnalyticsPrivacyScreen extends StatelessWidget {
             ),
             if (choice.error case final error?)
               Text(error, style: const TextStyle(color: Colors.orangeAccent)),
-            SwitchListTile(
-              title: const Text('Prefer display name in future private bug reports'),
-              subtitle: const Text(_reportNameNotice),
-              value: choice.reportNameEnabled,
-              onChanged: !choice.loaded || choice.reportNameBusy
-                  ? null : choice.setReportNameDecision,
-            ),
-            if (choice.reportNameError case final error?)
-              Text(error, style: const TextStyle(color: Colors.orangeAccent)),
-            ListTile(
-              title: const Text('Reset report name preference'),
-              subtitle: const Text('Clear the private-report preference only.'),
-              enabled: choice.loaded && !choice.reportNameBusy,
-              leading: const Icon(Icons.restart_alt_rounded),
-              onTap: choice.loaded && !choice.reportNameBusy ? choice.resetReportNameChoice : null,
-            ),
             ListTile(
               title: const Text('Terms & Privacy'),
-              subtitle: const Text('Read the preview notice'),
+              subtitle: const Text('Read the privacy notice'),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => showAnalyticsPrivacyNotice(context),
             ),

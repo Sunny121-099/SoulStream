@@ -64,6 +64,11 @@ void main() {
     expect(find.text('Lyrics from Unison'), findsOneWidget);
     expect(find.text('Curator'), findsOneWidget);
     expect(find.text('Lyrics Style'), findsOneWidget);
+    expect(tester.getCenter(find.text('Lyrics from Unison')).dx,
+        lessThan(tester.getCenter(find.text('Lyrics Style')).dx));
+    expect(tester.getCenter(find.text('Curator')).dx,
+        lessThan(tester.getCenter(find.byTooltip('Translate lyrics')).dx));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

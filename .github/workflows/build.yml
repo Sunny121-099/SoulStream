@@ -8,6 +8,11 @@ on:
         required: true
         default: '328'
         type: string
+      enable_analytics:
+        description: 'Enable consent-gated Analytics only after the approved production GA stream is verified'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -58,6 +63,8 @@ jobs:
           SOULSTREAM_ANDROID_KEY_ALIAS: ${{ secrets.SOULSTREAM_ANDROID_KEY_ALIAS }}
           SOULSTREAM_ANDROID_KEY_PASSWORD: ${{ secrets.SOULSTREAM_ANDROID_KEY_PASSWORD }}
           FIREBASE_CONFIG: ${{ secrets.SOULSTREAM_FINAL_FIREBASE_CONFIG_JSON }}
+          ENABLE_ANALYTICS: ${{ inputs.enable_analytics }}
+          APPROVED_ANALYTICS_PROJECT: ${{ secrets.SOULSTREAM_ANALYTICS_APPROVED_PROJECT_ID }}
           SPOTIFY_CLIENT_ID: ${{ vars.SOULSTREAM_SPOTIFY_CLIENT_ID }}
           SPOTIFLAC_URL: ${{ vars.SOULSTREAM_SPOTIFLAC_URL }}
           HIFI_URL: ${{ vars.SOULSTREAM_HIFI_URL }}
@@ -92,9 +99,17 @@ jobs:
           client=clients[0]; key=client['api_key'][0]['current_key']; app=client['client_info']['mobilesdk_app_id']; sender=p['project_number']
           if not key or not re.fullmatch(r'1:'+re.escape(sender)+r':android:[a-f0-9]+',app): raise SystemExit('Invalid production Firebase client')
           d={'SOULSTREAM_OFFICIAL_SOULMATE':'true','SOULSTREAM_SOULMATE_API_KEY':key,'SOULSTREAM_SOULMATE_APP_ID':app,'SOULSTREAM_SOULMATE_PROJECT_ID':project,'SOULSTREAM_SOULMATE_SENDER_ID':sender,'SOULSTREAM_SOULMATE_DATABASE_URL':url,'SOULSTREAM_TRACK_LINKS_READY':'true','SOULSTREAM_TRACK_LINKS_HOST':os.environ['SOULSTREAM_TRACK_LINKS_HOST'],'SOULSTREAM_VOLUME_KEYS_PROTOTYPE':'true','SOULSTREAM_SPOTIFY_CLIENT_ID':os.environ.get('SPOTIFY_CLIENT_ID',''),'SOULSTREAM_AUTO_MOODS_URL':os.environ.get('AUTO_MOODS_URL',''),'SOULSTREAM_SPOTIFLAC_URL':os.environ.get('SPOTIFLAC_URL',''),'SOULSTREAM_HIFI_URL':os.environ.get('HIFI_URL','')}
+          if os.environ.get('ENABLE_ANALYTICS') == 'true':
+              approved = os.environ.get('APPROVED_ANALYTICS_PROJECT','')
+              if not approved or project != approved:
+                  raise SystemExit('Analytics project not explicitly approved for official collection')
+              d.update({'SOULSTREAM_OFFICIAL_ANALYTICS':'true',
+                        'SOULSTREAM_FIREBASE_API_KEY':key,'SOULSTREAM_FIREBASE_APP_ID':app,
+                        'SOULSTREAM_FIREBASE_PROJECT_ID':project,'SOULSTREAM_FIREBASE_MESSAGING_SENDER_ID':sender,
+                        'SOULSTREAM_ANALYTICS_APPROVED_PROJECT_ID':approved})
           with open(os.environ['DEFINES_FILE'],'w') as f: json.dump(d,f)
           PY
-          unset FIREBASE_CONFIG SOULSTREAM_ANDROID_KEYSTORE
+          unset FIREBASE_CONFIG SOULSTREAM_ANDROID_KEYSTORE APPROVED_ANALYTICS_PROJECT
           flutter build apk --release --build-name="1.0.$VERSION" --build-number="$VERSION" --dart-define-from-file="$DEFINES_FILE"
           apk=build/app/outputs/flutter-apk/app-release.apk
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
@@ -170,24 +185,22 @@ jobs:
           tree=ET.parse('verified/Home.xml')
           nodes=list(tree.iter('node'))
           labels=[n.get(k,'').strip() for n in nodes for k in ('text','content-desc')]
-          for expected in ('Allow optional usage & diagnostics',
+          for expected in ('Allow', 'Cancel'):
+              if not any(expected == label for label in labels):
+                  raise SystemExit('Missing analytics consent action: '+expected)
+          for obsolete in ('Allow optional usage & diagnostics',
                            'Prefer display name in future private bug reports',
                            'Save choices', 'Not now'):
-              if not any(expected in label for label in labels):
-                  raise SystemExit('Missing optional consent control: '+expected)
-          # Android accessibility may expose checkbox state on a merged
-          # node; if exposed, it must be unchecked for this fresh install.
+              if any(obsolete in label for label in labels):
+                  raise SystemExit('Obsolete consent UI visible')
           for n in nodes:
-              if n.get('checkable') == 'true' and n.get('checked') == 'true':
-                  raise SystemExit('Unconsented install unexpectedly selected')
-          for n in nodes:
-              if any(n.get(k,'').strip() == 'Not now' for k in ('text','content-desc')):
+              if any(n.get(k,'').strip() == 'Cancel' for k in ('text','content-desc')):
                   nums=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
                   if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:
                       print((nums[0]+nums[2])//2,(nums[1]+nums[3])//2)
                       break
           else:
-              raise SystemExit('Not now control not visibly tappable')
+              raise SystemExit('Cancel control not visibly tappable')
           PYCONSENT
                 )
                 read -r x y <<< "$coords"

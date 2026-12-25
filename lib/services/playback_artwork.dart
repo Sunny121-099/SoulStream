@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import 'cover_image_provider.dart';
 import 'download_service.dart';
 import 'youtube_api_service.dart';
 
@@ -16,7 +18,7 @@ class PlaybackArtwork extends ChangeNotifier {
   })  : _refresh = refresh ?? _refreshVideo,
         _catalogArtwork = catalogArtwork == null ? _lookupCatalogArtwork
             : ((song) => catalogArtwork(song.youtubeVideoId)),
-        _network = network ?? _cover;
+        _network = network ?? coverProvider;
 
   final Future<String?> Function(String id) _refresh;
   final Future<String?> Function(Song song) _catalogArtwork;
@@ -32,14 +34,55 @@ class PlaybackArtwork extends ChangeNotifier {
   int _priority = -1;
   Song? _song;
   ImageProvider? _image;
+  ImageInfo? _frame;
   bool _exhausted = false;
   bool _preferMusicCatalog = false;
   String? _resolvedUrl;
   String? get resolvedUrl => _resolvedUrl;
   ImageProvider? forSong(Song song) => identical(song, _song) ? _image : null;
 
-  static ImageProvider _cover(String url) => ResizeImage(NetworkImage(url),
-      width: 1080, policy: ResizeImagePolicy.fit);
+  /// Borrow the decoded still; callers must not dispose it. The Image widget
+  /// otherwise resolves the provider again and may display a later, smaller
+  /// cache-refresh frame without passing through the recording/quality guard.
+  ImageInfo? frameForSong(Song song) => identical(song, _song) ? _frame : null;
+
+  @visibleForTesting
+  static ImageProvider coverProvider(String url) =>
+      songCoverImage(url, cacheWidth: 1080);
+
+  static bool _sameRecording(Song a, Song b) {
+    if (identical(a, b)) return true;
+    if (a.youtubeVideoId.isNotEmpty || b.youtubeVideoId.isNotEmpty) {
+      return RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(a.youtubeVideoId) &&
+          a.youtubeVideoId == b.youtubeVideoId;
+    }
+    return a.id.isNotEmpty && a.id == b.id && a.audioUrl.isNotEmpty &&
+        a.audioUrl == b.audioUrl && a.localCoverUri == b.localCoverUri &&
+        a.title == b.title && a.artist == b.artist && a.album == b.album &&
+        a.downloadVideoId == b.downloadVideoId;
+  }
+
+  static bool _square(ImageInfo frame) {
+    final w = frame.image.width, h = frame.image.height;
+    return (w - h).abs() <= (w < h ? w : h) * .12;
+  }
+
+  static int _usableSide(ImageInfo frame) {
+    final w = frame.image.width, h = frame.image.height;
+    return w < h ? w : h;
+  }
+
+  bool _shouldReplace(ImageInfo candidate, int priority) {
+    final previous = _frame;
+    if (previous == null) return true;
+    if (priority < _priority) return false;
+    final oldSquare = _square(previous), nextSquare = _square(candidate);
+    // Prefer a verified exact album cover over a video frame, but never
+    // replace an existing square cover with a small or wide fallback.
+    if (oldSquare && !nextSquare) return false;
+    if (!oldSquare && nextSquare && priority > _priority) return true;
+    return _usableSide(candidate) > _usableSide(previous);
+  }
 
   static Future<String?> _refreshVideo(String videoId) async {
     final item = await YouTubeApiService().fetchOEmbedMetadata(videoId);
@@ -62,6 +105,12 @@ class PlaybackArtwork extends ChangeNotifier {
       } catch (_) { return null; }
     })();
     _catalogRequests[id] = request;
+    // A failed lookup must not poison later visits to the recording.
+    unawaited(request.then((url) {
+      if (url == null && identical(_catalogRequests[id], request)) {
+        _catalogRequests.remove(id);
+      }
+    }));
     return request;
   }
 
@@ -94,12 +143,18 @@ class PlaybackArtwork extends ChangeNotifier {
     final ticket = ++_revision;
     _retry?.cancel();
     _cancelResolves();
-    _priority = -1;
+    final retain = song != null && _song != null &&
+        _sameRecording(song, _song!) && _frame != null;
+    if (!retain) {
+      _priority = -1;
+      _image = null;
+      _frame?.dispose();
+      _frame = null;
+      _resolvedUrl = null;
+    }
     _song = song;
     _preferMusicCatalog = preferMusicCatalog;
-    _image = null;
     _exhausted = false;
-    _resolvedUrl = null;
     notifyListeners();
     if (song == null || song.isAsset) return;
     unawaited(_initialArtwork(song, ticket));
@@ -188,24 +243,59 @@ class PlaybackArtwork extends ChangeNotifier {
       ImageProvider provider, int ticket, String? url,
       {int priority = 0, Duration budget = const Duration(seconds: 7)}) async {
     final done = Completer<Object?>();
+    ImageInfo? decoded;
     final stream = provider.resolve(ImageConfiguration.empty);
-    final listener = ImageStreamListener((frame, _) {
-      final w = frame.image.width;
-      final h = frame.image.height;
-      frame.dispose();
-      // An exact CDN track thumbnail may still be a wide video frame. Do
-      // not pass a mislabeled landscape/portrait frame off as square art.
-      if (!done.isCompleted) done.complete(priority > 0 &&
-          ((w - h).abs() > (w < h ? w : h) * .12)
-          ? StateError('Catalog artwork is not square') : null);
+    var watching = false;
+    var attached = false;
+    late final ImageStreamListener listener;
+
+    void publish(ImageInfo candidate) {
+      if (ticket != _revision || !_shouldReplace(candidate, priority)) {
+        candidate.dispose();
+        return;
+      }
+      _frame?.dispose();
+      _frame = candidate;
+      _priority = priority;
+      if (priority > 0) _retry?.cancel();
+      _resolvedUrl = url;
+      _image = provider;
+      notifyListeners();
+    }
+
+    listener = ImageStreamListener((frame, _) {
+      final invalid = priority > 0 && !_square(frame);
+      if (done.isCompleted) {
+        // A cached provider can deliver a later refreshed frame. Keep the
+        // active decoded cover unless its replacement is genuinely better.
+        if (watching && !invalid) {
+          publish(frame);
+        } else {
+          frame.dispose();
+        }
+        return;
+      }
+      if (invalid) {
+        frame.dispose();
+        done.complete(StateError('Catalog artwork is not square'));
+      } else {
+        decoded = frame;
+        done.complete();
+      }
     }, onError: (error, _) {
       if (!done.isCompleted) done.complete(error);
     });
     void cancel() {
+      watching = false;
       if (!done.isCompleted) done.complete();
+      if (attached) {
+        attached = false;
+        stream.removeListener(listener);
+      }
     }
 
     _detaches.add(cancel);
+    attached = true;
     stream.addListener(listener);
     try {
       final error = await done.future.timeout(budget,
@@ -216,17 +306,19 @@ class PlaybackArtwork extends ChangeNotifier {
         await provider.evict();
         return error;
       }
-      if (priority >= _priority) {
-        _priority = priority;
-        if (priority > 0) _retry?.cancel();
-        _resolvedUrl = url;
-        _image = provider;
-        notifyListeners();
+      final candidate = decoded;
+      if (candidate != null) {
+        decoded = null;
+        watching = true;
+        publish(candidate);
       }
       return null;
     } finally {
-      stream.removeListener(listener);
-      _detaches.remove(cancel);
+      decoded?.dispose();
+      if (!watching) {
+        cancel();
+        _detaches.remove(cancel);
+      }
     }
   }
 
@@ -237,6 +329,9 @@ class PlaybackArtwork extends ChangeNotifier {
     _retry?.cancel();
     _cancelResolves();
     _catalogRequests.clear();
+    _frame?.dispose();
+    _frame = null;
+    _image = null;
     super.dispose();
   }
 }

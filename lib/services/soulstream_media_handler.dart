@@ -26,7 +26,15 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
     _watchOutput();
     final audio = player.audioPlayer;
     final song = player.currentSong;
-    if (song == null) return;
+    if (song == null) {
+      if (_publishedMedia != null) {
+        _publishedMedia = null;
+        _publishedState = null;
+        mediaItem.add(null);
+        playbackState.add(PlaybackState());
+      }
+      return;
+    }
     final key = (song, player.duration);
     if (_publishedMedia != key) {
       _publishedMedia = key;
@@ -42,7 +50,10 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
       ));
     }
 
-    final processing = player.isLoadingTrack
+    final playing = player.mediaPlaybackRequested;
+    final processing = player.mediaPlaybackOpening
+        ? AudioProcessingState.buffering
+        : player.isLoadingTrack
         ? AudioProcessingState.loading
         : switch (audio.processingState) {
             ProcessingState.idle => AudioProcessingState.idle,
@@ -52,19 +63,24 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
             ProcessingState.completed => AudioProcessingState.completed,
           };
     final next = player.currentIndex + 1 < player.queue.length;
+    // Never advertise position/buffer data belonging to the outgoing track.
+    final position = player.mediaPlaybackOpening
+        ? player.positionListenable.value : audio.position;
+    final buffered = player.mediaPlaybackOpening
+        ? player.bufferedListenable.value : audio.bufferedPosition;
     final state = Object.hash(
         key,
-        audio.playing,
+        playing,
         processing,
         audio.speed,
         next,
-        audio.position.inSeconds,
-        audio.bufferedPosition.inSeconds);
+        position.inSeconds,
+        buffered.inSeconds);
     if (_publishedState == state) return;
     _publishedState = state;
     final controls = [
       MediaControl.skipToPrevious,
-      audio.playing ? MediaControl.pause : MediaControl.play,
+      playing ? MediaControl.pause : MediaControl.play,
       if (next) MediaControl.skipToNext,
     ];
     playbackState.add(PlaybackState(
@@ -73,16 +89,21 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
           List.generate(controls.length, (index) => index),
       systemActions: const {MediaAction.seek},
       processingState: processing,
-      playing: audio.playing,
-      updatePosition: audio.position,
-      bufferedPosition: audio.bufferedPosition,
+      playing: playing,
+      updatePosition: position,
+      bufferedPosition: buffered,
       speed: audio.speed,
     ));
   }
 
   @override
   Future<void> play() async {
-    if (!player.isPlaying) await player.togglePlayPause();
+    if (player.mediaPlaybackRequested) return;
+    if (player.isSoulmateGuest) {
+      await player.togglePlayPause();
+    } else {
+      await player.resumePlayback();
+    }
   }
 
   @override
@@ -106,6 +127,12 @@ class SoulStreamMediaHandler extends BaseAudioHandler with SeekHandler {
     _publishedMedia = null;
     _publishedState = null;
     await super.stop();
+  }
+
+  /// Detach this observer when the isolated test handler is torn down.
+  Future<void> detachPlayer() async {
+    player.removeListener(_publish);
+    await _events?.cancel();
   }
 
   @override

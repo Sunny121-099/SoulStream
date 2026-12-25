@@ -118,6 +118,8 @@ class InlineLyricPreview extends StatelessWidget {
     required this.onTap,
     this.waveActive = false,
     this.openCreditLink,
+    this.englishMeaning,
+    this.fontScale = 1,
   });
 
   final LyricsResult lyrics;
@@ -126,6 +128,8 @@ class InlineLyricPreview extends StatelessWidget {
   final VoidCallback onTap;
   final bool waveActive;
   final Future<bool> Function(Uri)? openCreditLink;
+  final String? englishMeaning;
+  final double fontScale;
 
   @override
   Widget build(BuildContext context) {
@@ -135,38 +139,70 @@ class InlineLyricPreview extends StatelessWidget {
     final lyric = source == null || !hinglish
         ? source
         : HinglishLyrics.line(source);
-    // Restore v1.0.302's compact row: one lyric line, then only any
-    // mandatory source/author links, then the original expand chevron.
-    // No measured text layout or second credit row as playback advances.
+    // Keep attribution at the opposite leading corner, in this same
+    // compact row. Give the timed lyric the remaining trailing space.
+    final credited = lines.isNotEmpty && lyrics.needsCredit;
     return InkWell(
       onTap: onTap,
-      child: Row(children: [
-        Expanded(
-          child: InlineLyricStatus(
-            lyric?.text ?? 'Lyrics',
-            key: ValueKey((lyrics.provider, lyrics.requiredCreditLink)),
-            line: i,
-            timedLine: lyric,
-            position: position,
-            waveActive: waveActive,
+      child: LayoutBuilder(builder: (context, constraints) {
+        return Row(children: [
+          if (credited) ...[
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .48),
+              child: openCreditLink == null
+                  ? LyricsCredit(lyrics, compact: true)
+                  : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Align(
+              heightFactor: 1,
+              alignment: credited
+                  ? AlignmentDirectional.centerEnd
+                  : AlignmentDirectional.centerStart,
+              child: _lyricContent(lyric, i, lines, credited),
+            ),
           ),
-        ),
-        if (lines.isNotEmpty && lyrics.needsCredit)
-          Flexible(child: openCreditLink == null
-              ? LyricsCredit(lyrics, compact: true)
-              : LyricsCredit(lyrics, compact: true, openLink: openCreditLink!)),
-        const Tooltip(
-          message: 'Open full lyrics',
-          child: Icon(Icons.chevron_right, size: 18),
-        ),
-      ]),
+          const Tooltip(
+            message: 'Open full lyrics',
+            child: Icon(Icons.chevron_right, size: 18),
+          ),
+        ]);
+      }),
+    );
+  }
+
+  Widget _lyricContent(LyricLine? lyric, int i, List<LyricLine> lines, bool credited) {
+    if (lyric == null || lyric.text.trim().isEmpty) {
+      return InstrumentalLyricCue(active: waveActive);
+    }
+    final content = InlineLyricStatus(
+      lyric.text,
+      key: ValueKey((lyrics.provider, lyrics.requiredCreditLink)),
+      line: i, timedLine: lyric, position: position, waveActive: waveActive,
+      trailing: credited, fontScale: fontScale,
+      lineEnd: i + 1 < lines.length ? lines[i + 1].timestamp : null,
+    );
+    final meaning = englishMeaning?.trim();
+    if (meaning == null || meaning.isEmpty) return content;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: credited ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        content,
+        Text(meaning, style: const TextStyle(color: Colors.white70, fontSize: 12),
+            maxLines: 2, overflow: TextOverflow.ellipsis,
+            textAlign: credited ? TextAlign.end : TextAlign.start),
+        const LyricsMeaningAttribution(),
+      ],
     );
   }
 }
 
 /// Keep the original muted single-line style. The actual playback clock
-/// controls timed words; only line-synced lyrics use the original subtle
-/// decorative shimmer. A line change crossfades, clock ticks do not.
+/// controls timed words; line-only shimmer follows two real line offsets.
+/// A line change crossfades, clock ticks do not.
 class InlineLyricStatus extends StatelessWidget {
   const InlineLyricStatus(this.text, {
     super.key,
@@ -174,6 +210,9 @@ class InlineLyricStatus extends StatelessWidget {
     this.timedLine,
     this.position = Duration.zero,
     this.waveActive = false,
+    this.trailing = false,
+    this.lineEnd,
+    this.fontScale = 1,
   });
 
   final String text;
@@ -181,6 +220,9 @@ class InlineLyricStatus extends StatelessWidget {
   final LyricLine? timedLine;
   final Duration position;
   final bool waveActive;
+  final bool trailing;
+  final Duration? lineEnd;
+  final double fontScale;
 
   // Inherit the original player font/line metrics and accessibility scale.
   static const _style = TextStyle(
@@ -192,13 +234,15 @@ class InlineLyricStatus extends StatelessWidget {
       timedLine!.hasWordTiming &&
       timedLine!.words.map((word) => word.text).join() == text;
 
-  Widget _text(bool reduced) {
+  Widget _text(BuildContext context, bool reduced) {
+    final style = fontScale == 1 ? _style : _style.copyWith(
+        fontSize: (DefaultTextStyle.of(context).style.fontSize ?? 14) * fontScale);
     final lyric = timedLine;
     // Line timestamps never imply timed words. Preserve the original
     // text treatment when timing spans are absent or inconsistent.
     if (lyric == null || !_hasValidWordTiming) {
       return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: _style);
+          textAlign: trailing ? TextAlign.end : null, style: style);
     }
 
     final words = lyric.words;
@@ -225,8 +269,9 @@ class InlineLyricStatus extends StatelessWidget {
             ),
           ),
       ]),
-      style: _style,
+      style: style,
       semanticsLabel: text,
+      textAlign: trailing ? TextAlign.end : null,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -236,20 +281,20 @@ class InlineLyricStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context) ||
         !AppHaptics().fluidMotion;
-    final child = _text(reduced);
+    final child = _text(context, reduced);
     if (reduced) return child;
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 300),
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       layoutBuilder: (current, previous) => Stack(
-        alignment: AlignmentDirectional.centerStart,
+        alignment: trailing ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
         children: [
           // Fast seeks can cross multiple lines; retain only the most recent
           // outgoing line so older words cannot stack or affect row size.
           if (previous.isNotEmpty)
             Positioned.fill(child: Align(
-              alignment: AlignmentDirectional.centerStart,
+              alignment: trailing ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
               child: ExcludeSemantics(child: previous.last),
             )),
           if (current != null) current,
@@ -257,13 +302,59 @@ class InlineLyricStatus extends StatelessWidget {
       ),
       child: _hasValidWordTiming
           ? KeyedSubtree(key: ValueKey(line), child: child)
-          : PlayerTextWave(
-              key: ValueKey(line),
-              active: waveActive && timedLine != null,
-              child: child,
-            ),
+          : _lineProgressWave(child),
     );
   }
+
+  Widget _lineProgressWave(Widget child) {
+    final start = timedLine?.timestamp;
+    final end = lineEnd;
+    if (start == null || end == null || end <= start || !waveActive) {
+      return KeyedSubtree(key: ValueKey(line), child: child);
+    }
+    final progress = ((position - start).inMicroseconds /
+        (end - start).inMicroseconds).clamp(0.0, 1.0);
+    return TimedLineShimmer(key: ValueKey(line), progress: progress, child: child);
+  }
+}
+
+/// A line timestamp does not reveal the sung word. The existing shimmer
+/// travels across the whole line between two known offsets instead.
+class TimedLineShimmer extends StatelessWidget {
+  const TimedLineShimmer({super.key, required this.progress, required this.child});
+  final double progress;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final center = progress * 2 - 1;
+    return ShaderMask(
+      blendMode: BlendMode.srcIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: Alignment(center - 1, 0), end: Alignment(center + 1, 0),
+        colors: const [Color(0xB3FFFFFF), Colors.white, Color(0xB3FFFFFF)],
+        stops: const [0, .5, 1],
+      ).createShader(bounds),
+      child: child,
+    );
+  }
+}
+
+/// Only for verified synced intros or explicit empty instrumental rows.
+/// No generic "Lyrics" label; pause and reduced-motion use a static note.
+class InstrumentalLyricCue extends StatelessWidget {
+  const InstrumentalLyricCue({super.key, required this.active});
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Instrumental',
+    child: PlayerTextWave(
+      active: active,
+      child: const Icon(Icons.music_note_rounded, size: 18,
+          key: ValueKey('instrumental_lyric_cue'), color: Colors.white70),
+    ),
+  );
 }
 
 /// The original Quick Picks text shimmer, shared without moving the text.

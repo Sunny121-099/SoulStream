@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../services/soul_color_mode.dart';
 import '../widgets/glass_overlays.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
@@ -10,6 +11,8 @@ import '../services/lyrics_service.dart';
 import '../services/analytics_events.dart';
 import '../services/analytics_runtime.dart';
 import '../services/music_request_order.dart';
+import '../services/explicit_song_search.dart';
+import '../services/app_preferences.dart';
 import '../models/playback_origin.dart';
 import '../services/app_haptics.dart';
 import '../widgets/lyrics_credit.dart';
@@ -80,9 +83,17 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     final mode = SoulSearchMode.values.asNameMap()[source.mode];
     if (mode == null) return;
     dismissKeyboard();
-    final reuse = _resultQuery == source.id && _searchMode == mode &&
-        _directory == null && (_results.isNotEmpty || _trackSuggestions.isNotEmpty);
+    final reuse = _sameResultQuery(source.id) && _searchMode == mode &&
+        _directory == null && _results.isNotEmpty;
+    if (reuse) {
+      _searchDebounce?.cancel();
+      _searchVersion++;
+    }
     setState(() {
+      if (reuse) {
+        _isSearching = false;
+        _showSuggestions = false;
+      }
       _expanded = true;
       _inputController.text = source.id;
       _searchMode = mode;
@@ -112,9 +123,22 @@ class YouTubeScreenState extends State<YouTubeScreen> {
   Timer? _searchDebounce;
   final _songSearchReuse = ExactSearchReuse<YouTubeSearchResult>();
 
-  Future<YouTubeSearchResult> _lookupSongs(String query) =>
-      _songSearchReuse.load(query, () => _apiService.searchCatalog(query),
-          reusable: (result) => result.explicitItems.isNotEmpty && result.error == null);
+  bool _sameResultQuery(String query) =>
+      _resultQuery.isNotEmpty &&
+      exactSongQueryKey(_resultQuery) == exactSongQueryKey(query);
+
+  List<YouTubeVideoItem> _rankSongs(String query,
+      Iterable<YouTubeVideoItem> items) => rankExplicitSongSearch(query, items,
+          preferOriginalRecordings: AppPreferences.instance.preferOriginalRecordings);
+
+  Future<YouTubeSearchResult> _lookupSongs(String query) {
+    final intentional = _searchMode == SoulSearchMode.song;
+    return _songSearchReuse.load(exactSongQueryKey(query),
+        () => _apiService.searchCatalog(query),
+        reusable: (result) => result.error == null && (
+            intentional ? hasCredibleExactSongMatch(query, result.explicitItems)
+                        : result.items.isNotEmpty));
+  }
 
   Future<void> _loadEntries(String query, int version) async {
     final kind = _directory;
@@ -170,6 +194,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     _searchDebounce?.cancel();
     _songSearchReuse.clear();
     _searchVersion++;
+    _resultQuery = '';
     setState(() {
       _searchMode = mode;
       _directory = kind;
@@ -232,7 +257,10 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       _playerManager.clearYouTubeRequest();
       final item = YouTubeVideoItem.fromSong(requested);
       if (!AiCatalogPolicy.allowsPlayback(requested)) return;
-      if (!_results.any((e) => e.videoId == item.videoId)) {
+      // A playback request is not a result of the visible search query.
+      // Leave the ranked catalogue untouched when the user is searching.
+      if (_inputController.text.trim().isEmpty &&
+          !_results.any((e) => e.videoId == item.videoId)) {
         setState(() => _results = [item, ..._results]);
       }
       _playVideo(item, recordInHistory: false,
@@ -307,6 +335,11 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       return;
     }
 
+    // Whitespace/case-only edits are the same visible search. Do not replace
+    // its valid catalogue with a provisional suggestions list.
+    if (_directory == null && _searchMode == SoulSearchMode.song &&
+        _sameResultQuery(input) && _results.isNotEmpty) return;
+
     final version = ++_searchVersion;
     if (_searchMode != SoulSearchMode.song) {
       if (_isSearching) setState(() => _isSearching = false);
@@ -341,7 +374,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
           setState(() {
             _isSearching = false;
             _resultQuery = input;
-            _results = result.explicitItems;
+            _results = _rankSongs(input, result.explicitItems);
             _hasSearchError =
                 result.explicitItems.isEmpty && _entries.isEmpty && result.error != null;
             _statusMessage = _hasSearchError ? ErrorHumor.nextFeedLine() : null;
@@ -349,9 +382,10 @@ class YouTubeScreenState extends State<YouTubeScreen> {
         },
         onSuggestions: (suggestions) {
           setState(() {
-            _resultQuery = input;
             _querySuggestions = suggestions.queries;
-            _trackSuggestions = suggestions.tracks;
+            // These are fallbacks only after the catalogue request settles.
+            // A suggestion callback must never overwrite the result identity.
+            _trackSuggestions = _rankSongs(input, suggestions.tracks);
           });
         },
       );
@@ -367,7 +401,9 @@ class YouTubeScreenState extends State<YouTubeScreen> {
 
     final version = ++_searchVersion;
     final retainExact = _directory == null && _searchMode == SoulSearchMode.song &&
-        _resultQuery == input && _results.isNotEmpty;
+        _sameResultQuery(input) && _results.isNotEmpty;
+    final previous = retainExact ? List<YouTubeVideoItem>.of(_results)
+        : const <YouTubeVideoItem>[];
     setState(() {
       _isSearching = true;
       if (!retainExact) _results = [];
@@ -409,7 +445,9 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     // Activity and mood modes synthesize queries; they are recommendations,
     // unlike a user's explicit song query. Keep their automatic policy strict.
     final results = mode == SoulSearchMode.song
-        ? searchResult.explicitItems : searchResult.items;
+        ? mergeExactSongSearch(input, previous, searchResult.explicitItems,
+            preferOriginalRecordings: AppPreferences.instance.preferOriginalRecordings)
+        : searchResult.items;
     analytics?.finish(success: searchResult.error == null || results.isNotEmpty,
         failure: AnalyticsFailure.unknown);
 
@@ -521,7 +559,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
     final keyboardOpen = View.of(context).viewInsets.bottom > 0;
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: SoulPalette.page(context),
       appBar: AppBar(
         title: const Text(
           'Search',
@@ -531,7 +569,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
             letterSpacing: -0.4,
           ),
         ),
-        backgroundColor: Colors.black,
+        backgroundColor: SoulPalette.page(context),
         elevation: 0,
         leading: widget.onBack == null
             ? const Center(child: SoulStreamLogo(size: 32))
@@ -618,7 +656,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                             tooltip: 'Collapse search', onPressed: _collapseInput),
                         ]),
                         filled: true,
-                        fillColor: const Color(0xFF18181C),
+                        fillColor: SoulPalette.tone(context, const Color(0xFF18181C), SoulPalette.surface),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(999),
                           borderSide: BorderSide(
@@ -973,43 +1011,14 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 100),
                               children: [
-                                if (_entries.isNotEmpty)
-                                  CatalogTile(_entries.first),
-                                if (_showSuggestions && _querySuggestions.isNotEmpty) ...[
-                                  for (final suggestion in _querySuggestions.take(5))
-                                    ListTile(
-                                      dense: true,
-                                      leading: const Icon(Icons.search_rounded,
-                                          color: Colors.white60, size: 20),
-                                      title: Text(
-                                        suggestion,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: Colors.white),
-                                      ),
-                                      trailing: IconButton(
-                                        icon: const Icon(Icons.north_west,
-                                            color: Colors.white54, size: 18),
-                                        onPressed: () {
-                                          _inputController.text = suggestion;
-                                          _inputController.selection =
-                                              TextSelection.fromPosition(
-                                            TextPosition(offset: suggestion.length),
-                                          );
-                                          _onQueryChanged(suggestion);
-                                        },
-                                      ),
-                                      onTap: () {
-                                        _inputController.text = suggestion;
-                                        _handleSubmit(suggestion);
-                                      },
-                                    ),
-                                  const Divider(color: Colors.white12, height: 12),
-                                ],
+                                // Never insert late artist/suggestion rows above
+                                // already-visible catalogue tracks.
+                                if (_results.isEmpty) ..._searchExtras(),
                                 for (final item in (_results.isNotEmpty
                                     ? _results
-                                    : _trackSuggestions))
-                                  Builder(builder: (context) {
+                                    : _isSearching ? const <YouTubeVideoItem>[]
+                                        : _trackSuggestions))
+                                  Builder(key: ValueKey(item.videoId), builder: (context) {
                                     final song = item.toSong(explicitSearchSelection: _searchMode == SoulSearchMode.song);
                                     final isCurrent =
                                         _playerManager.isCurrentSong(song) ||
@@ -1083,6 +1092,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
                                       ),
                                     );
                                   }),
+                                if (_results.isNotEmpty) ..._searchExtras(),
                               ],
                             ),
                 ),
@@ -1093,6 +1103,42 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       ),
     );
   }
+
+  List<Widget> _searchExtras() => <Widget>[
+    if (_entries.isNotEmpty)
+      CatalogTile(_entries.first),
+    if (_showSuggestions && _querySuggestions.isNotEmpty) ...[
+      for (final suggestion in _querySuggestions.take(5))
+        ListTile(
+          dense: true,
+          leading: const Icon(Icons.search_rounded,
+              color: Colors.white60, size: 20),
+          title: Text(
+            suggestion,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white),
+          ),
+          trailing: IconButton(
+            icon: const Icon(Icons.north_west,
+                color: Colors.white54, size: 18),
+            onPressed: () {
+              _inputController.text = suggestion;
+              _inputController.selection =
+                  TextSelection.fromPosition(
+                TextPosition(offset: suggestion.length),
+              );
+              _onQueryChanged(suggestion);
+            },
+          ),
+          onTap: () {
+            _inputController.text = suggestion;
+            _handleSubmit(suggestion);
+          },
+        ),
+      const Divider(color: Colors.white12, height: 12),
+    ],
+  ];
 
   Widget _buildLyricsCard() {
     if (_isLoadingLyrics) {

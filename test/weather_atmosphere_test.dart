@@ -8,6 +8,7 @@ import 'package:soulstream/models/weather_mood.dart';
 import 'package:soulstream/screens/auto_tab_screen.dart';
 import 'package:soulstream/screens/india_music_screen.dart';
 import 'package:soulstream/screens/library_screen.dart';
+import 'package:soulstream/screens/listening_dashboard_screen.dart';
 import 'package:soulstream/services/soul_ai_service.dart';
 import 'package:soulstream/services/weather_atmosphere.dart';
 import 'package:soulstream/widgets/design_effects.dart';
@@ -231,6 +232,22 @@ void main() {
       expect(find.descendant(of: minutes, matching: find.byType(SoulStreamLogo)),
           findsOneWidget);
       await tester.tap(minutes);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(ListeningDashboardScreen), findsOneWidget);
+      expect(find.text('Your listening experience'), findsOneWidget);
+      expect(find.text('Listening time'), findsWidgets);
+      expect(find.byType(DraggableScrollableSheet), findsNothing);
+      Navigator.of(tester.element(find.byType(ListeningDashboardScreen))).pop();
+      await tester.pump();
+      // Material route reverse transition may exceed 400 ms. Wait until
+      // the dashboard overlay no longer absorbs the Library tap.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(ListeningDashboardScreen, skipOffstage: false), findsNothing);
+      final history = find.byTooltip('Listening history');
+      await tester.ensureVisible(history);
+      await tester.tap(history.hitTestable());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(DraggableScrollableSheet), findsOneWidget);

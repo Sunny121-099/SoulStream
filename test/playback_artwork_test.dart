@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
+import 'package:soulstream/services/cover_image_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soulstream/models/song.dart';
@@ -29,6 +31,27 @@ class _TestCover extends ImageProvider<_TestCover> {
   }
 }
 
+class _StreamingCover extends ImageProvider<_StreamingCover> {
+  final _CoverStream frames = _CoverStream();
+
+  @override
+  Future<_StreamingCover> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_StreamingCover key, ImageDecoderCallback decode) => frames;
+}
+
+class _CoverStream extends ImageStreamCompleter {
+  void publish(int width, int height) {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+    final picture = recorder.endRecording();
+    setImage(ImageInfo(image: picture.toImageSync(width, height)));
+    picture.dispose();
+  }
+}
+
 void main() {
   const song = Song(
       id: 'one',
@@ -47,6 +70,83 @@ void main() {
       audioUrl: '',
       duration: Duration(minutes: 3),
       imageUrl: 'https://example.test/second');
+
+
+  test('Active playback shares the listing disk-cache provider', () {
+    final provider = PlaybackArtwork.coverProvider(song.imageUrl) as ResizeImage;
+    expect(provider.imageProvider, isA<CachedNetworkImageProvider>());
+    expect(provider.imageProvider, songCoverImage(song.imageUrl));
+  });
+
+  test('Existing genuine square artwork variants are never made smaller', () {
+    YouTubeVideoItem track(String url) => YouTubeVideoItem(
+      videoId: song.youtubeVideoId, title: song.title,
+      channelTitle: song.artist, thumbnailUrl: url,
+    );
+    const prefix = 'https://lh3.googleusercontent.com/cover';
+    expect(track('$prefix=s120').defaultThumbnail, '$prefix=s640');
+    expect(track('$prefix=w120-h120-c').defaultThumbnail, '$prefix=w640-h640-c');
+    expect(track('$prefix=s1080').defaultThumbnail, '$prefix=s1080');
+    expect(track('$prefix=w1080-h1080').defaultThumbnail, '$prefix=w1080-h1080');
+    expect(track('$prefix=w480-h360').defaultThumbnail, '$prefix=w480-h360');
+    expect(track('https://example.test/cover=s120').defaultThumbnail,
+      'https://example.test/cover=s120');
+  });
+
+  testWidgets('Same exact recording keeps its decoded high-quality cover during lower-quality reload', (tester) async {
+    final providers = <_TestCover>[];
+    final artwork = PlaybackArtwork(network: (_) {
+      providers.add(_TestCover());
+      return providers.last;
+    });
+    addTearDown(artwork.dispose);
+    final cloned = Song.fromJson({...song.toJson(), 'imageUrl': 'https://example.test/low'});
+    artwork.select(song);
+    providers.single.loaded(width: 240, height: 240);
+    await tester.pump();
+    final original = artwork.frameForSong(song)!;
+    artwork.select(cloned);
+    expect(artwork.frameForSong(cloned), same(original));
+    expect(artwork.frameForSong(song), isNull);
+    providers.last.loaded(width: 48, height: 48);
+    await tester.pump();
+    expect(artwork.frameForSong(cloned), same(original));
+    expect(artwork.resolvedUrl, song.imageUrl);
+    artwork.select(cloned);
+    providers.last.result.completeError(TimeoutException('slow network'));
+    await tester.pump();
+    expect(artwork.frameForSong(cloned), same(original));
+    artwork.select(other);
+    expect(artwork.frameForSong(other), isNull);
+    providers.last.loaded(width: 45, height: 45);
+    await tester.pump();
+    expect(artwork.frameForSong(other)!.image.width, 45);
+    expect(artwork.frameForSong(cloned), isNull);
+  });
+
+  testWidgets('Cached cover refresh cannot bypass decoded quality guard', (tester) async {
+    final provider = _StreamingCover();
+    final artwork = PlaybackArtwork(network: (_) => provider);
+    addTearDown(artwork.dispose);
+    artwork.select(song);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr,
+      child: PlayerCover(artwork: artwork, song: song,
+        placeholder: const Text('loading'))));
+    provider.frames.publish(240, 240);
+    await tester.pump(); await tester.pump();
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 240);
+    provider.frames.publish(48, 48);
+    await tester.pump();
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 240);
+    provider.frames.publish(320, 320);
+    await tester.pump();
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 320);
+    artwork.select(null);
+    provider.frames.publish(420, 420);
+    await tester.pump();
+    expect(artwork.frameForSong(song), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final status in [403, 503]) {
     testWidgets('Full and mini recover a shared image after HTTP $status',
@@ -92,10 +192,11 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('loading'), findsNothing);
-      expect(find.byType(Image), findsNWidgets(2));
-      for (final image in tester.widgetList<Image>(find.byType(Image))) {
-        expect(image.image, same(images.last));
+      expect(find.byType(RawImage), findsNWidgets(2));
+      for (final image in tester.widgetList<RawImage>(find.byType(RawImage))) {
+        expect(image.image, same(artwork.frameForSong(song)!.image));
       }
+      expect(artwork.forSong(song), same(images.last));
       expect(artwork.resolvedUrl, urls.last);
       await tester.pumpWidget(const SizedBox());
     });
@@ -182,15 +283,16 @@ void main() {
     providers.first.loaded(width:8,height:4);
     await tester.pump(); await tester.pump();
     expect(artwork.resolvedUrl,roomSong.imageUrl);
-    expect(find.byType(Image), findsNWidgets(2));
+    expect(find.byType(RawImage), findsNWidgets(2));
     providers.last.loaded();
     await tester.pump(); await tester.pump();
     expect(artwork.resolvedUrl, exact);
-    for (final image in tester.widgetList<Image>(find.byType(Image))) {
-      expect(image.image, same(providers.last));
+    for (final image in tester.widgetList<RawImage>(find.byType(RawImage))) {
+      expect(image.image, same(artwork.frameForSong(roomSong)!.image));
       expect(image.fit, BoxFit.cover);
     }
-    expect(find.byType(Image), findsNWidgets(2));
+    expect(artwork.forSong(roomSong), same(providers.last));
+    expect(find.byType(RawImage), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -257,12 +359,12 @@ void main() {
     artwork.select(roomSong,preferMusicCatalog:true);
     await tester.pump();
     expect(lookups,[roomSong.youtubeVideoId]);
+    expect(providers.length, 3);
     providers[2].loaded(width:8,height:4);
-    providers[3].loaded(width:8,height:4);
     await tester.pump();
-    // CDN returned a wide image despite the catalog's square claim; keep
-    // the existing exact video frame, not a false album-art upgrade.
-    expect(artwork.resolvedUrl,roomSong.imageUrl);
+    // A fresh non-square CDN result cannot erase the already-decoded,
+    // exact square cover of this same track.
+    expect(artwork.resolvedUrl,exact);
   });
 
   testWidgets('Previous song completions and pending retries are ignored',

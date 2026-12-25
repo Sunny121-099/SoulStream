@@ -24,12 +24,13 @@ class _FlutterFireBackend implements AnalyticsBackend {
 
   static Future<AnalyticsBackend> connect() async {
     if (!AnalyticsTransportConfig.available) {
-      throw StateError('Analytics preview has no private configuration');
+      throw StateError('Analytics transport has no verified configuration');
     }
     final build = await const MethodChannel('com.soulstream.app/local_audio')
         .invokeMapMethod<String, Object?>('getAppBuild');
-    if (build?['package'] != AnalyticsTransportConfig.expectedPackage) {
-      throw StateError('Analytics is restricted to its configured private build');
+    if (!AnalyticsTransportConfig.acceptsPackage(build?['package'] as String?,
+        official: AnalyticsTransportConfig.officialRequested)) {
+      throw StateError('Analytics is restricted to its configured package');
     }
     // No generated Google resources / FirebaseInitProvider: the default app is
     // explicitly created here, only after local consent.
@@ -43,7 +44,9 @@ class _FlutterFireBackend implements AnalyticsBackend {
     }
     final installed = Firebase.app().options;
     if (installed.appId != AnalyticsTransportConfig.appId ||
-        installed.projectId != AnalyticsTransportConfig.projectId) {
+        installed.projectId != AnalyticsTransportConfig.projectId ||
+        installed.apiKey != AnalyticsTransportConfig.apiKey ||
+        installed.messagingSenderId != AnalyticsTransportConfig.messagingSenderId) {
       throw StateError('Unexpected Firebase configuration');
     }
     return _FlutterFireBackend(FirebaseAnalytics.instance);
@@ -78,7 +81,7 @@ class FirebaseAnalyticsAdapter implements AnalyticsEventSink {
     this.onStatus,
   }) : _connect = connect;
 
-  factory FirebaseAnalyticsAdapter.privatePreview({
+  factory FirebaseAnalyticsAdapter.configured({
     required AnalyticsConsent consent,
     required void Function(AnalyticsEventSink) installSink,
   }) => FirebaseAnalyticsAdapter(

@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../services/listening_context.dart';
 
-/// Opt-in, local session diagnostics. No prompts, credentials or account data.
+/// Opt-in local session diagnostics. Only explicit search/chat input and query,
+/// plus request outcome; no previous conversations, credentials or account data.
 class SoulAiActivityScreen extends StatelessWidget {
   const SoulAiActivityScreen({super.key, required this.listening});
   final ListeningContext listening;
@@ -57,11 +58,8 @@ class _ActivityRow extends StatelessWidget {
     final time = MaterialLocalizations.of(context).formatTimeOfDay(
         TimeOfDay.fromDateTime(entry.startedAt),
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
-    final status = entry.statusCode == null
-        ? 'No response'
-        : entry.statusCode != 200
-            ? 'Error · HTTP ${entry.statusCode}'
-            : entry.reply == null ? 'No usable result' : 'Success';
+    final status = entry.requestStatus.outcome == SoulAiOutcome.success && entry.reply == null
+        ? 'No usable result' : entry.requestStatus.label;
     final fields = jsonDecode(entry.sent) as Map<String, dynamic>;
     final input = entry.action == 'search' || entry.action == 'chat'
         ? fields['request'] : null;

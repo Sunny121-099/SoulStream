@@ -70,7 +70,7 @@ class _ExchangeTile extends StatelessWidget {
       TimeOfDay.fromDateTime(exchange.startedAt),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    final status = exchange.statusCode;
+    final status = exchange.requestStatus.label;
     final data = jsonDecode(exchange.sent) as Map<String, dynamic>;
     final reply = exchange.reply;
     return ExpansionTile(
@@ -81,7 +81,7 @@ class _ExchangeTile extends StatelessWidget {
         _ => 'Issue report summary',
       }),
       subtitle:
-          Text('$time · ${status == null ? 'No response' : 'HTTP $status'}'),
+          Text('$time · $status'),
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       children: [
