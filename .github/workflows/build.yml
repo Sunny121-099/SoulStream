@@ -159,9 +159,27 @@ jobs:
           timeout 15 adb shell cmd connectivity airplane-mode enable
           timeout 15 adb shell svc wifi disable
           timeout 15 adb shell svc data disable || true
-          test "$(timeout 10 adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
-          timeout 10 adb shell dumpsys connectivity > verified/Connectivity.txt
-          grep -Eqi 'Active default network: (none|null)' verified/Connectivity.txt
+          # Android updates its active default network asynchronously after
+          # airplane/Wi-Fi changes. Keep the exact offline assertion, but
+          # wait for observable convergence instead of racing the framework.
+          assert_offline_snapshot() {
+            local evidence="$1"
+            local i
+            for i in {1..12}; do
+              kill -0 "$pid"
+              timeout 10 adb shell dumpsys connectivity > "$evidence"
+              if [[ "$(timeout 10 adb shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]] &&
+                 grep -Eqi 'Active default network: (none|null)' "$evidence"; then
+                return 0
+              fi
+              sleep 2
+            done
+            mkdir -p smoke-diagnostics
+            cp "$evidence" smoke-diagnostics/
+            echo "::error::Emulator did not reach verified offline state"
+            return 1
+          }
+          assert_offline_snapshot verified/Connectivity.txt
           timeout 60 adb install "$RUNNER_TEMP/stable.apk"
           before=$(adb shell dumpsys package com.soulstream.app | grep -m1 firstInstallTime | tr -d '\r')
           [[ -n "$before" ]]
@@ -266,8 +284,7 @@ jobs:
           timeout 15 adb shell cmd connectivity airplane-mode enable
           timeout 15 adb shell svc wifi disable
           timeout 15 adb shell svc data disable || true
-          timeout 10 adb shell dumpsys connectivity > verified/LinkOfflineConnectivity.txt
-          grep -Eqi 'Active default network: (none|null)' verified/LinkOfflineConnectivity.txt
+          assert_offline_snapshot verified/LinkOfflineConnectivity.txt
           timeout 20 adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$test_url" | tee verified/LinkLaunch.txt
           app_opened=false
           for i in {1..10}; do
