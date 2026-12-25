@@ -74,6 +74,15 @@ android {
         sourceSets.release.manifest.srcFile "src/preview/AndroidManifest.xml"
     }
 
+    // This universal GitHub APK is downloaded directly, without Play's
+    // per-device delivery. Compress native libraries but retain every ABI;
+    // Android extracts the native libraries for the device during installation.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     signingConfigs {
         if (releaseKeystorePath) {
             release {

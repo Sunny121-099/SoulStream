@@ -20,7 +20,7 @@ permissions:
 jobs:
   candidate:
     # Explicit manual candidate from the exact approved hotfix review branch; never publishes.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/v328-updater-hotfix' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/v328-updater-compressed' && github.repository == 'craftedbysunny/SoulStream' && github.repository_id == '1358941411'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -120,6 +120,28 @@ jobs:
           [[ "$actual" == "$expected" ]]
           "$(dirname "$signer")/aapt" dump badging "$apk" > verified/Package.txt
           grep -F "package: name='com.soulstream.app' versionCode='$VERSION' versionName='1.0.$VERSION'" verified/Package.txt
+          # Exact compressed universal APK: all three previously supported ABIs
+          # retain their native libraries. Record digests for comparison with
+          # the independently signed uncompressed candidate.
+          python - "$apk" <<'PYJNI'
+          import hashlib,json,sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              entries = [i for i in z.infolist() if i.filename.startswith('lib/') and i.filename.endswith('.so')]
+              abis = {i.filename.split('/')[1] for i in entries}
+              assert abis == {'armeabi-v7a','arm64-v8a','x86_64'}, abis
+              assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in entries), 'Uncompressed native library'
+              for abi in abis:
+                  names={i.filename.rsplit('/',1)[-1] for i in entries if i.filename.split('/')[1] == abi}
+                  assert {'libapp.so','libflutter.so','libtranslate_jni.so','liblanguage_id_l2c_jni.so'} <= names, (abi,names)
+              report=[{'path':i.filename,'size':i.file_size,'compressed':i.compress_size,
+                       'sha256':hashlib.sha256(z.read(i)).hexdigest()} for i in entries]
+              json.dump(report,open('verified/NativeLibraries.json','w'),indent=2)
+          PYJNI
+          "$(dirname "$signer")/zipalign" -c -P 16 -v 4 "$apk" > verified/ZipAlignment.txt
+          "$(dirname "$signer")/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android:extractNativeLibs' > verified/NativeExtraction.txt
+          grep -Fq '0xffffffff' verified/NativeExtraction.txt
+          stat -c %s "$apk" > verified/APKBytes.txt
+          [[ $(cat verified/APKBytes.txt) -lt 90000000 ]]
           cp "$apk" verified/app-release.apk
           sha256sum verified/app-release.apk > verified/APK-SHA256.txt
           git rev-parse HEAD > verified/SourceCommit.txt
@@ -192,6 +214,16 @@ jobs:
           timeout 10 adb shell settings put global window_animation_scale 0
           timeout 10 adb shell settings put global animator_duration_scale 0
           timeout 10 adb shell settings put global transition_animation_scale 0
+          # Inspect actual installed package path/selected ABI only on the
+          # isolated synthetic emulator, not on a real listener's device.
+          timeout 10 adb shell dumpsys package com.soulstream.app | grep -E '(codePath=|legacyNativeLibraryDir=|primaryCpuAbi=|secondaryCpuAbi=)' > verified/NativeInstall.txt
+          native_dir=$(sed -n 's/.*legacyNativeLibraryDir=//p' verified/NativeInstall.txt | head -1 | tr -d '\r')
+          if [[ -n "$native_dir" ]]; then
+            timeout 10 adb shell du -k "$native_dir" >> verified/NativeInstall.txt || true
+            timeout 10 adb shell find "$native_dir" -name '*.so' -type f -exec sha256sum '{}' + >> verified/NativeInstall.txt || true
+          fi
+          timeout 10 adb shell pm path com.soulstream.app >> verified/NativeInstall.txt
+          launch_started=$(date +%s%N)
           timeout 20 adb shell am start -n com.soulstream.app/com.soulstream.app.MainActivity | tee verified/Launch.txt
           home=false
           for i in {1..12}; do
@@ -236,6 +268,8 @@ jobs:
             timeout 10 adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" > smoke-diagnostics/Foreground.txt || true
             exit 1
           fi
+          launch_finished=$(date +%s%N)
+          echo "$(( (launch_finished - launch_started) / 1000000 ))" > verified/HomeReadyMilliseconds.txt
           timeout 10 adb shell dumpsys activity activities > verified/Android-activities.txt
           grep -E 'topResumedActivity|mResumedActivity' verified/Android-activities.txt | grep -F 'com.soulstream.app/'
           timeout 10 adb shell pidof com.soulstream.app
