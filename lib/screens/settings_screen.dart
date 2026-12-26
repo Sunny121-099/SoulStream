@@ -32,6 +32,7 @@ import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/soulmate_entry.dart';
 import 'local_admin_screen.dart';
 import 'about_soulstream_screen.dart';
+import 'audio_converter_screen.dart';
 import 'hidden_recommendations_screen.dart';
 import 'soul_ai_activity_screen.dart';
 import 'spotify_account_stub.dart'
@@ -209,6 +210,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Quality, Wi-Fi only & auto-download likes',
                   onTap: () =>
                       _openPage(context, const _DownloadsSettingsPage()),
+                ),
+                                  _navTile(
+                  icon: Icons.swap_horiz_rounded,
+                  title: 'Audio Converter',
+                  subtitle: 'Convert audio files (ALAC, FLAC, WAV, MP3, AAC, Opus)',
+                  onTap: () => _openPage(context, const AudioConverterScreen()),
                 ),
                 _navTile(
                   icon: Icons.play_circle_outline_rounded,
