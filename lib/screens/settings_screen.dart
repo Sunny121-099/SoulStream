@@ -31,6 +31,7 @@ import '../widgets/liquid_glass.dart';
 import '../widgets/samsung_weather_canvas.dart';
 import '../widgets/soulmate_entry.dart';
 import 'local_admin_screen.dart';
+import 'apple_music_search_screen.dart';
 import 'about_soulstream_screen.dart';
 import 'hidden_recommendations_screen.dart';
 import 'soul_ai_activity_screen.dart';
@@ -223,6 +224,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'Music-only tracks, Home shelves & video thumbnails',
                   onTap: () =>
                       _openPage(context, const _ContentPreferencesPage()),
+                ),
+                _navTile(
+                  icon: Icons.album_outlined,
+                  title: 'Apple Music Metadata',
+                  subtitle: 'Search songs, albums, artists, 30s previews & JSON',
+                  onTap: () => _openPage(context, const AppleMusicSearchScreen()),
                 ),
               ]),
               const SizedBox(height: 22),
